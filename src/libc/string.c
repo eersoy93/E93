@@ -72,6 +72,12 @@ void hex_to_ascii(uint32_t n, char str[])
 void reverse(char s[])
 {
     uint32_t c, i, j;
+
+    if (s[0] == '\0')
+    {
+        return;
+    }
+
     for (i = 0, j = strlen(s) - 1; i < j; i++, j--)
     {
         c = s[i];
@@ -115,6 +121,12 @@ void strcat(char str_1[], char str_2[])
 void backspace(char str[])
 {
     uint32_t len = strlen(str);
+
+    if (len == 0)
+    {
+        return;
+    }
+
     str[len - 1] = '\0';
 }
 

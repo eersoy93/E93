@@ -11,6 +11,17 @@
 
 #include "ide.h"
 
+struct IDEChannelRegisters IDEChannels[2];
+struct ide_device IDEDevices[4];
+
+uint8_t ide_buffer[2048] = { 0 };
+
+volatile uint8_t ide_irq_invoked = 0;
+
+uint8_t atapi_packet[12] = {0xA8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+uint8_t error_package = 0;
+
 uint8_t ide_read(uint8_t channel, uint8_t reg)
 {
     uint8_t result = 0;
@@ -224,9 +235,9 @@ uint8_t ide_print_error(uint32_t drive, uint8_t error)
         error = 8;
     }
 
-    char ide_device_number_str[2] = { 0 };
+    char ide_device_number_str[12] = { 0 };
 
-    int_to_ascii(IDEDevices[drive].Size, ide_device_number_str);
+    int_to_ascii(drive, ide_device_number_str);
 
     printl_color("\n", ERROR_COLOR);
     printl_color("- Error at device: ", ERROR_COLOR);

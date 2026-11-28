@@ -11,6 +11,8 @@
 
 #include "../drivers/screen_colors.h"
 
+#define INPUT_BUFFER_SIZE 256
+
 void print_char(char character, char attribute);
 void print(char * str, char attribute);
 void println(char * str, char attribute);

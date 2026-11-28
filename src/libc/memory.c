@@ -6,6 +6,8 @@
 
 #include "memory.h"
 
+uint32_t free_memory_address = 0x10000;
+
 void memory_copy(uint8_t * source, uint8_t * destination, uint32_t n_bytes)
 {
     uint32_t i = 0;

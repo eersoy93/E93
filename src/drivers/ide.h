@@ -100,7 +100,9 @@ struct IDEChannelRegisters {
    uint16_t ctrl;
    uint16_t bmide;
    uint8_t  nIEN;
-} IDEChannels[2];
+};
+
+extern struct IDEChannelRegisters IDEChannels[2];
 
 
 // IDE Device Information Struct
@@ -114,18 +116,20 @@ struct ide_device {
    uint32_t CommandSets;
    uint32_t Size;
    char     Model[41];
-} IDEDevices[4];
+};
+
+extern struct ide_device IDEDevices[4];
 
 
 // IDE Variables
 
-uint8_t ide_buffer[2048] = { 0 };
+extern uint8_t ide_buffer[2048];
 
-volatile uint8_t ide_irq_invoked = 0;
+extern volatile uint8_t ide_irq_invoked;
 
-uint8_t atapi_packet[12] = {0xA8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+extern uint8_t atapi_packet[12];
 
-uint8_t error_package = 0;
+extern uint8_t error_package;
 
 
 // IDE Functions

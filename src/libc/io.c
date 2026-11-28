@@ -65,24 +65,27 @@ char * input(void)
 {
     enable_cursor(0, 15);
 
-    char * key_buffer = "";
-    for(uint32_t i = 0; i < strlen(key_buffer); i++)
-    {
-        key_buffer[i] = '\0';
-    }
+    static char key_buffer[INPUT_BUFFER_SIZE];
+    key_buffer[0] = '\0';
 
     while(TRUE)
     {
         char c = read_char();
         if (c != ENTER && c != BACKSPACE)
         {
-            append(key_buffer, c);
-            print_char(c, OUTPUT_COLOR);
+            if (strlen(key_buffer) < INPUT_BUFFER_SIZE - 1)
+            {
+                append(key_buffer, c);
+                print_char(c, OUTPUT_COLOR);
+            }
         }
         else if (c == BACKSPACE)
         {
-            backspace(key_buffer);
-            printl_backspace();
+            if (key_buffer[0] != '\0')
+            {
+                backspace(key_buffer);
+                printl_backspace();
+            }
         }
         else if (c == ENTER)
         {

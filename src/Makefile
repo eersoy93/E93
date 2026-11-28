@@ -6,7 +6,7 @@ CC = i686-linux-gnu-gcc
 CFLAGS = -m32 -nostdlib -fno-builtin -fno-stack-protector -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -c
 
 LD = i686-linux-gnu-ld
-LDFLAGS = -T link.ld -melf_i386 --allow-multiple-definition -z noexecstack
+LDFLAGS = -T link.ld -melf_i386 -z noexecstack
 
 AS = nasm
 ASFLAGS = -f elf32
@@ -14,7 +14,7 @@ ASFLAGS = -f elf32
 all: E93.elf
 
 E93.elf: $(OBJECTS)
-	ld $(LDFLAGS) $(OBJECTS) -o $@
+	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
 E93.iso: E93.elf
 	mkdir -p iso/boot/grub

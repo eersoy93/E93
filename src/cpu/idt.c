@@ -8,6 +8,9 @@
 
 #include "../cpu/drvutils.h"
 
+idt_gate_type idt[IDT_ENTRIES_COUNT];
+idt_register_type idt_register;
+
 void set_idt_gate(int n, uint32_t handler)
 {
     idt[n].offset_handler_function_address_low = low16(handler);

@@ -174,9 +174,9 @@ void list_pci_devices(void)
         }
     }
 
-    char line_to_print_2[20] = "PCI Devices Count: ";
+    char line_to_print_2[32] = "PCI Devices Count: ";
 
-    char pci_devices_count_str[5] = "";
+    char pci_devices_count_str[12] = "";
 
     int_to_ascii(pci_devices_count, pci_devices_count_str);
     strcat(line_to_print_2, pci_devices_count_str);

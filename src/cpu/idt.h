@@ -35,8 +35,8 @@ typedef struct
 } __attribute__((packed)) idt_register_type;
 
 #define IDT_ENTRIES_COUNT 256
-idt_gate_type idt[IDT_ENTRIES_COUNT];
-idt_register_type idt_register;
+extern idt_gate_type idt[IDT_ENTRIES_COUNT];
+extern idt_register_type idt_register;
 
 // IDT Functions
 void set_idt_gate(int n, uint32_t handler);
