@@ -9,6 +9,8 @@
 
 #include <stdint.h>
 
+// Both write a NUL-terminated string from the start of str.
+// int_to_ascii needs 12 bytes, hex_to_ascii needs 11 bytes ("0xFFFFFFFF").
 void int_to_ascii(int32_t n, char str[]);
 void hex_to_ascii(uint32_t n, char str[]);
 

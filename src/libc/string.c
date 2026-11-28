@@ -6,213 +6,208 @@
 
 #include "string.h"
 
-void int_to_ascii(int32_t n, char str[])
+#include <stddef.h>
+
+static const char hex_digits[] = "0123456789ABCDEF";
+
+static int is_space(char character)
 {
-    int32_t i = 0;
-    int32_t sign = n;
-
-    // Use an unsigned magnitude so that INT32_MIN does not overflow
-    uint32_t magnitude = (sign < 0) ? (0u - (uint32_t) n) : (uint32_t) n;
-
-    do
-    {
-        str[i++] = magnitude % 10 + '0';
-    } while((magnitude /= 10) > 0);
-
-    if (sign < 0)
-    {
-        str[i++] = '-';
-    }
-
-    str[i] = '\0';
-
-    reverse(str);
+    return character == ' ' || character == '\t' || character == '\n' ||
+           character == '\v' || character == '\f' || character == '\r';
 }
 
-void hex_to_ascii(uint32_t n, char str[])
+// Returns 1 if str begins with prefix
+static int starts_with(const char * str, const char * prefix)
 {
-    append(str, '0');
-    append(str, 'x');
-
-    char zeroes = 0;
-    uint32_t temp = 0;
-    for(uint32_t i = 28; i > 0; i -= 4)
+    for (; *prefix != '\0'; str++, prefix++)
     {
-        temp = (n >> i) & 0xF;
-
-        if (temp == 0 && zeroes == 0)
-        {
-            continue;
-        }
-        zeroes = 1;
-
-        if (temp >= 0xA)
-        {
-            append(str, temp - 0xA + 'A');
-        }
-        else
-        {
-            append(str, temp + '0');
-        }
-    }
-
-    temp = n & 0xF;
-    if (temp >= 0xA)
-    {
-        append(str, temp - 0xA + 'A');
-    }
-    else
-    {
-        append(str, temp + '0');
-    }
-}
-
-void reverse(char s[])
-{
-    uint32_t c, i, j;
-
-    if (s[0] == '\0')
-    {
-        return;
-    }
-
-    for (i = 0, j = strlen(s) - 1; i < j; i++, j--)
-    {
-        c = s[i];
-        s[i] = s[j];
-        s[j] = c;
-    }
-}
-
-uint16_t strlen(char s[])
-{
-    uint16_t i = 0;
-    while (s[i] != '\0')
-    {
-        ++i;
-    }
-    return i;
-}
-
-void append(char str[], char n)
-{
-    uint32_t len = strlen(str);
-    str[len] = n;
-    str[len + 1] = '\0';
-}
-
-void strcat(char str_1[], char str_2[])
-{
-    uint16_t len_1 = strlen(str_1);
-    uint16_t len_2 = strlen(str_2);
-    uint16_t i = 0;
-
-    while (i < len_2)
-    {
-        str_1[len_1 + i] = str_2[i];
-        i++;
-    }
-
-    str_1[len_1 + i] = '\0';
-}
-
-void backspace(char str[])
-{
-    uint32_t len = strlen(str);
-
-    if (len == 0)
-    {
-        return;
-    }
-
-    str[len - 1] = '\0';
-}
-
-int32_t strcmp(char str_1[], char str_2[])
-{
-    uint32_t i = 0;
-    for (i = 0; str_1[i] == str_2[i]; i++)
-    {
-        if (str_1[i] == '\0')
+        if (*str != *prefix)
         {
             return 0;
         }
     }
-    return (int32_t)(unsigned char) str_1[i] - (int32_t)(unsigned char) str_2[i];
+
+    return 1;
+}
+
+void int_to_ascii(int32_t n, char str[])
+{
+    // The digits come out lowest first, so collect them in a scratch buffer
+    // and copy them out in reverse. 2^31 has 10 decimal digits.
+    char digits[10];
+    uint32_t digit_count = 0;
+
+    // Work on the unsigned magnitude so that INT32_MIN does not overflow
+    uint32_t magnitude = (n < 0) ? 0u - (uint32_t) n : (uint32_t) n;
+
+    do
+    {
+        digits[digit_count++] = (char) ('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude != 0);
+
+    char * out = str;
+
+    if (n < 0)
+    {
+        *out++ = '-';
+    }
+
+    while (digit_count > 0)
+    {
+        *out++ = digits[--digit_count];
+    }
+
+    *out = '\0';
+}
+
+void hex_to_ascii(uint32_t n, char str[])
+{
+    char * out = str;
+
+    *out++ = '0';
+    *out++ = 'x';
+
+    // Skip leading zero nibbles, but always print the lowest one
+    int shift = 28;
+    while (shift > 0 && ((n >> shift) & 0xF) == 0)
+    {
+        shift -= 4;
+    }
+
+    for (; shift >= 0; shift -= 4)
+    {
+        *out++ = hex_digits[(n >> shift) & 0xF];
+    }
+
+    *out = '\0';
+}
+
+void reverse(char str[])
+{
+    uint16_t length = strlen(str);
+
+    if (length < 2)
+    {
+        return;
+    }
+
+    char * left = str;
+    char * right = str + length - 1;
+
+    while (left < right)
+    {
+        char swapped = *left;
+        *left++ = *right;
+        *right-- = swapped;
+    }
+}
+
+uint16_t strlen(char str[])
+{
+    const char * end = str;
+
+    while (*end != '\0')
+    {
+        end++;
+    }
+
+    return (uint16_t) (end - str);
+}
+
+void append(char str[], char n)
+{
+    char * end = str + strlen(str);
+
+    end[0] = n;
+    end[1] = '\0';
+}
+
+void strcat(char str_1[], char str_2[])
+{
+    char * out = str_1 + strlen(str_1);
+
+    while ((*out++ = *str_2++) != '\0')
+    {
+    }
+}
+
+void backspace(char str[])
+{
+    uint16_t length = strlen(str);
+
+    if (length > 0)
+    {
+        str[length - 1] = '\0';
+    }
+}
+
+int32_t strcmp(char str_1[], char str_2[])
+{
+    const unsigned char * a = (const unsigned char *) str_1;
+    const unsigned char * b = (const unsigned char *) str_2;
+
+    while (*a != '\0' && *a == *b)
+    {
+        a++;
+        b++;
+    }
+
+    return (int32_t) *a - (int32_t) *b;
 }
 
 char * strstr(char str[], char substr[])
 {
-    if (!(substr[0]))
+    // Try every start position, including the terminator so that an empty
+    // substr matches an empty str
+    for (char * start = str; ; start++)
     {
-        return (char *)str;
-    }
-
-    for (int32_t i = 0; i < strlen(str); i++)
-    {
-        if (str[i] == substr[0])
+        if (starts_with(start, substr))
         {
-            int32_t j = 0;
-            while (str[i + j] == substr[j])
-            {
-                j++;
+            return start;
+        }
 
-                if (substr[j] == '\0')
-                {
-                    return (char *)&str[i];
-                }
-            }
+        if (*start == '\0')
+        {
+            return NULL;
         }
     }
-
-    return 0;
 }
 
 int atoi(char str[])
 {
-    uint32_t result = 0;
-    uint32_t sign = 1;
-    uint8_t ch = 0;
-    uint32_t i = 0;
+    const char * cursor = str;
+    int negative = 0;
+    uint32_t value = 0;
 
-    while (str[i] == ' ' || str[i] == '\t' || str[i] == '\n' ||
-           str[i] == '\v' || str[i] == '\f' || str[i] == '\r')
+    while (is_space(*cursor))
     {
-        i++;
+        cursor++;
     }
 
-    if (str[i] == '-')
+    if (*cursor == '-' || *cursor == '+')
     {
-        sign = -1;
-        i++;
-    }
-    else if (str[i] == '+')
-    {
-        i++;
+        negative = (*cursor == '-');
+        cursor++;
     }
 
-    while ((ch = str[i++]) != '\0')
+    // Stop at the first character that is not a digit
+    while (*cursor >= '0' && *cursor <= '9')
     {
-        if (ch >= '0' && ch <= '9')
-        {
-            result = result * 10 + (ch - '0');
-        }
-        else
-        {
-            break;
-        }
+        value = value * 10 + (uint32_t) (*cursor - '0');
+        cursor++;
     }
 
-    return sign * result;
+    return (int) (negative ? 0u - value : value);
 }
 
 void str_to_upper(char str[])
 {
-    for (uint32_t i = 0; str[i] != '\0'; i++)
+    for (char * cursor = str; *cursor != '\0'; cursor++)
     {
-        if (str[i] >= 'a' && str[i] <= 'z')
+        if (*cursor >= 'a' && *cursor <= 'z')
         {
-            str[i] = str[i] - 'a' + 'A';
+            *cursor = (char) (*cursor - 'a' + 'A');
         }
     }
 }

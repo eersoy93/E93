@@ -70,6 +70,11 @@ static void test_hex_to_ascii(void)
     char buffer_3[16] = "";
     hex_to_ascii(0xFFFFFFFF, buffer_3);
     CHECK(same(buffer_3, "0xFFFFFFFF"));
+
+    // Writes from the start of the buffer instead of appending
+    char buffer_4[16] = "old";
+    hex_to_ascii(0xA0, buffer_4);
+    CHECK(same(buffer_4, "0xA0"));
 }
 
 static void test_reverse(void)
@@ -81,6 +86,10 @@ static void test_reverse(void)
     char text[8] = "abc";
     reverse(text);
     CHECK(same(text, "cba"));
+
+    char even[8] = "abcd";
+    reverse(even);
+    CHECK(same(even, "dcba"));
 }
 
 static void test_append_and_backspace(void)
@@ -125,6 +134,8 @@ static void test_strstr(void)
     CHECK(strstr(cmdline, needle) == cmdline + 14);
     CHECK(strstr(cmdline, missing) == NULL);
     CHECK(strstr(cmdline, empty) == cmdline);
+    CHECK(strstr(empty, empty) == empty);
+    CHECK(strstr(cmdline, "elf") == cmdline + 10);
 }
 
 static void test_atoi(void)
