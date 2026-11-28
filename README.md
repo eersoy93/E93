@@ -41,12 +41,6 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 - [X] Finish studying [The Little Book About OS Development](https://littleosbook.github.io/). (0.1.x)
 - [ ] Finish studying [İşletim Sistemleri - BTK Akademi](https://www.btkakademi.gov.tr/portal/course/isletim-sistemleri-69118). (0.5.x)
 
-## ROADMAP
-
-### 0.4.0
-- [X] Make initial CD-ROM file read support
-- [X] Use pci.ids instead of embedding names
-
 ## References
 
 - [The Little Book About OS Development](https://littleosbook.github.io/)
