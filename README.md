@@ -81,7 +81,7 @@ Copyright (c) 2022-2024 Erdem Ersoy (eersoy93).
 
 Licensed with MIT License. See LICENSE file for details.
 
-**NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2.
+**NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2. See LICENSE.GPLv2 for GPLv2 license.
 
 **NOTE 2:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
 
