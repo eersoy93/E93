@@ -17,11 +17,18 @@
 #define CAPS_LOCK 0x3A
 #define EXTENDED_PREFIX 0xE0
 
+// Scancodes that follow EXTENDED_PREFIX
+#define ARROW_UP 0x48
+#define ARROW_DOWN 0x50
+
 #define SCANCODE_MAX 57
 
 // Characters produced by special keys
 #define KEY_CHAR_ENTER '\n'
 #define KEY_CHAR_BACKSPACE '\b'
+// Control characters that no other key produces
+#define KEY_CHAR_UP '\x11'
+#define KEY_CHAR_DOWN '\x12'
 
 // Size of the character ring buffer (must be a power of two)
 #define KEYBOARD_BUFFER_SIZE 128

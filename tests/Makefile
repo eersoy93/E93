@@ -27,7 +27,7 @@ test: test_libc test_font test_iso9660
 	./test_font $(SRC)/data/fonts
 	./test_iso9660 $(SRC)/E93.iso $(SRC)/data/pci.ids
 
-test_libc: test_libc.c string.o memory.o path.o utf8.o
+test_libc: test_libc.c string.o memory.o path.o utf8.o shell_history.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 # Uses the host C library, like test_iso9660
@@ -49,6 +49,9 @@ path.o: $(SRC)/fs/path.c $(SRC)/fs/path.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 string.o: $(SRC)/libc/string.c $(SRC)/libc/string.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+shell_history.o: $(SRC)/libc/shell_history.c $(SRC)/libc/shell_history.h $(SRC)/libc/string.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 utf8.o: $(SRC)/libc/utf8.c $(SRC)/libc/utf8.h

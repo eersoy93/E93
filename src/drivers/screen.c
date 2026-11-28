@@ -313,15 +313,14 @@ void printl_backspace(void)
     int col = previous % screen_cols;
     int row = previous / screen_cols;
 
-    // Column 0 holds the prompt
-    if (col != 0)
-    {
-        hide_cursor();
-        put_cell(col, row, ' ', DEFAULT_COLOR);
-        cursor_col = col;
-        cursor_row = row;
-        show_cursor();
-    }
+    // The caller only erases characters that it printed, so column 0 is
+    // erased too: it is the prompt only on the first row of a line, and a
+    // long line goes on from column 0 of the next rows.
+    hide_cursor();
+    put_cell(col, row, ' ', DEFAULT_COLOR);
+    cursor_col = col;
+    cursor_row = row;
+    show_cursor();
 }
 
 // Set cursor column and row

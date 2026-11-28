@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #include "../src/fs/path.h"
+#include "../src/libc/shell_history.h"
 #include "../src/libc/memory.h"
 #include "../src/libc/string.h"
 #include "../src/libc/utf8.h"
@@ -274,9 +275,75 @@ static void test_utf8_decode(void)
     CHECK(utf8_decode_byte(&decoder, 0x9F, output) == 1 && output[0] == 0x011F);
 }
 
+static void test_shell_history(void)
+{
+    char line[SHELL_HISTORY_LINE_SIZE];
+
+    // Nothing to browse in an empty history
+    CHECK(shell_history_count() == 0);
+    CHECK(shell_history_previous("typed") == NULL);
+    CHECK(shell_history_next() == NULL);
+
+    // Empty lines and repeats of the newest line are not added
+    shell_history_add("");
+    shell_history_add("pwd");
+    shell_history_add("pwd");
+    shell_history_add("dir /boot");
+    CHECK(shell_history_count() == 2);
+
+    // Up goes back to the oldest line and stops there; Down goes forward to
+    // the line that was being typed
+    CHECK(same(shell_history_previous("cd"), "dir /boot"));
+    CHECK(same(shell_history_previous("dir /boot"), "pwd"));
+    CHECK(shell_history_previous("pwd") == NULL);
+    CHECK(same(shell_history_next(), "dir /boot"));
+    CHECK(same(shell_history_next(), "cd"));
+    CHECK(shell_history_next() == NULL);
+
+    // A line that is the same as an older one, but not the newest, is added
+    shell_history_add("pwd");
+    CHECK(shell_history_count() == 3);
+    CHECK(same(shell_history_previous(""), "pwd"));
+    CHECK(same(shell_history_previous(""), "dir /boot"));
+
+    // Adding a line stops browsing
+    shell_history_add("cls");
+    CHECK(same(shell_history_previous(""), "cls"));
+    shell_history_reset();
+    CHECK(same(shell_history_previous(""), "cls"));
+    shell_history_reset();
+
+    // When the history is full, the oldest lines are forgotten
+    for (int i = 0; i < SHELL_HISTORY_SIZE + 3; i++)
+    {
+        line[0] = 'a' + i;
+        line[1] = '\0';
+        shell_history_add(line);
+    }
+    CHECK(shell_history_count() == SHELL_HISTORY_SIZE);
+    for (int i = SHELL_HISTORY_SIZE + 2; i >= 3; i--)
+    {
+        char * older = shell_history_previous("");
+        CHECK(older != NULL && older[0] == 'a' + i && older[1] == '\0');
+    }
+    CHECK(shell_history_previous("") == NULL);
+    shell_history_reset();
+
+    // The longest line that the input buffer holds is kept whole
+    for (int i = 0; i < SHELL_HISTORY_LINE_SIZE - 1; i++)
+    {
+        line[i] = 'x';
+    }
+    line[SHELL_HISTORY_LINE_SIZE - 1] = '\0';
+    shell_history_add(line);
+    CHECK(same(shell_history_previous(""), line));
+    shell_history_reset();
+}
+
 int main(void)
 {
     test_int_to_ascii();
+    test_shell_history();
     test_hex_to_ascii();
     test_reverse();
     test_append_and_backspace();

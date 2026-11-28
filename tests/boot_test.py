@@ -370,6 +370,30 @@ def run(iso_path):
             type_text(monitor, "pwd\n")
             wait_for_text(monitor, dump_path, ">cd /\n>pwd\n/\n", COMMAND_TIMEOUT)
 
+            print("Checking the command history...")
+            type_text(monitor, "cls\n")
+            type_text(monitor, "pwd\n")
+            type_text(monitor, "cls\n")
+            # Up shows the older lines; Down goes back to the typed line
+            type_text(monitor, "dir")
+            monitor.command("sendkey up")
+            monitor.command("sendkey up")
+            wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+            monitor.command("sendkey down")
+            wait_for_text(monitor, dump_path, ">cls\n", COMMAND_TIMEOUT)
+            monitor.command("sendkey down")
+            wait_for_text(monitor, dump_path, ">dir\n", COMMAND_TIMEOUT)
+            for _ in range(3):
+                monitor.command("sendkey backspace")
+            # A line longer than a row is erased whole when it is replaced
+            type_text(monitor, "x" * 100)
+            wait_for_text(monitor, dump_path, "x" * 21 + "\n", COMMAND_TIMEOUT)
+            monitor.command("sendkey up")
+            monitor.command("sendkey up")
+            monitor.command("sendkey ret")
+            screen = wait_for_text(monitor, dump_path, ">pwd\n/\n", COMMAND_TIMEOUT)
+            assert "x" not in screen, screen
+
             print("Checking an unknown command...")
             type_text(monitor, "cls\n")
             type_text(monitor, "Foo\n")
