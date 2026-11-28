@@ -29,12 +29,20 @@ Run these commands from the `src/` directory:
   [The PCI ID Repository](https://pci-ids.ucw.cz/), used under the 3-clause
   BSD license (`LICENSE.BSD-3-Clause`). It is copied to the CD as
   `/etc/pci.ids`. Do not add the project header to it.
+- `src/data/fonts/` holds the fonts in the `.hex` format (one
+  `codepoint:bitmap` line per glyph): Modern DOS (`moderndos-8x16.hex`,
+  `moderndos-8x8.hex`, CC0 1.0, converted from its TrueType files with
+  `tools/ttf2hex.py`) for text modes and Unscii (`unscii-16.hex`,
+  `unscii-8.hex`, public domain) for graphics modes. `tools/fontgen.py` makes
+  `src/gen/font_data.c` from them when the kernel is built. Do not add the
+  project header to them.
 - The license files are copied to the CD with 8.3 names, so that the shell's
   `DIR` and `TYPE` commands show the same names: `LICENSE` as
-  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt` and
-  `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt`.
+  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt`,
+  `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
+  `/docs/cc0.txt`.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
-  `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
+  `test_font.c` for the font data, `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
   `src/E93.iso`) and the QEMU boot test (`boot_test.py`).
 - `.github/workflows/ci.yml` runs the same build and tests on every push and
   pull request.

@@ -233,9 +233,9 @@ static void test_read_directory(void)
 
     CHECK(list_directory("/", "DOCS", 1, &found) == 4);  // boot, boot.catalog (made by xorriso), docs, etc
     CHECK(found);
-    CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 3);  // E93.ELF, GRUB, TEST.TXT
+    CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 4);  // E93.ELF, GRUB, TEST.TXT, UNICODE.TXT
     CHECK(found);
-    CHECK(list_directory("/DOCS", "GPLV2.TXT", 0, &found) == 3);  // BSD3.TXT, GPLV2.TXT, LICENSE.TXT
+    CHECK(list_directory("/DOCS", "GPLV2.TXT", 0, &found) == 4);  // BSD3.TXT, CC0.TXT, GPLV2.TXT, LICENSE.TXT
     CHECK(found);
     CHECK(list_directory("/ETC", "PCI.IDS", 0, &found) == 1);
     CHECK(found);
@@ -266,6 +266,7 @@ static void test_license_files(void)
     check_license_file("/docs/license.txt", "Copyright 2022-2026 Erdem Ersoy");
     check_license_file("/docs/gplv2.txt", "\t\t    GNU GENERAL PUBLIC LICENSE");
     check_license_file("/docs/bsd3.txt", "This license applies to src/data/pci.ids");
+    check_license_file("/docs/cc0.txt", "This license applies to the fonts in src/data/fonts");
 }
 
 static void test_pci_ids_lookup(void)
@@ -291,10 +292,11 @@ static void test_pci_ids_lookup(void)
     CHECK(entries[4].vendor_name[0] == '\0');
     CHECK(entries[4].device_name[0] == '\0');
 
-    // A device with a non-ASCII name: each UTF-8 character becomes one '?'
+    // A device with a non-ASCII name, the Cyrillic letter Es (U+0421): the
+    // name is kept in UTF-8
     struct pci_ids_entry utf8_entry = {0x1045, 0xc935, "", ""};
     CHECK(pci_ids_lookup(&utf8_entry, 1) == ISO9660_OK);
-    CHECK(strcmp(utf8_entry.device_name, "82?935 [MachOne] Integrated PCI Audio Processor") == 0);
+    CHECK(strcmp(utf8_entry.device_name, "82\xD0\xA1" "935 [MachOne] Integrated PCI Audio Processor") == 0);
 }
 
 int main(int argc, char * argv[])

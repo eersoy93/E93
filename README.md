@@ -11,7 +11,9 @@ Erdem Ersoy's (eersoy93's) hobby operating system for old PCs.
 
 In [Pardus 25](https://www.pardus.org.tr/) or Debian 13, clone this repository. After that, install GCC x86 cross compiler, NASM and QEMU:
 
-`sudo apt install build-essential nasm qemu-system-x86 gcc-i686-linux-gnu xorriso`
+`sudo apt install build-essential nasm qemu-system-x86 gcc-i686-linux-gnu xorriso python3`
+
+The build uses Python 3 to make the font data from `src/data/fonts`.
 
 After that, move to the src directory:
 
@@ -27,7 +29,7 @@ After building, you can run:
 
 ## Testing
 
-The tests need Python 3 in addition to the tools above. From the src directory, run the unit tests of the C library and a QEMU boot test:
+From the src directory, run the unit tests of the C library and the fonts and a QEMU boot test:
 
 `make test`
 
@@ -53,7 +55,14 @@ In the shell, `VGAMODE` lists the VGA modes and `VGAMODE <number>` changes the m
 | 7 | 320x240x8 (Mode X) | 40x30 |
 | 8 | 320x200x8 (Mode Y) | 40x25 |
 
-In graphics modes, the shell draws the text with the font of the VGA BIOS, which E93 copies at boot. The 8 line font of some modes is made from it.
+## Fonts
+
+E93 does not use the font of the VGA BIOS; it has its own fonts, with 16 and 8 line versions for the modes above:
+
+- **Text modes:** [Modern DOS](https://www.dafont.com/modern-dos.font) by Jayvee Enaguas (HarvettFox96), released under CC0 1.0. E93 loads its 256 code page 437 characters into the VGA.
+- **Graphics modes:** [Unscii](https://github.com/viznut/unscii) by Viznut, which is in the public domain. It has about 3000 Unicode characters, such as Latin (Turkish too), Greek, Cyrillic, box drawing and block characters.
+
+The text printed by the shell is UTF-8. In graphics modes it is drawn with Unscii; characters that Unscii does not have are shown as `?`. Text modes show the characters of code page 437, other letters as their base letters (such as `s` for `ş`, `i` for `ı`), and the others as `?`. Try `TYPE /boot/unicode.txt` in both kinds of modes.
 
 ## Contributing
 
@@ -89,6 +98,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do
 - [Device Hunt](https://devicehunt.com/)
 - [The PCI ID Repository](https://pci-ids.ucw.cz/)
 - [RapidTables ASCII Table](https://www.rapidtables.com/code/text/ascii-table.html)
+- [Modern DOS Font](https://www.dafont.com/modern-dos.font)
+- [Unscii Font](https://github.com/viznut/unscii)
+- [Code Page 437 (Wikipedia)](https://en.wikipedia.org/wiki/Code_page_437)
+- [Unicode Code Page 437 to Unicode Mapping Table](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT)
+- [UTF-8 (Wikipedia)](https://en.wikipedia.org/wiki/UTF-8)
+- [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
 - [Pardus's Calculator :)](https://apps.pardus.org.tr/app/gnome-calculator)
 
 ### Win32 References
@@ -108,7 +123,9 @@ Licensed with MIT License. See [LICENSE](LICENSE) file for details. The license 
 
 **NOTE 2:** src/data/pci.ids is the PCI ID database from [The PCI ID Repository](https://pci-ids.ucw.cz/). It is copied to the CD as /etc/pci.ids, and E93 reads the PCI vendor and device names from it. Its header allows it to be distributed under either the GNU GPL (version 2 or higher) or the 3-clause BSD License; E93 distributes it under the 3-clause BSD License. The copyright of the database is held by Martin Mares and Albert Pool. See [LICENSE.BSD-3-Clause](LICENSE.BSD-3-Clause) for the license, which is also copied to the CD as /docs/bsd3.txt.
 
-**NOTE 3:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
+**NOTE 3:** The fonts in src/data/fonts are not MIT licensed: moderndos-8x16.hex and moderndos-8x8.hex are converted from the [Modern DOS](https://www.dafont.com/modern-dos.font) fonts by Jayvee Enaguas (HarvettFox96), released under Creative Commons Zero (CC0) 1.0 Universal; unscii-16.hex and unscii-8.hex are the [Unscii](https://github.com/viznut/unscii) fonts by Viznut, which are in the public domain (or CC0). The GPL licensed unscii-16-full font is not used. The fonts are built into E93.elf. See [LICENSE.CC0-1.0](LICENSE.CC0-1.0) for the license, which is also copied to the CD as /docs/cc0.txt.
+
+**NOTE 4:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
 
     Copyright © 2010-2018 Free Software Foundation, Inc.
 

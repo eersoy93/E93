@@ -1,7 +1,10 @@
 SOURCES_ASM = $(wildcard cpu/*.asm shell/*.asm)
 SOURCES_C = $(wildcard cpu/*.c drivers/*.c fs/*.c shell/*.c libc/*.c)
-OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)
-DEPS = $(SOURCES_C:.c=.d)
+# The font data is made from src/data/fonts by tools/fontgen.py
+FONT_DATA = gen/font_data.c
+FONT_FILES = $(wildcard data/fonts/*.hex)
+OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o) $(FONT_DATA:.c=.o)
+DEPS = $(SOURCES_C:.c=.d) $(FONT_DATA:.c=.d)
 
 CC = i686-linux-gnu-gcc
 # The cross compiler targets i686 by default and emits CMOV instructions,
@@ -24,7 +27,11 @@ all: E93.elf
 E93.elf: $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
-E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICENSE.GPLv2 ../LICENSE.BSD-3-Clause
+$(FONT_DATA): ../tools/fontgen.py $(FONT_FILES)
+	mkdir -p gen
+	python3 ../tools/fontgen.py data/fonts $@
+
+E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICENSE.GPLv2 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -rf iso/
 	mkdir -p iso/boot/grub iso/docs iso/etc
 	cp E93.elf iso/boot/E93.elf
@@ -34,7 +41,9 @@ E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICE
 	cp ../LICENSE iso/docs/license.txt
 	cp ../LICENSE.GPLv2 iso/docs/gplv2.txt
 	cp ../LICENSE.BSD-3-Clause iso/docs/bsd3.txt
+	cp ../LICENSE.CC0-1.0 iso/docs/cc0.txt
 	printf 'Hello from the E93 CD-ROM!\n' > iso/boot/test.txt
+	printf 'Unicode: \303\247\304\237\304\261\303\266\305\237\303\274 \303\207\304\236\304\260\303\226\305\236\303\234 \342\202\254\n' > iso/boot/unicode.txt
 	xorriso -as mkisofs -R -b boot/grub/stage2_eltorito -no-emul-boot -boot-load-size 4 -boot-info-table -o $@ iso/
 
 iso: E93.iso
@@ -54,6 +63,6 @@ test: iso
 
 # Also removes objects of deleted sources
 clean:
-	rm -rf */*.o */*.d E93.elf E93.iso iso/
+	rm -rf */*.o */*.d E93.elf E93.iso iso/ gen/
 
 -include $(DEPS)

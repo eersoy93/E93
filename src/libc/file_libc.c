@@ -273,13 +273,15 @@ void print_file(char * path)
             {
                 print("    ", OUTPUT_COLOR);
             }
-            else if (character == '\n' || (character >= ' ' && character <= '~'))
+            else if (character == '\n' || (character >= ' ' && character <= '~') || (uint8_t) character >= 0x80)
             {
+                // Bytes from 80h are parts of UTF-8 characters, which the
+                // screen decodes
                 print_char(character, OUTPUT_COLOR);
             }
             else if (character != '\r')
             {
-                // Bytes that the screen can not show as text
+                // Control characters
                 print_char('?', OUTPUT_COLOR);
             }
 

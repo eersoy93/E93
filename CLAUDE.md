@@ -11,12 +11,18 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
   used under the 3-clause BSD license (`LICENSE.BSD-3-Clause`). It is copied
   to the CD as `/etc/pci.ids`; do not add the project header to it.
+- `src/data/fonts/` holds the fonts in the `.hex` format: Modern DOS
+  (`moderndos-8x*.hex`, CC0 1.0, converted from TrueType with
+  `tools/ttf2hex.py`) for text modes and Unscii (`unscii-*.hex`, public
+  domain) for graphics modes. `tools/fontgen.py` makes `src/gen/font_data.c`
+  from them during the build. Do not add the project header to them.
 - The license files are copied to the CD with 8.3 names, so that the shell's
   `DIR` and `TYPE` commands show the same names: `LICENSE` as
-  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt` and
-  `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt`.
+  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt`,
+  `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
+  `/docs/cc0.txt`.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
-  `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
+  `test_font.c` for the font data, `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
   `src/E93.iso`) and the QEMU boot test (`boot_test.py`).
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 

@@ -122,8 +122,29 @@ static uint8_t parse_id(const char * text, uint16_t * id)
     return 1;
 }
 
-// Copies a name after skipping the spaces in front of it. The screen shows
-// ASCII only, so each UTF-8 encoded character becomes a single '?'.
+// Returns how many bytes the UTF-8 character starting with the byte has
+static uint32_t utf8_length(uint8_t first_byte)
+{
+    if (first_byte >= 0xF0)
+    {
+        return 4;
+    }
+
+    if (first_byte >= 0xE0)
+    {
+        return 3;
+    }
+
+    if (first_byte >= 0xC0)
+    {
+        return 2;
+    }
+
+    return 1;
+}
+
+// Copies a UTF-8 name after skipping the spaces in front of it. A name that
+// does not fit is cut before a whole character.
 static void copy_name(char * destination, const char * source)
 {
     uint32_t length = 0;
@@ -133,17 +154,19 @@ static void copy_name(char * destination, const char * source)
         source++;
     }
 
-    for (; *source != '\0' && length < PCI_IDS_NAME_SIZE - 1; source++)
+    while (*source != '\0')
     {
-        uint8_t byte = (uint8_t) *source;
+        uint32_t character_length = utf8_length((uint8_t) *source);
 
-        if (byte < 0x80)
+        if (length + character_length > PCI_IDS_NAME_SIZE - 1)
         {
-            destination[length++] = *source;
+            break;
         }
-        else if (byte >= 0xC0)  // First byte of a multi-byte character
+
+        // Copy the character; stop early at the end of a broken one
+        for (uint32_t i = 0; i < character_length && *source != '\0'; i++)
         {
-            destination[length++] = '?';
+            destination[length++] = *source++;
         }
     }
 

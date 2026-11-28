@@ -10,6 +10,7 @@
 #include "../src/fs/path.h"
 #include "../src/libc/memory.h"
 #include "../src/libc/string.h"
+#include "../src/libc/utf8.h"
 
 // Compiling this header checks its on-disk structure sizes (_Static_assert)
 #include "../src/fs/iso9660.h"
@@ -220,6 +221,59 @@ static void test_path_resolve(void)
     CHECK(path_resolve("/", "", small, 1) == PATH_ERROR_TOO_LONG);
 }
 
+// Decodes the bytes and returns how many characters were written
+static int decode(const char * bytes, uint32_t * characters, int limit)
+{
+    struct utf8_decoder decoder = {0, 0, 0};
+    int count = 0;
+
+    for (int i = 0; bytes[i] != '\0'; i++)
+    {
+        uint32_t output[2];
+        uint8_t written = utf8_decode_byte(&decoder, (uint8_t) bytes[i], output);
+
+        for (uint8_t j = 0; j < written && count < limit; j++)
+        {
+            characters[count++] = output[j];
+        }
+    }
+
+    return count;
+}
+
+static void test_utf8_decode(void)
+{
+    uint32_t c[8];
+
+    CHECK(decode("Az", c, 8) == 2 && c[0] == 'A' && c[1] == 'z');
+    // "ş", "€" and U+1FB00 in 2, 3 and 4 bytes
+    CHECK(decode("\xC5\x9F", c, 8) == 1 && c[0] == 0x015F);
+    CHECK(decode("\xE2\x82\xAC", c, 8) == 1 && c[0] == 0x20AC);
+    CHECK(decode("\xF0\x9F\xAC\x80", c, 8) == 1 && c[0] == 0x1FB00);
+    CHECK(decode("a\xC3\xA7" "b", c, 8) == 3 && c[0] == 'a' && c[1] == 0xE7 && c[2] == 'b');
+
+    // A character cut by an ASCII byte or by a new first byte
+    CHECK(decode("\xE2\x82" "a", c, 8) == 2 && c[0] == UTF8_REPLACEMENT_CHARACTER && c[1] == 'a');
+    CHECK(decode("\xC5\xC5\x9F", c, 8) == 2 && c[0] == UTF8_REPLACEMENT_CHARACTER && c[1] == 0x015F);
+
+    // Bytes that are never valid, continuation bytes alone, too long
+    // encodings, surrogates and values above U+10FFFF
+    CHECK(decode("\xC0\xFF\x80", c, 8) == 3 && c[0] == UTF8_REPLACEMENT_CHARACTER
+          && c[1] == UTF8_REPLACEMENT_CHARACTER && c[2] == UTF8_REPLACEMENT_CHARACTER);
+    CHECK(decode("\xE0\x81\x81", c, 8) == 1 && c[0] == UTF8_REPLACEMENT_CHARACTER);
+    CHECK(decode("\xED\xA0\x80", c, 8) == 1 && c[0] == UTF8_REPLACEMENT_CHARACTER);
+    CHECK(decode("\xF4\x90\x80\x80", c, 8) == 1 && c[0] == UTF8_REPLACEMENT_CHARACTER);
+    CHECK(decode("\xF4\x8F\xBF\xBF", c, 8) == 1 && c[0] == 0x10FFFF);
+
+    // The decoder keeps an unfinished character between calls
+    struct utf8_decoder decoder;
+    uint32_t output[2];
+
+    utf8_decoder_reset(&decoder);
+    CHECK(utf8_decode_byte(&decoder, 0xC4, output) == 0);
+    CHECK(utf8_decode_byte(&decoder, 0x9F, output) == 1 && output[0] == 0x011F);
+}
+
 int main(void)
 {
     test_int_to_ascii();
@@ -234,6 +288,7 @@ int main(void)
     test_memory_copy();
     test_kmalloc();
     test_path_resolve();
+    test_utf8_decode();
 
     printf("%d checks, %d failures\n", checks, failures);
 

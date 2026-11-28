@@ -53,8 +53,9 @@ const struct vga_mode * vga_get_mode(uint8_t index);
 // Returns 0 if there is no such mode.
 uint8_t vga_set_mode(uint8_t index);
 
-// Drawing for the text console in graphics modes
-void vga_draw_char(int col, int row, uint8_t character, uint8_t attribute, uint8_t with_cursor);
+// Drawing for the text console in graphics modes; the character is a
+// Unicode code point
+void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t with_cursor);
 void vga_fill_screen(uint8_t color);
 void vga_scroll_up(void);
 

@@ -10,3 +10,6 @@ iso/
 .vscode/
 tests/test_libc
 tests/test_iso9660
+
+src/gen/
+tests/test_font

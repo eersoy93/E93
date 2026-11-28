@@ -1,6 +1,6 @@
 This license applies to src/data/pci.ids, the PCI ID database from
 The PCI ID Repository (https://pci-ids.ucw.cz/). It is copied to the E93 CD
-as /boot/pci.ids.
+as /etc/pci.ids.
 
 The header of pci.ids allows it to be distributed under either the GNU
 General Public License (version 2 or higher) or the 3-clause BSD License.

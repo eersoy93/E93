@@ -1,5 +1,6 @@
-# Unit tests for the E93 C library and the ISO 9660 file system, built and
-# run on the host. The ISO 9660 tests read the ISO image, so build it first.
+# Unit tests for the E93 C library, the fonts and the ISO 9660 file system,
+# built and run on the host. The ISO 9660 tests read the ISO image, so build
+# it first.
 
 CC ?= gcc
 
@@ -21,12 +22,17 @@ SRC = ../src
 
 all: test
 
-test: test_libc test_iso9660
+test: test_libc test_font test_iso9660
 	./test_libc
+	./test_font $(SRC)/data/fonts
 	./test_iso9660 $(SRC)/E93.iso $(SRC)/data/pci.ids
 
-test_libc: test_libc.c string.o memory.o path.o
+test_libc: test_libc.c string.o memory.o path.o utf8.o
 	$(CC) $(CFLAGS) $^ -o $@
+
+# Uses the host C library, like test_iso9660
+test_font: test_font.c font.o font_data.o
+	$(CC) $(BASE_CFLAGS) $^ -o $@
 
 # Uses the host C library (strcmp, memcmp, ...) for its checks, so it is
 # compiled without the renames
@@ -45,8 +51,21 @@ path.o: $(SRC)/fs/path.c $(SRC)/fs/path.h
 string.o: $(SRC)/libc/string.c $(SRC)/libc/string.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
+utf8.o: $(SRC)/libc/utf8.c $(SRC)/libc/utf8.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+font.o: $(SRC)/drivers/font.c $(SRC)/drivers/font.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+font_data.o: $(SRC)/gen/font_data.c $(SRC)/drivers/font.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Made by the kernel build from the .hex fonts
+$(SRC)/gen/font_data.c: ../tools/fontgen.py $(wildcard $(SRC)/data/fonts/*.hex)
+	$(MAKE) -C $(SRC) gen/font_data.c
+
 memory.o: $(SRC)/libc/memory.c $(SRC)/libc/memory.h
 	$(CC) $(CFLAGS) $(MEMORY_CFLAGS) -c $< -o $@
 
 clean:
-	rm -f test_libc test_iso9660 *.o
+	rm -f test_libc test_font test_iso9660 *.o

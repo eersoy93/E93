@@ -6,19 +6,29 @@
 
 #include "screen.h"
 
+#include "font.h"
 #include "vga.h"
 #include "../cpu/drvutils.h"
 #include "../cpu/ports.h"
+#include "../libc/utf8.h"
 
 #include <stdint.h>
 
 #define CELL_COUNT_LIMIT (VGA_CONSOLE_COLS_LIMIT * VGA_CONSOLE_ROWS_LIMIT)
 
-// The characters and attributes of the console, laid out like the text mode
-// memory. Text modes show them at 0xB8000; graphics modes draw them with the
-// VGA font. They are also used to keep the text when the mode changes.
-static uint8_t cells[CELL_COUNT_LIMIT * 2];
-static uint8_t cells_copy[CELL_COUNT_LIMIT * 2];
+struct cell {
+    uint32_t character;  // Unicode code point
+    uint8_t attribute;   // Colors, as in text modes
+};
+
+// The characters of the console, row by row. Text modes show them at
+// 0xB8000 with code page 437; graphics modes draw them with the Unicode
+// font. They are also used to keep the text when the mode changes.
+static struct cell cells[CELL_COUNT_LIMIT];
+static struct cell cells_copy[CELL_COUNT_LIMIT];
+
+// The printed text is UTF-8; a character may come in more than one call
+static struct utf8_decoder decoder;
 
 static int screen_cols = BOOT_COLS;
 static int screen_rows = BOOT_ROWS;
@@ -36,44 +46,52 @@ static uint8_t cursor_drawn = 0;  // Graphics modes: the cursor cell has the und
 
 // Private Kernel API Definitions
 
+static void write_text_memory(int index)
+{
+    uint8_t * video_memory = (uint8_t *) VIDEO_ADDRESS;
+
+    video_memory[index * 2] = font_unicode_to_cp437(cells[index].character);
+    video_memory[index * 2 + 1] = cells[index].attribute;
+}
+
 static void copy_cells_to_text_memory(void)
 {
-    memory_copy(cells, (uint8_t *) VIDEO_ADDRESS, (uint32_t) (screen_cols * screen_rows * 2));
+    for (int i = 0; i < screen_cols * screen_rows; i++)
+    {
+        write_text_memory(i);
+    }
 }
 
 static void blank_cells(int first_cell, int cell_count)
 {
     for (int i = first_cell; i < first_cell + cell_count; i++)
     {
-        cells[i * 2] = ' ';
-        cells[i * 2 + 1] = CLRSCR_COLOR;
+        cells[i].character = ' ';
+        cells[i].attribute = CLRSCR_COLOR;
     }
 }
 
 // Shows a cell of the console on the screen
 static void show_cell(int col, int row, uint8_t with_cursor)
 {
-    int index = (row * screen_cols + col) * 2;
+    int index = row * screen_cols + col;
 
     if (screen_text_mode)
     {
-        char * video_memory = VIDEO_ADDRESS;
-
-        video_memory[index] = (char) cells[index];
-        video_memory[index + 1] = (char) cells[index + 1];
+        write_text_memory(index);
     }
     else
     {
-        vga_draw_char(col, row, cells[index], cells[index + 1], with_cursor);
+        vga_draw_char(col, row, cells[index].character, cells[index].attribute, with_cursor);
     }
 }
 
-static void put_cell(int col, int row, char character, char attribute)
+static void put_cell(int col, int row, uint32_t character, char attribute)
 {
-    int index = (row * screen_cols + col) * 2;
+    int index = row * screen_cols + col;
 
-    cells[index] = (uint8_t) character;
-    cells[index + 1] = (uint8_t) attribute;
+    cells[index].character = character;
+    cells[index].attribute = (uint8_t) attribute;
     show_cell(col, row, 0);
 }
 
@@ -127,9 +145,8 @@ static void show_cursor(void)
 
 static void scroll_up(void)
 {
-    int line_size = screen_cols * 2;
-
-    memory_copy(cells + line_size, cells, (uint32_t) (line_size * (screen_rows - 1)));
+    memory_copy((uint8_t *) (cells + screen_cols), (uint8_t *) cells,
+                (uint32_t) (sizeof(struct cell) * screen_cols * (screen_rows - 1)));
     blank_cells((screen_rows - 1) * screen_cols, screen_cols);
 
     if (screen_text_mode)
@@ -147,8 +164,8 @@ static void scroll_up(void)
     }
 }
 
-// Prints a character at the cursor and moves the cursor
-static void put_char(char character, char attribute)
+// Prints a Unicode character at the cursor and moves the cursor
+static void put_char(uint32_t character, char attribute)
 {
     if (!attribute)
     {
@@ -258,7 +275,7 @@ void printl_color(char * message, char color)
     printl_at_color(message, -1, -1, color);
 }
 
-// Print message at specific location with specfific color
+// Print UTF-8 message at specific location with specfific color
 void printl_at_color(char * message, int col, int row, char color)
 {
     hide_cursor();
@@ -271,7 +288,13 @@ void printl_at_color(char * message, int col, int row, char color)
 
     for (int i = 0; message[i] != 0; i++)
     {
-        put_char(message[i], color);
+        uint32_t characters[2];
+        uint8_t count = utf8_decode_byte(&decoder, (uint8_t) message[i], characters);
+
+        for (uint8_t c = 0; c < count; c++)
+        {
+            put_char(characters[c], color);
+        }
     }
 
     show_cursor();
@@ -334,7 +357,8 @@ uint8_t screen_set_mode(uint8_t mode_index)
 
     int copied_cols = (old_cols < mode->cols) ? old_cols : mode->cols;
 
-    memory_copy(cells, cells_copy, (uint32_t) (screen_cols * screen_rows * 2));
+    memory_copy((uint8_t *) cells, (uint8_t *) cells_copy,
+                (uint32_t) (sizeof(struct cell) * screen_cols * screen_rows));
 
     vga_set_mode(mode_index);
 
@@ -348,9 +372,9 @@ uint8_t screen_set_mode(uint8_t mode_index)
 
     for (int row = 0; row < kept_rows; row++)
     {
-        memory_copy(cells_copy + (first_row + row) * old_cols * 2,
-                    cells + row * screen_cols * 2,
-                    (uint32_t) (copied_cols * 2));
+        memory_copy((uint8_t *) (cells_copy + (first_row + row) * old_cols),
+                    (uint8_t *) (cells + row * screen_cols),
+                    (uint32_t) (sizeof(struct cell) * copied_cols));
     }
 
     cursor_row = kept_rows - 1;
@@ -380,9 +404,9 @@ uint8_t screen_set_mode(uint8_t mode_index)
         {
             for (int col = 0; col < screen_cols; col++)
             {
-                int index = (row * screen_cols + col) * 2;
+                int index = row * screen_cols + col;
 
-                if (cells[index] != ' ' || (cells[index + 1] & 0x70) != 0)
+                if (cells[index].character != ' ' || (cells[index].attribute & 0x70) != 0)
                 {
                     show_cell(col, row, 0);
                 }

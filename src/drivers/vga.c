@@ -6,6 +6,7 @@
 
 #include "vga.h"
 
+#include "font.h"
 #include "../cpu/ports.h"
 
 #include <stddef.h>
@@ -183,13 +184,6 @@ static const struct vga_mode vga_modes[] = {
 
 static const struct vga_mode * current_mode = NULL;
 
-// The BIOS font is copied from plane 2 before the first mode change, as
-// graphics modes overwrite it. The 8 line font is made from it by merging
-// each pair of scan lines.
-static uint8_t font_16[FONT_CHARS * 16];
-static uint8_t font_8[FONT_CHARS * 8];
-static uint8_t font_saved = 0;
-
 
 // Register Access
 
@@ -313,32 +307,12 @@ static void begin_plane_access(uint8_t plane_mask)
     gc_write(GC_BIT_MASK, 0xFF);
 }
 
-static void save_font(void)
-{
-    volatile uint8_t * plane = VGA_GRAPHICS_MEMORY;
-
-    begin_plane_access(0x00);  // Read only
-
-    for (int c = 0; c < FONT_CHARS; c++)
-    {
-        for (int line = 0; line < 16; line++)
-        {
-            font_16[c * 16 + line] = plane[c * FONT_SLOT_SIZE + line];
-        }
-
-        for (int line = 0; line < 8; line++)
-        {
-            font_8[c * 8 + line] = font_16[c * 16 + line * 2] | font_16[c * 16 + line * 2 + 1];
-        }
-    }
-
-    font_saved = 1;
-}
-
+// Loads the text mode font (code page 437) into plane 2, the memory of the
+// character generator
 static void load_font(uint8_t char_height)
 {
     volatile uint8_t * plane = VGA_GRAPHICS_MEMORY;
-    const uint8_t * font = (char_height == 8) ? font_8 : font_16;
+    const uint8_t * font = (char_height == 8) ? font_text_8 : font_text_16;
 
     begin_plane_access(0x04);
 
@@ -385,16 +359,6 @@ static void fill_memory(volatile uint8_t * memory, uint8_t value, uint32_t size)
     }
 }
 
-static const uint8_t * glyph_of(uint8_t character)
-{
-    if (current_mode->char_height == 8)
-    {
-        return &font_8[character * 8];
-    }
-
-    return &font_16[character * 16];
-}
-
 
 // Public Kernel API Definitions
 
@@ -422,12 +386,6 @@ uint8_t vga_set_mode(uint8_t index)
         return 0;
     }
 
-    // The first call runs in the text mode left by the BIOS and GRUB
-    if (!font_saved)
-    {
-        save_font();
-    }
-
     display_off();
     write_registers(mode->registers);
 
@@ -449,9 +407,10 @@ uint8_t vga_set_mode(uint8_t index)
     return 1;
 }
 
-// Draws a character cell of the text console. The cursor is an underline
-// on the last scan line, like the text mode cursor of E93.
-void vga_draw_char(int col, int row, uint8_t character, uint8_t attribute, uint8_t with_cursor)
+// Draws a character cell of the text console with the Unicode font. The
+// cursor is an underline on the last scan line, like the text mode cursor
+// of E93.
+void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t with_cursor)
 {
     if (current_mode == NULL || current_mode->memory_model == VGA_MEMORY_TEXT)
     {
@@ -459,8 +418,8 @@ void vga_draw_char(int col, int row, uint8_t character, uint8_t attribute, uint8
     }
 
     volatile uint8_t * memory = VGA_GRAPHICS_MEMORY;
-    const uint8_t * glyph = glyph_of(character);
     uint8_t height = current_mode->char_height;
+    const uint8_t * glyph = font_unicode_glyph(character, height);
     uint8_t foreground = attribute & 0x0F;
     uint8_t background = (attribute >> 4) & 0x07;  // Bit 7 blinks in text modes
     uint32_t y = (uint32_t) row * height;

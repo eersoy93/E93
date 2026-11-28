@@ -6,7 +6,7 @@
 #
 # Boots the E93 ISO in QEMU without a display, types shell commands through
 # the QEMU monitor and checks the text in VGA memory (0xB8000). Graphics
-# modes are checked with screenshots of the QEMU display.
+# modes and the fonts are checked with screenshots of the QEMU display.
 #
 # Usage: boot_test.py path/to/E93.iso
 
@@ -18,6 +18,13 @@ import tempfile
 import time
 
 VGA_TEXT_ADDRESS = 0xB8000
+
+FONTS_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "data", "fonts")
+
+# The UTF-8 text of /boot/unicode.txt, and how text modes show it with
+# code page 437: letters that it does not have become their base letters
+UNICODE_TEXT = "Unicode: \u00e7\u011f\u0131\u00f6\u015f\u00fc \u00c7\u011e\u0130\u00d6\u015e\u00dc \u20ac"
+UNICODE_TEXT_CP437 = "Unicode: \u00e7gi\u00f6s\u00fc \u00c7GI\u00d6S\u00dc ?"
 
 BOOT_TIMEOUT = 90       # GRUB waits 10 seconds in its menu before booting
 COMMAND_TIMEOUT = 15
@@ -66,7 +73,7 @@ def read_screen(monitor, dump_path, cols=80, rows=25):
     with open(dump_path, "rb") as dump:
         data = dump.read()
     characters = data[0::2]
-    lines = [characters[i:i + cols].decode("ascii", "replace").rstrip() for i in range(0, len(characters), cols)]
+    lines = [characters[i:i + cols].decode("cp437").rstrip() for i in range(0, len(characters), cols)]
     return "\n".join(lines)
 
 
@@ -117,6 +124,37 @@ def wait_for_picture(monitor, picture_path, size, timeout, stable_count=1):
             previous = None
         time.sleep(0.5)
     raise AssertionError("Display is %r, not %r with a picture" % (picture_size, size))
+
+
+def read_hex_font(name):
+    """Returns {character: rows} of the 8 pixels wide glyphs of a .hex font."""
+    glyphs = {}
+    with open(os.path.join(FONTS_DIRECTORY, name)) as hex_file:
+        for line in hex_file:
+            codepoint, _, bitmap = line.strip().partition(":")
+            if len(bitmap) in (16, 32):
+                glyphs[chr(int(codepoint, 16))] = list(bytes.fromhex(bitmap))
+    return glyphs
+
+
+def check_glyphs(monitor, picture_path, size, cell_size, row, text, font):
+    """Checks that the characters of the text are drawn with the font from
+    the start of a row of the screen. Pixels that are not black belong to
+    the characters."""
+    cell_width, cell_height = cell_size
+    picture_size, pixels = read_picture(monitor, picture_path)
+    assert picture_size == size, "Display is %r, not %r" % (picture_size, size)
+    for col, character in enumerate(text):
+        expected = font[character][:cell_height]
+        drawn = []
+        for y in range(cell_height):
+            bits = 0
+            for x in range(8):
+                offset = (((row * cell_height + y) * size[0]) + col * cell_width + x) * 3
+                if pixels[offset:offset + 3] != b"\0\0\0":
+                    bits |= 0x80 >> x
+            drawn.append(bits)
+        assert drawn == expected, "Glyph of %r at column %d is %r, not %r" % (character, col, drawn, expected)
 
 
 def type_text(monitor, text):
@@ -217,6 +255,14 @@ def run_graphics_boot(iso_path, temp_dir):
         screen = wait_for_text(monitor, dump_path, "VGA mode set: VGA 1: 80x25 text (mode 03h)", COMMAND_TIMEOUT)
         assert "Type HELP for help." in screen, screen
         assert ">vgamode 1\n" in screen, screen
+
+        print("Checking UTF-8 text and the graphics mode font...")
+        type_text(monitor, "vgamode 5\n")
+        type_text(monitor, "cls\n")
+        type_text(monitor, "type /boot/unicode.txt\n")
+        wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=4)
+        check_glyphs(monitor, picture_path, (640, 480), (8, 16), 1, UNICODE_TEXT,
+                     read_hex_font("unscii-16.hex"))
     finally:
         stop_qemu(qemu, monitor)
 
@@ -258,9 +304,10 @@ def run(iso_path):
             print("Checking the DIR command...")
             type_text(monitor, "cls\n")
             type_text(monitor, "dir /boot\n")
-            screen = wait_for_text(monitor, dump_path, "3 entries", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
             assert "<DIR>       grub" in screen, screen
             assert "test.txt" in screen, screen
+            assert "unicode.txt" in screen, screen
             type_text(monitor, "cls\n")
             type_text(monitor, "dir /etc\n")
             screen = wait_for_text(monitor, dump_path, "1 entries", COMMAND_TIMEOUT)
@@ -268,10 +315,11 @@ def run(iso_path):
             # The license files are in /docs
             type_text(monitor, "cls\n")
             type_text(monitor, "dir /docs\n")
-            screen = wait_for_text(monitor, dump_path, "3 entries", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
             assert "license.txt" in screen, screen
             assert "gplv2.txt" in screen, screen
             assert "bsd3.txt" in screen, screen
+            assert "cc0.txt" in screen, screen
 
             print("Checking the TYPE command...")
             type_text(monitor, "cls\n")
@@ -279,6 +327,14 @@ def run(iso_path):
             wait_for_text(monitor, dump_path, "Hello from the E93 CD-ROM!", COMMAND_TIMEOUT)
             type_text(monitor, "type /boot/missing.txt\n")
             wait_for_text(monitor, dump_path, "File not found: /boot/missing.txt", COMMAND_TIMEOUT)
+
+            print("Checking UTF-8 text and the text mode font...")
+            type_text(monitor, "cls\n")
+            type_text(monitor, "type /boot/unicode.txt\n")
+            wait_for_text(monitor, dump_path, ">type /boot/unicode.txt\n" + UNICODE_TEXT_CP437 + "\n", COMMAND_TIMEOUT)
+            # 80x25 text has 9x16 characters; the 9th pixel column is blank
+            check_glyphs(monitor, picture_path, (720, 400), (9, 16), 1, UNICODE_TEXT_CP437,
+                         read_hex_font("moderndos-8x16.hex"))
 
             print("Checking the CD and PWD commands...")
             type_text(monitor, "cls\n")
@@ -291,7 +347,7 @@ def run(iso_path):
             # DIR and TYPE use the current directory for relative paths
             type_text(monitor, "cls\n")
             type_text(monitor, "dir\n")
-            screen = wait_for_text(monitor, dump_path, "3 entries", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
             assert "<DIR>       grub" in screen, screen
             type_text(monitor, "type test.txt\n")
             wait_for_text(monitor, dump_path, "Hello from the E93 CD-ROM!", COMMAND_TIMEOUT)
