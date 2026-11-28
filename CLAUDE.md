@@ -1,0 +1,78 @@
+# CLAUDE.md
+
+This file tells Claude Code how to work in the E93 repository.
+
+## Project
+
+E93 is a hobby operating system for old PCs (i386 and later), written in C and
+NASM assembly and booted by GRUB 0.97 from an ISO image.
+
+- `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/`, `win32/`.
+- `tests/` holds the host-side C library unit tests (`test_libc.c`) and the
+  QEMU boot test (`boot_test.py`).
+- `.github/workflows/ci.yml` runs the same build and tests on every push.
+
+The kernel is built with `-march=i386 -Werror`: the code must compile without
+warnings and must not need instructions newer than the 386.
+
+Every source file starts with the project header (DESCRIPTION, AUTHOR,
+COPYRIGHT, LICENSE). Keep it in new files.
+
+## Commands
+
+Run these from the `src/` directory:
+
+- `make iso`: build `E93.iso`
+- `make test`: build the ISO, run the C library unit tests and the QEMU boot test
+- `make run`: boot the ISO in QEMU (opens a window)
+- `make clean`: remove the build outputs
+
+## Required checks after every code change
+
+When a response adds, removes or changes any code (C, assembly, headers,
+Makefiles, linker script, GRUB menu or tests), do all three steps below before
+the response ends. Do them again after each round of changes, even small ones.
+Skip them only when the response changed nothing but documentation.
+
+### 1. Run the tests
+
+```bash
+make -C src test
+```
+
+All unit tests and the boot test must pass. If a test fails, fix the cause and
+run the tests again. Do not end the response with failing tests without saying
+so clearly, together with the failing output.
+
+### 2. Try the OS with `make run`
+
+`make run` starts QEMU and keeps running until its window is closed, so run it
+with a time limit:
+
+```bash
+timeout 30 make -C src run
+```
+
+Exit code 124 means QEMU booted and ran until the time limit, which is the
+expected result. Any other exit code, or an error from the build or from QEMU,
+means the run failed: investigate and fix it. Report what happened in the
+response.
+
+### 3. Plagiarism check
+
+Review every line added or changed in the response (`git diff` and any new
+files) for copied code:
+
+- The code must be original. It must not be copied, or copied with only
+  renamed identifiers, from os-tutorial, The Little Book About OS Development,
+  the OSDev Wiki and forum, Linux, other hobby OS projects, Stack Overflow or
+  any other source.
+- Using a reference for facts (port numbers, register layouts, PCI IDs,
+  hardware sequences, ISO 9660 structures) is fine; the code that uses those
+  facts must be written for E93.
+- If a non-trivial idea or algorithm was taken from a source, make sure the
+  source is listed in the References section of `README.md`.
+- No code may be added under a license incompatible with E93's MIT license.
+
+At the end of the response, state the result of the check: either that no
+copied code was found, or which parts look copied and how they were rewritten.
