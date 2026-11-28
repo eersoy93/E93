@@ -36,25 +36,9 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 
 ## ROADMAP
 
-### 0.3.0
-
-- [ ] Make initial Windows mode. 
-
-### 0.2.x
-
-- [X] Add/Improve device drivers and implementations to the C library as much as possible.
-
-### 0.2.0
-
-- [X] Restructure the OS.
-
-### 0.1.x
-
-- [X] Add/Improve device drivers and implementations to the C library as much as possible.
-
-### 0.1.0
-
-- [X] Rewrite the bootloader with [The Little Book About OS Development](https://littleosbook.github.io/).
+### 0.5.0
+- [ ] Make initial CD-ROM read/write support
+- [ ] Use pci.ids instead of embedding names
 
 ## References
 
