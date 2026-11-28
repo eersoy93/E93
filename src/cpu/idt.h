@@ -9,8 +9,10 @@
 
 #include <stdint.h>
 
+#include "gdt.h"
+
 // Segment selectors
-#define KERNEL_CS (uint16_t)0x08
+#define KERNEL_CS KERNEL_CODE_SELECTOR
 
 // Interrupt gate handler struct
 typedef struct

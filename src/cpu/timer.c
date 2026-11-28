@@ -46,12 +46,19 @@ void init_timer(uint32_t frequency)
     register_interrupt_handler(IRQ0, timer_callback);
 }
 
+uint32_t timer_get_ticks(void)
+{
+    return tick;
+}
+
+// Requires interrupts to be enabled
 void wait_timer(uint32_t ticks)
 {
-    uint32_t ticks_end = tick + ticks;
+    uint32_t ticks_start = tick;
 
-    while (tick < ticks_end)
+    // Unsigned subtraction keeps working when the tick counter wraps around
+    while ((uint32_t)(tick - ticks_start) < ticks)
     {
-        asm volatile("nop");
+        asm volatile("hlt");
     }
 }

@@ -7,10 +7,11 @@ bits 32
 global shell_entry
 
 MAGIC_NUMBER       equ 0x1BADB002
-FLAGS              equ 0x00000004
+FLAGS              equ 0x00000003  ; Page-align modules (bit 0) and pass memory information (bit 1)
 CHECKSUM           equ -(MAGIC_NUMBER + FLAGS)
-SHELL_STACK_SIZE   equ 4096
+SHELL_STACK_SIZE   equ 16384
 
+extern gdt_install
 extern shell_main
 
 section .multiboot
@@ -32,9 +33,16 @@ shell_entry:
     ; Push parameters onto the stack in reverse order (cdecl calling convention)
     push ebx              ; Push multiboot_info pointer
     push eax              ; Push magic number
+
+    ; Load the kernel's own GDT (takes no arguments, so the pushed values stay intact)
+    call gdt_install
+
     call shell_main
 
+    ; Halt forever if shell_main returns
+    cli
 .loop:
+    hlt
     jmp .loop
 
 section .bss

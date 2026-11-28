@@ -7,6 +7,6 @@
 #ifndef HALT_H
 #define HALT_H
 
-void halt(void);
+void halt(void) __attribute__((noreturn));
 
 #endif

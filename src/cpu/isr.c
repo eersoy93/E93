@@ -6,6 +6,7 @@
 
 #include "isr.h"
 
+#include "halt.h"
 #include "idt.h"
 #include "ports.h"
 #include "timer.h"
@@ -107,31 +108,60 @@ char * isr_exception_messages[] =
     "x87 Floating Point Fault",
     "Alignment Check",
     "Machine Check",
+    "SIMD Floating Point Exception",
+    "Virtualization Exception",
+    "Control Protection Exception",
     "Reserved",
     "Reserved",
     "Reserved",
     "Reserved",
     "Reserved",
     "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
-    "Reserved",
+    "Hypervisor Injection Exception",
+    "VMM Communication Exception",
+    "Security Exception",
     "Reserved"
 };
 
 void isr_handler(registers_struct_type * registers)
 {
-    printl_color("Received interrupt: ", OUTPUT_COLOR);
-    char interrupt_no_str[3];
-    int_to_ascii(registers->interrupt_no, interrupt_no_str);
-    printl_color(interrupt_no_str, OUTPUT_COLOR);
-    printl_color("\n", OUTPUT_COLOR);
+    uint32_t interrupt_no = registers->interrupt_no;
 
-    printl_color(isr_exception_messages[registers->interrupt_no], OUTPUT_COLOR);
-    printl_color("\n", OUTPUT_COLOR);
+    printl_color("Received interrupt: ", ERROR_COLOR);
+    char interrupt_no_str[12] = "";
+    int_to_ascii(interrupt_no, interrupt_no_str);
+    printl_color(interrupt_no_str, ERROR_COLOR);
+    printl_color("\n", ERROR_COLOR);
+
+    if (interrupt_no < 32)
+    {
+        printl_color(isr_exception_messages[interrupt_no], ERROR_COLOR);
+        printl_color("\n", ERROR_COLOR);
+    }
+
+    char error_code_str[12] = "";
+    hex_to_ascii(registers->error_code, error_code_str);
+    printl_color("Error code: ", ERROR_COLOR);
+    printl_color(error_code_str, ERROR_COLOR);
+    printl_color("\n", ERROR_COLOR);
+
+    char eip_str[12] = "";
+    hex_to_ascii(registers->eip, eip_str);
+    printl_color("EIP: ", ERROR_COLOR);
+    printl_color(eip_str, ERROR_COLOR);
+    printl_color("\n", ERROR_COLOR);
+
+    // Debug, breakpoint and overflow are traps: execution can continue
+    // after the instruction that caused them.
+    if (interrupt_no == 1 || interrupt_no == 3 || interrupt_no == 4)
+    {
+        return;
+    }
+
+    // Returning from a fault would execute the faulting instruction again
+    // and loop forever, so stop here.
+    printl_color("The system has been halted.\n", ERROR_COLOR);
+    halt();
 }
 
 void register_interrupt_handler(uint8_t n, isr_t handler)
@@ -154,7 +184,9 @@ void irq_handler(registers_struct_type * registers)
 void irq_install(void)
 {
     printl_color("Initializing the IRQs...\n", OUTPUT_COLOR);
-    asm volatile("sti");
-    init_timer(50);
+    init_timer(TIMER_FREQUENCY);
     init_keyboard();
+
+    // Enable interrupts after the handlers have been registered
+    asm volatile("sti");
 }

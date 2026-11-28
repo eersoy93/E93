@@ -9,8 +9,12 @@
 
 #include <stdint.h>
 
+// IRQ0 timer frequency in Hz
+#define TIMER_FREQUENCY 50
+
 void set_PIT_2(uint32_t frequency);
 void init_timer(uint32_t frequency);
+uint32_t timer_get_ticks(void);
 void wait_timer(uint32_t ticks);
 
 #endif

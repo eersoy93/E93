@@ -27,6 +27,9 @@ struct command commands[] = {
 
 void command_execute(char * input_command)
 {
+    // Commands are case-insensitive
+    str_to_upper(input_command);
+
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
     {
         if (strcmp(commands[i].command_name, input_command) == 0)

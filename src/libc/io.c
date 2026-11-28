@@ -34,31 +34,19 @@ void println(char * str, char attribute)
     print("\n", attribute);
 }
 
+// Waits for a key press and returns its character.
+// Enter returns KEY_CHAR_ENTER and Backspace returns KEY_CHAR_BACKSPACE.
 char read_char(void)
 {
-    while(current_mode == KEYUP);
+    char character = 0;
 
-    if (current_scancode > SCANCODE_MAX)
+    // Sleep until the next interrupt instead of busy-waiting
+    while ((character = keyboard_get_char()) == 0)
     {
-        current_mode = KEYUP;
-        return '?';
+        asm volatile("hlt");
     }
-    else if (current_scancode == ENTER)
-    {
-        current_mode = KEYUP;
-        return ENTER;
-    }
-    else if (current_scancode == BACKSPACE)
-    {
-        current_mode = KEYUP;
-        return BACKSPACE;
-    }
-    else
-    {
-        current_mode = KEYUP;
-        char character = scancode_ascii[(int)current_scancode];
-        return character;
-    }
+
+    return character;
 }
 
 char * input(void)
@@ -71,7 +59,7 @@ char * input(void)
     while(TRUE)
     {
         char c = read_char();
-        if (c != ENTER && c != BACKSPACE)
+        if (c >= ' ' && c <= '~')  // Printable characters only
         {
             if (strlen(key_buffer) < INPUT_BUFFER_SIZE - 1)
             {
@@ -79,7 +67,7 @@ char * input(void)
                 print_char(c, OUTPUT_COLOR);
             }
         }
-        else if (c == BACKSPACE)
+        else if (c == KEY_CHAR_BACKSPACE)
         {
             if (key_buffer[0] != '\0')
             {
@@ -87,7 +75,7 @@ char * input(void)
                 printl_backspace();
             }
         }
-        else if (c == ENTER)
+        else if (c == KEY_CHAR_ENTER)
         {
             disable_cursor();
             print("\n", OUTPUT_COLOR);

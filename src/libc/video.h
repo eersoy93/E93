@@ -10,10 +10,9 @@
 #include <stdint.h>
 
 enum video_types {
-    VIDEO_TYPE_NONE = 0,
-    VIDEO_TYPE_COLOR = 1,
-    VIDEO_TYPE_MONO = 2,
-    VIDEO_TYPE_UNKNOWN = 3,
+    VIDEO_TYPE_VGA = 1,      // VGA compatible color display (required)
+    VIDEO_TYPE_MONO = 2,     // Monochrome display (not supported)
+    VIDEO_TYPE_UNKNOWN = 3,  // CGA, EGA or unknown display (not supported)
 };
 
 enum video_types get_video_type(void);

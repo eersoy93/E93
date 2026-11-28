@@ -14,12 +14,14 @@
 
 void init(void)
 {
-    if (get_video_type() == VIDEO_TYPE_COLOR)
+    // E93 requires at least a VGA compatible video card
+    if (get_video_type() == VIDEO_TYPE_VGA)
     {
-        println("Your video card is colored!", OUTPUT_COLOR);
+        println("Your video card is VGA compatible!", OUTPUT_COLOR);
     }
     else
     {
+        println("E93 requires a VGA compatible video card!", ERROR_COLOR);
         end();
     }
 

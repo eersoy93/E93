@@ -51,6 +51,23 @@ static void ide_outsw(uint16_t port, uint16_t selector, uint32_t offset, uint32_
 
 static void ide_irq_callback(registers_struct_type * registers);
 
+// Wait until all bits in mask are clear in the status register.
+// Returns 0 on success, or 1 on timeout.
+static uint8_t ide_wait_status_clear(uint8_t channel, uint8_t mask)
+{
+    uint32_t ticks_start = timer_get_ticks();
+
+    while (ide_read(channel, ATA_REG_STATUS) & mask)
+    {
+        if ((uint32_t)(timer_get_ticks() - ticks_start) >= IDE_TIMEOUT_TICKS)
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 // Send the 12-byte ATAPI packet to a data port.
 static void ide_send_atapi_packet(uint16_t port)
 {
@@ -176,8 +193,10 @@ uint8_t ide_polling(uint8_t channel, uint8_t advanced_check)
         ide_read(channel, ATA_REG_ALTSTATUS);
     }
 
-
-    while (ide_read(channel, ATA_REG_STATUS) & ATA_SR_BSY);
+    if (ide_wait_status_clear(channel, ATA_SR_BSY))
+    {
+        return IDE_ERROR_TIMEOUT;
+    }
 
     if (advanced_check)
     {
@@ -265,6 +284,11 @@ uint8_t ide_print_error(uint32_t drive, uint8_t error)
     {
         printl_color("- Reads Nothing!\n", ERROR_COLOR);
         error = 23;
+    }
+    else if (error == IDE_ERROR_TIMEOUT)
+    {
+        printl_color("- Timeout!\n", ERROR_COLOR);
+        error = 24;
     }
     else if (error == 4)
     {
@@ -364,6 +388,9 @@ void ide_init(uint32_t BAR0, uint32_t BAR1, uint32_t BAR2, uint32_t BAR3, uint32
                 continue;
             }
 
+            uint32_t ticks_start = timer_get_ticks();
+            uint8_t timed_out = 0;
+
             while (1)
             {
                 status = ide_read(i, ATA_REG_STATUS);
@@ -376,6 +403,17 @@ void ide_init(uint32_t BAR0, uint32_t BAR1, uint32_t BAR2, uint32_t BAR3, uint32
                 {
                     break;
                 }
+                if ((uint32_t)(timer_get_ticks() - ticks_start) >= IDE_TIMEOUT_TICKS)
+                {
+                    timed_out = 1;
+                    break;
+                }
+            }
+
+            // Skip devices that do not answer
+            if (timed_out)
+            {
+                continue;
             }
 
             // Check if device is ATAPI
@@ -489,8 +527,11 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
         head      = (lba + 1 - sector) % (16 * 63) / (63);
     }
 
-    // Waitif the drive is busy
-    while (ide_read(channel, ATA_REG_STATUS) & ATA_SR_BSY);
+    // Wait if the drive is busy
+    if (ide_wait_status_clear(channel, ATA_SR_BSY))
+    {
+        return IDE_ERROR_TIMEOUT;
+    }
 
     // Select drive from the controller
     if (lba_mode == 0)
@@ -584,10 +625,24 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
     return 0;
 }
 
-void ide_wait_irq(void)
+// Returns 0 when the IRQ arrives, or IDE_ERROR_TIMEOUT
+uint8_t ide_wait_irq(void)
 {
-    while (!ide_irq_invoked);
+    uint32_t ticks_start = timer_get_ticks();
+
+    while (!ide_irq_invoked)
+    {
+        if ((uint32_t)(timer_get_ticks() - ticks_start) >= IDE_TIMEOUT_TICKS)
+        {
+            return IDE_ERROR_TIMEOUT;
+        }
+
+        // Sleep until the next interrupt (the IDE IRQ or the timer)
+        asm volatile("hlt");
+    }
+
     ide_irq_invoked = 0;
+    return 0;
 }
 
 void ide_irq_handler(void)
@@ -657,7 +712,10 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     // Receive data
     for (int i = 0; i < numsects; i++)
     {
-        ide_wait_irq();
+        if ((error = ide_wait_irq()))
+        {
+            return error;
+        }
         if ((error = ide_polling(channel, 1)))
         {
             return error;
@@ -667,10 +725,16 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     }
 
     // Waiting for an IRQ
-    ide_wait_irq();
+    if ((error = ide_wait_irq()))
+    {
+        return error;
+    }
 
     // Waiting for BSY and DRQ to clear
-    while (ide_read(channel, ATA_REG_STATUS) & (ATA_SR_BSY | ATA_SR_DRQ));
+    if (ide_wait_status_clear(channel, ATA_SR_BSY | ATA_SR_DRQ))
+    {
+        return IDE_ERROR_TIMEOUT;
+    }
 
     return 0;
 }
@@ -788,11 +852,13 @@ void ide_atapi_eject(uint8_t drive)
         }
         else {  // Send the packet data
             ide_send_atapi_packet(bus);
-            ide_wait_irq();
-            error = ide_polling(channel, 1);
-            if ((error == 3))
+            if ((error = ide_wait_irq()) == 0)
             {
-                error = 0;
+                error = ide_polling(channel, 1);
+                if ((error == 3))
+                {
+                    error = 0;
+                }
             }
         }
 

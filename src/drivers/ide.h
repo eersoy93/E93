@@ -9,6 +9,8 @@
 
 #include <stdint.h>
 
+#include "../cpu/timer.h"
+
 // ATA Command Registers
 
 #define ATA_CMD_READ_PIO          0x20
@@ -40,6 +42,12 @@
 #define ATA_IDENT_MAX_LBA         120
 #define ATA_IDENT_COMMANDSETS     164
 #define ATA_IDENT_MAX_LBA_EXT     200
+
+// Timeout for waiting on the drive (5 seconds), in timer ticks
+#define IDE_TIMEOUT_TICKS         (TIMER_FREQUENCY * 5)
+
+// Driver error code returned when the drive does not answer in time
+#define IDE_ERROR_TIMEOUT         5
 
 #define IDE_ATA                   0x00
 #define IDE_ATAPI                 0x01
@@ -147,7 +155,7 @@ void ide_init(uint32_t BAR0, uint32_t BAR1, uint32_t BAR2, uint32_t BAR3, uint32
 
 uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t selector, uint32_t edi);
 
-void ide_wait_irq(void);
+uint8_t ide_wait_irq(void);
 void ide_irq_handler(void);
 
 uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t selector, uint32_t edi);

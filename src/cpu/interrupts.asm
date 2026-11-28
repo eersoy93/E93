@@ -210,9 +210,8 @@ isr16:
     push byte 16
     jmp isr_common_stub
 
-; Alignment Check Exception
+; Alignment Check Exception (with error code)
 isr17:
-    push byte 0
     push byte 17
     jmp isr_common_stub
 
@@ -234,9 +233,8 @@ isr20:
     push byte 20
     jmp isr_common_stub
 
-; Reserved Exception
+; Control Protection Exception (with error code)
 isr21:
-    push byte 0
     push byte 21
     jmp isr_common_stub
 
@@ -282,15 +280,13 @@ isr28:
     push byte 28
     jmp isr_common_stub
 
-; Reserved Exception
+; VMM Communication Exception (with error code)
 isr29:
-    push byte 0
     push byte 29
     jmp isr_common_stub
 
-; Reserved Exception
+; Security Exception (with error code)
 isr30:
-    push byte 0
     push byte 30
     jmp isr_common_stub
 

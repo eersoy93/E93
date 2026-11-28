@@ -9,6 +9,7 @@
 #include "command.h"
 #include "mb_header.h"
 #include "mb_info.h"
+#include "../cpu/halt.h"
 #include "../libc/boolean.h"
 #include "../libc/init.h"
 #include "../libc/io.h"
@@ -25,14 +26,14 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
     {
         println("Invalid magic number!", ERROR_COLOR);
 
-        while(TRUE);
+        halt();
     }
 
     if (!(mb_info->flags & (1 << 2)))
     {
         println("Multiboot command line is not available!", ERROR_COLOR);
 
-        while(TRUE);
+        halt();
     }
 
     char * cmdline = (char *)(mb_info->cmdline);
@@ -48,7 +49,7 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
     {
         println("Mode parameter not found in command line!", ERROR_COLOR);
 
-        while(TRUE);
+        halt();
     }
 
     if (win_mode == 0)
@@ -75,7 +76,7 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
 
         println("Windows mode has not implemented yet!", ERROR_COLOR);
 
-        while(TRUE);
+        halt();
     }
 }
 

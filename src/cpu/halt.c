@@ -8,6 +8,11 @@
 
 void halt(void)
 {
-    asm volatile("cli");
-    asm volatile("hlt");
+    // An NMI can wake the CPU from hlt even with interrupts disabled,
+    // so keep halting in a loop.
+    while (1)
+    {
+        asm volatile("cli");
+        asm volatile("hlt");
+    }
 }
