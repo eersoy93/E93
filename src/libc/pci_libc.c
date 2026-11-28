@@ -46,6 +46,10 @@ char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_i
                     {
                         return "Intel Corporation 82371SB PIIX3 ISA [Natoma/Triton II]";
                     }
+                    case 0x7010:
+                    {
+                        return "Intel Corporation 82371SB PIIX3 IDE [Natoma/Triton II]";
+                    }
                     case 0x7030:
                     {
                         return "Intel Corporation 430VX - 82437VX TVX [Triton VX]";
