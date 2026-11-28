@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "../src/fs/path.h"
 #include "../src/libc/memory.h"
 #include "../src/libc/string.h"
 
@@ -180,6 +181,45 @@ static void test_kmalloc(void)
     CHECK(free_memory_address == 0x201018);
 }
 
+static int resolves_to(const char * current, const char * path, const char * expected)
+{
+    char result[PATH_SIZE];
+
+    return path_resolve(current, path, result, sizeof(result)) == PATH_OK && same(result, expected);
+}
+
+static void test_path_resolve(void)
+{
+    // Absolute paths ignore the current directory
+    CHECK(resolves_to("/BOOT", "/", "/"));
+    CHECK(resolves_to("/BOOT", "/ETC", "/ETC"));
+    CHECK(resolves_to("/", "//BOOT//GRUB/", "/BOOT/GRUB"));
+
+    // Relative paths start from the current directory
+    CHECK(resolves_to("/", "", "/"));
+    CHECK(resolves_to("/BOOT", "", "/BOOT"));
+    CHECK(resolves_to("/", "BOOT", "/BOOT"));
+    CHECK(resolves_to("/BOOT", "GRUB/MENU.LST", "/BOOT/GRUB/MENU.LST"));
+
+    // "." and ".."
+    CHECK(resolves_to("/BOOT/GRUB", ".", "/BOOT/GRUB"));
+    CHECK(resolves_to("/BOOT/GRUB", "..", "/BOOT"));
+    CHECK(resolves_to("/BOOT/GRUB", "../..", "/"));
+    CHECK(resolves_to("/BOOT", "../../../ETC", "/ETC"));
+    CHECK(resolves_to("/", "..", "/"));
+    CHECK(resolves_to("/BOOT", "./GRUB/../TEST.TXT", "/BOOT/TEST.TXT"));
+    CHECK(resolves_to("/", "...", "/..."));
+    CHECK(resolves_to("/", ".A/..B", "/.A/..B"));
+
+    // The result must fit in the buffer with its NUL
+    char small[6];
+    CHECK(path_resolve("/", "BOOT", small, sizeof(small)) == PATH_OK && same(small, "/BOOT"));
+    CHECK(path_resolve("/", "BOOTS", small, sizeof(small)) == PATH_ERROR_TOO_LONG);
+    CHECK(path_resolve("/A", "BCD", small, sizeof(small)) == PATH_ERROR_TOO_LONG);
+    CHECK(path_resolve("/A", "BC", small, sizeof(small)) == PATH_OK && same(small, "/A/BC"));
+    CHECK(path_resolve("/", "", small, 1) == PATH_ERROR_TOO_LONG);
+}
+
 int main(void)
 {
     test_int_to_ascii();
@@ -193,6 +233,7 @@ int main(void)
     test_str_to_upper();
     test_memory_copy();
     test_kmalloc();
+    test_path_resolve();
 
     printf("%d checks, %d failures\n", checks, failures);
 

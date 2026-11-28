@@ -25,7 +25,7 @@ test: test_libc test_iso9660
 	./test_libc
 	./test_iso9660 $(SRC)/E93.iso $(SRC)/data/pci.ids
 
-test_libc: test_libc.c string.o memory.o
+test_libc: test_libc.c string.o memory.o path.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 # Uses the host C library (strcmp, memcmp, ...) for its checks, so it is
@@ -37,6 +37,9 @@ iso9660.o: $(SRC)/fs/iso9660.c $(SRC)/fs/iso9660.h $(SRC)/drivers/cdrom.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 pci_ids.o: $(SRC)/libc/pci_ids.c $(SRC)/libc/pci_ids.h $(SRC)/fs/iso9660.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+path.o: $(SRC)/fs/path.c $(SRC)/fs/path.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 string.o: $(SRC)/libc/string.c $(SRC)/libc/string.h

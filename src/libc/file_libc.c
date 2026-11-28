@@ -8,16 +8,106 @@
 
 #include "../drivers/cdrom.h"
 #include "../fs/iso9660.h"
+#include "../fs/path.h"
 #include "io.h"
+#include "memory.h"
 #include "string.h"
 
 static uint8_t file_buffer[CDROM_SECTOR_SIZE];
+
+// The directory that relative paths start from, always an absolute path
+static char current_directory[PATH_SIZE] = "/";
+
+// The absolute path of the argument of the last command
+static char resolved_path[PATH_SIZE];
 
 static void print_file_error(char * path, uint8_t result)
 {
     print((char *) iso9660_error_string(result), ERROR_COLOR);
     print(": ", ERROR_COLOR);
     println(path, INPUT_COLOR);
+}
+
+// Makes resolved_path the absolute path of path. Prints an error and
+// returns 0 if it is too long.
+static uint8_t resolve_path(char * path)
+{
+    if (path_resolve(current_directory, path, resolved_path, PATH_SIZE) != PATH_OK)
+    {
+        print("Path is too long: ", ERROR_COLOR);
+        println(path, INPUT_COLOR);
+        return 0;
+    }
+
+    return 1;
+}
+
+static char upper_case_char(char character)
+{
+    if (character >= 'a' && character <= 'z')
+    {
+        return character - 'a' + 'A';
+    }
+
+    return character;
+}
+
+static uint8_t names_equal_ignoring_case(const char * name_1, const char * name_2, uint32_t length)
+{
+    for (uint32_t i = 0; i < length; i++)
+    {
+        if (upper_case_char(name_1[i]) != upper_case_char(name_2[i]))
+        {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+// Names are found without regard to case, so "CD /BOOT" opens "/boot".
+// This changes each component of an existing absolute path to the case
+// that its directory entry has on the CD.
+static void use_names_from_cd(char * path)
+{
+    uint32_t start = 1;
+
+    while (path[start] != '\0')
+    {
+        uint32_t length = 0;
+        while (path[start + length] != '\0' && path[start + length] != '/')
+        {
+            length++;
+        }
+
+        // Open the parent directory: the path up to this component
+        char saved = path[start];
+        path[start] = '\0';
+
+        iso9660_file_t parent;
+        uint8_t result = iso9660_open(path, &parent);
+
+        path[start] = saved;
+
+        iso9660_dir_entry_t entry;
+        uint32_t position = 0;
+
+        while (result == ISO9660_OK &&
+               (result = iso9660_read_directory(&parent, &position, &entry)) == ISO9660_OK)
+        {
+            if (strlen(entry.name) == length && names_equal_ignoring_case(entry.name, path + start, length))
+            {
+                memory_copy((uint8_t *) entry.name, (uint8_t *) (path + start), length);
+                break;
+            }
+        }
+
+        start += length;
+        if (path[start] == '/')
+        {
+            start++;
+        }
+    }
 }
 
 void mount_cdrom(void)
@@ -42,10 +132,51 @@ void mount_cdrom(void)
     }
 }
 
+void change_directory(char * path)
+{
+    if (path[0] == '\0')
+    {
+        print_working_directory();
+        return;
+    }
+
+    if (!resolve_path(path))
+    {
+        return;
+    }
+
+    iso9660_file_t directory;
+    uint8_t result = iso9660_open(resolved_path, &directory);
+
+    if (result == ISO9660_OK && !(directory.flags & ISO9660_FILE_FLAG_DIRECTORY))
+    {
+        result = ISO9660_ERROR_NOT_DIRECTORY;
+    }
+
+    if (result != ISO9660_OK)
+    {
+        print_file_error(path, result);
+        return;
+    }
+
+    use_names_from_cd(resolved_path);
+    memory_copy((uint8_t *) resolved_path, (uint8_t *) current_directory, strlen(resolved_path) + 1);
+}
+
+void print_working_directory(void)
+{
+    println(current_directory, OUTPUT_COLOR);
+}
+
 void list_directory(char * path)
 {
+    if (!resolve_path(path))
+    {
+        return;
+    }
+
     iso9660_file_t directory;
-    uint8_t result = iso9660_open(path, &directory);
+    uint8_t result = iso9660_open(resolved_path, &directory);
 
     if (result == ISO9660_OK && !(directory.flags & ISO9660_FILE_FLAG_DIRECTORY))
     {
@@ -107,8 +238,13 @@ void print_file(char * path)
         return;
     }
 
+    if (!resolve_path(path))
+    {
+        return;
+    }
+
     iso9660_file_t file;
-    uint8_t result = iso9660_open(path, &file);
+    uint8_t result = iso9660_open(resolved_path, &file);
 
     if (result == ISO9660_OK && (file.flags & ISO9660_FILE_FLAG_DIRECTORY))
     {

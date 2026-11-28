@@ -18,14 +18,16 @@
 
 struct command commands[] = {
     {0, "BEEP", "Beeps from PC speaker.", &beep, NULL},
-    {1, "CLS", "Clears the screen.", &cls, NULL},
-    {2, "DIR", "Lists a CD-ROM directory: DIR [path]", NULL, &list_directory},
-    {3, "END", "Halts the CPU.", &end, NULL},
-    {4, "HELP", "Shows this help message.", &commands_help, NULL},
-    {5, "IDEDEVS", "Lists IDE devices.", &list_ide_devices, NULL},
-    {6, "PAGE", "Requests a kernel allocation.", &allocate_page, NULL},
-    {7, "PCIDEVS", "Lists PCI devices.", &list_pci_devices, NULL},
-    {8, "TYPE", "Prints a CD-ROM text file: TYPE <file>", NULL, &print_file}
+    {1, "CD", "Changes the current directory: CD [path]", NULL, &change_directory},
+    {2, "CLS", "Clears the screen.", &cls, NULL},
+    {3, "DIR", "Lists a CD-ROM directory: DIR [path]", NULL, &list_directory},
+    {4, "END", "Halts the CPU.", &end, NULL},
+    {5, "HELP", "Shows this help message.", &commands_help, NULL},
+    {6, "IDEDEVS", "Lists IDE devices.", &list_ide_devices, NULL},
+    {7, "PAGE", "Requests a kernel allocation.", &allocate_page, NULL},
+    {8, "PCIDEVS", "Lists PCI devices.", &list_pci_devices, NULL},
+    {9, "PWD", "Prints the current directory.", &print_working_directory, NULL},
+    {10, "TYPE", "Prints a CD-ROM text file: TYPE <file>", NULL, &print_file}
 };
 
 void command_execute(char * input_command)
