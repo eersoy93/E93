@@ -11,15 +11,13 @@ void int_to_ascii(int32_t n, char str[])
     int32_t i = 0;
     int32_t sign = n;
 
-    if (sign < 0)
-    {
-        n = -n;
-    }
+    // Use an unsigned magnitude so that INT32_MIN does not overflow
+    uint32_t magnitude = (sign < 0) ? (0u - (uint32_t) n) : (uint32_t) n;
 
     do
     {
-        str[i++] = n % 10 + '0';
-    } while((n /= 10) > 0);
+        str[i++] = magnitude % 10 + '0';
+    } while((magnitude /= 10) > 0);
 
     if (sign < 0)
     {
@@ -130,7 +128,7 @@ void backspace(char str[])
     str[len - 1] = '\0';
 }
 
-uint32_t strcmp(char str_1[], char str_2[])
+int32_t strcmp(char str_1[], char str_2[])
 {
     uint32_t i = 0;
     for (i = 0; str_1[i] == str_2[i]; i++)
@@ -140,7 +138,7 @@ uint32_t strcmp(char str_1[], char str_2[])
             return 0;
         }
     }
-    return str_1[i] - str_2[i];
+    return (int32_t)(unsigned char) str_1[i] - (int32_t)(unsigned char) str_2[i];
 }
 
 void strcpy(char str_1[], char str_2[])

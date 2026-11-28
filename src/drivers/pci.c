@@ -163,7 +163,7 @@ struct pci_device_type_0 pci_get_information_0(uint8_t bus, uint8_t slot)
     {
         struct pci_device_type_common pci_device_common = pci_get_information_common(bus, slot);
 
-        if (pci_device_common.header_type == 0)
+        if ((pci_device_common.header_type & 0x7F) == 0)
         {
             uint16_t BAR0_low = pci_config_read_word(bus, slot, 0, 0x10);
             uint16_t BAR0_high = pci_config_read_word(bus, slot, 0, 0x12);
@@ -202,24 +202,24 @@ struct pci_device_type_0 pci_get_information_0(uint8_t bus, uint8_t slot)
             struct pci_device_type_0 pci_device =
             {
                 pci_device_common,
-                BAR0_low,
                 BAR0_high,
-                BAR1_low,
+                BAR0_low,
                 BAR1_high,
-                BAR2_low,
+                BAR1_low,
                 BAR2_high,
-                BAR3_low,
+                BAR2_low,
                 BAR3_high,
-                BAR4_low,
+                BAR3_low,
                 BAR4_high,
-                BAR5_low,
+                BAR4_low,
                 BAR5_high,
-                cardbus_cis_pointer_low,
+                BAR5_low,
                 cardbus_cis_pointer_high,
-                subsystem_vendor_id,
+                cardbus_cis_pointer_low,
                 subsystem_id,
-                expansion_rom_base_address_low,
+                subsystem_vendor_id,
                 expansion_rom_base_address_high,
+                expansion_rom_base_address_low,
                 capabilities_pointer,
                 max_latency,
                 min_grant,
@@ -248,7 +248,7 @@ struct pci_device_type_1 pci_get_information_1(uint8_t bus, uint8_t slot)
     {
         struct pci_device_type_common pci_device_common = pci_get_information_common(bus, slot);
 
-        if (pci_device_common.header_type == 1)
+        if ((pci_device_common.header_type & 0x7F) == 1)
         {
             uint16_t BAR0_high = pci_config_read_word(bus, slot, 0, 0x12);
             uint16_t BAR0_low = pci_config_read_word(bus, slot, 0, 0x10);
@@ -256,8 +256,8 @@ struct pci_device_type_1 pci_get_information_1(uint8_t bus, uint8_t slot)
             uint16_t BAR1_high = pci_config_read_word(bus, slot, 0, 0x16);
             uint16_t BAR1_low = pci_config_read_word(bus, slot, 0, 0x14);
 
-            uint8_t secondary_latency_timer = pci_config_read_word(bus, slot, 0, 0x1b) & 0xff;
-            uint8_t subordinate_bus_number = (pci_config_read_word(bus, slot, 0, 0x1a) >> 8) & 0xff;
+            uint8_t secondary_latency_timer = (pci_config_read_word(bus, slot, 0, 0x1a) >> 8) & 0xff;
+            uint8_t subordinate_bus_number = pci_config_read_word(bus, slot, 0, 0x1a) & 0xff;
             uint8_t secondary_bus_number = (pci_config_read_word(bus, slot, 0, 0x18) >> 8) & 0xff;
             uint8_t primary_bus_number = pci_config_read_word(bus, slot, 0, 0x18) & 0xff;
 
@@ -277,8 +277,8 @@ struct pci_device_type_1 pci_get_information_1(uint8_t bus, uint8_t slot)
             uint16_t prefetchable_limit_upper_32_bits_high = pci_config_read_word(bus, slot, 0, 0x2e);
             uint16_t prefetchable_limit_upper_32_bits_low = pci_config_read_word(bus, slot, 0, 0x2c);
 
-            uint16_t io_base_upper_16_bits = pci_config_read_word(bus, slot, 0, 0x32);
-            uint16_t io_limit_upper_16_bits = pci_config_read_word(bus, slot, 0, 0x30);
+            uint16_t io_base_upper_16_bits = pci_config_read_word(bus, slot, 0, 0x30);
+            uint16_t io_limit_upper_16_bits = pci_config_read_word(bus, slot, 0, 0x32);
 
             uint8_t capability_pointer = pci_config_read_word(bus, slot, 0, 0x34) & 0xff;
 
@@ -342,7 +342,7 @@ struct pci_device_type_2 pci_get_information_2(uint8_t bus, uint8_t slot)
     {
         struct pci_device_type_common pci_device_common = pci_get_information_common(bus, slot);
 
-        if (pci_device_common.header_type == 1)
+        if ((pci_device_common.header_type & 0x7F) == 2)
         {
             uint16_t cardbus_socket_base_address_high = pci_config_read_word(bus, slot, 0, 0x12);
             uint16_t cardbus_socket_base_address_low = pci_config_read_word(bus, slot, 0, 0x10);
@@ -383,8 +383,8 @@ struct pci_device_type_2 pci_get_information_2(uint8_t bus, uint8_t slot)
             uint8_t interrupt_pin = (pci_config_read_word(bus, slot, 0, 0x3c) >> 8) & 0xff;
             uint8_t interrupt_line = pci_config_read_word(bus, slot, 0, 0x3c) & 0xff;
 
-            uint16_t subsystem_vendor_id = pci_config_read_word(bus, slot, 0, 0x42);
-            uint16_t subsystem_device_id = pci_config_read_word(bus, slot, 0, 0x40);
+            uint16_t subsystem_vendor_id = pci_config_read_word(bus, slot, 0, 0x40);
+            uint16_t subsystem_device_id = pci_config_read_word(bus, slot, 0, 0x42);
 
             uint16_t legacy_base_address_high = pci_config_read_word(bus, slot, 0, 0x46);
             uint16_t legacy_base_address_low = pci_config_read_word(bus, slot, 0, 0x44);

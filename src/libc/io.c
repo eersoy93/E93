@@ -63,7 +63,7 @@ char read_char(void)
 
 char * input(void)
 {
-    enable_cursor(0, 15);
+    enable_cursor(15, 15);  // As '_' character shaped cursor
 
     static char key_buffer[INPUT_BUFFER_SIZE];
     key_buffer[0] = '\0';

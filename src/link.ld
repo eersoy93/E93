@@ -29,4 +29,8 @@ SECTIONS
         *(.bss)
         *(COMMON)
     }
+
+    /* End of the kernel image; the kernel heap starts here */
+    . = ALIGN(4096);
+    kernel_end = .;
 }

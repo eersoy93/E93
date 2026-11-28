@@ -5,6 +5,7 @@
  */
 
 #include "../cpu/drvutils.h"
+#include "../cpu/isr.h"
 #include "../cpu/ports.h"
 #include "../cpu/timer.h"
 #include "screen.h"
@@ -21,6 +22,46 @@ volatile uint8_t ide_irq_invoked = 0;
 uint8_t atapi_packet[12] = {0xA8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 uint8_t error_package = 0;
+
+// Read words from a data port into selector:offset.
+// ES is switched only inside this single asm statement.
+static void ide_insw(uint16_t port, uint16_t selector, uint32_t offset, uint32_t words)
+{
+    asm volatile("pushw %%es\n\t"
+                 "movw %w3, %%es\n\t"
+                 "rep insw\n\t"
+                 "popw %%es"
+                 : "+c"(words), "+D"(offset)
+                 : "d"(port), "r"(selector)
+                 : "memory");
+}
+
+// Write words from selector:offset to a data port.
+// DS is switched only inside this single asm statement.
+static void ide_outsw(uint16_t port, uint16_t selector, uint32_t offset, uint32_t words)
+{
+    asm volatile("pushw %%ds\n\t"
+                 "movw %w3, %%ds\n\t"
+                 "rep outsw\n\t"
+                 "popw %%ds"
+                 : "+c"(words), "+S"(offset)
+                 : "d"(port), "r"(selector)
+                 : "memory");
+}
+
+static void ide_irq_callback(registers_struct_type * registers);
+
+// Send the 12-byte ATAPI packet to a data port.
+static void ide_send_atapi_packet(uint16_t port)
+{
+    uint32_t words = 6;
+    uint8_t * packet = atapi_packet;
+
+    asm volatile("rep outsw"
+                 : "+c"(words), "+S"(packet)
+                 : "d"(port)
+                 : "memory");
+}
 
 uint8_t ide_read(uint8_t channel, uint8_t reg)
 {
@@ -40,7 +81,7 @@ uint8_t ide_read(uint8_t channel, uint8_t reg)
     }
     else if (reg < 0x0E)
     {
-        result = port_byte_in(IDEChannels[channel].ctrl + reg - 0x0A);
+        result = port_byte_in(IDEChannels[channel].ctrl + reg - 0x0C);
     }
     else if (reg < 0x16)
     {
@@ -89,8 +130,6 @@ void ide_read_buffer(uint8_t channel, uint8_t reg, uint32_t buffer, uint32_t qua
         ide_write(channel, ATA_REG_CONTROL, 0x80 | IDEChannels[channel].nIEN);
     }
 
-    asm volatile("pushw %es; pushw %ax; movw %ds, %ax; movw %ax, %es; popw %ax;");
-
     if (reg < 0x08)
     {
         uint32_t * buf = (uint32_t *)buffer;
@@ -112,7 +151,7 @@ void ide_read_buffer(uint8_t channel, uint8_t reg, uint32_t buffer, uint32_t qua
         uint32_t * buf = (uint32_t *)buffer;
         for (uint32_t i = 0; i < quads; i++)
         {
-            buf[i] = port_dword_in(IDEChannels[channel].ctrl + reg - 0x0A);
+            buf[i] = port_dword_in(IDEChannels[channel].ctrl + reg - 0x0C);
         }
     }
     else if (reg < 0x16)
@@ -123,8 +162,6 @@ void ide_read_buffer(uint8_t channel, uint8_t reg, uint32_t buffer, uint32_t qua
             buf[i] = port_dword_in(IDEChannels[channel].bmide + reg - 0x0E);
         }
     }
-
-    asm volatile("popw %es");
 
     if (reg > 0x07 && reg < 0x0C)
     {
@@ -292,7 +329,13 @@ void ide_init(uint32_t BAR0, uint32_t BAR1, uint32_t BAR2, uint32_t BAR3, uint32
     IDEChannels[ATA_PRIMARY].bmide = (BAR4 & 0xFFFFFFFC) + 0;
     IDEChannels[ATA_SECONDARY].bmide = (BAR4 & 0xFFFFFFFC) + 8;
 
+    // Install the IRQ handlers (primary channel: IRQ14, secondary channel: IRQ15)
+    register_interrupt_handler(IRQ14, ide_irq_callback);
+    register_interrupt_handler(IRQ15, ide_irq_callback);
+
     // Disable IRQs
+    IDEChannels[ATA_PRIMARY].nIEN = 2;
+    IDEChannels[ATA_SECONDARY].nIEN = 2;
     ide_write(ATA_PRIMARY, ATA_REG_CONTROL, 2);
     ide_write(ATA_SECONDARY, ATA_REG_CONTROL, 2);
 
@@ -459,7 +502,7 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
         ide_write(channel, ATA_REG_HDDEVSEL, 0xE0 | (slavebit << 4) | head);
     }
 
-    // Write parameters
+    // Write parameters (LBA48 needs the high bytes first, then the low bytes)
     if (lba_mode == 2)
     {
         ide_write(channel, ATA_REG_SECCOUNT1, 0);
@@ -467,62 +510,33 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
         ide_write(channel, ATA_REG_LBA4, lba_io[4]);
         ide_write(channel, ATA_REG_LBA5, lba_io[5]);
     }
-    else
-    {
-        ide_write(channel, ATA_REG_SECCOUNT0, numsects);
-        ide_write(channel, ATA_REG_LBA0, lba_io[0]);
-        ide_write(channel, ATA_REG_LBA1, lba_io[1]);
-        ide_write(channel, ATA_REG_LBA2, lba_io[2]);
-    }
+    ide_write(channel, ATA_REG_SECCOUNT0, numsects);
+    ide_write(channel, ATA_REG_LBA0, lba_io[0]);
+    ide_write(channel, ATA_REG_LBA1, lba_io[1]);
+    ide_write(channel, ATA_REG_LBA2, lba_io[2]);
 
     // Select the command and send to the drive
-    if (lba_mode == 0 && dma == 0 && direction == 0)
+    if (direction == ATA_READ)
     {
-        cmd = ATA_CMD_READ_PIO;
+        if (dma)
+        {
+            cmd = (lba_mode == 2) ? ATA_CMD_READ_DMA_EXT : ATA_CMD_READ_DMA;
+        }
+        else
+        {
+            cmd = (lba_mode == 2) ? ATA_CMD_READ_PIO_EXT : ATA_CMD_READ_PIO;
+        }
     }
-    if (lba_mode == 1 && dma == 0 && direction == 0)
+    else
     {
-        cmd = ATA_CMD_READ_PIO;
-    }
-    if (lba_mode == 2 && dma == 0 && direction == 0)
-    {
-        cmd = ATA_CMD_READ_PIO_EXT;
-    }
-    if (lba_mode == 0 && dma == 1 && direction == 0)
-    {
-        cmd = ATA_CMD_WRITE_DMA;
-    }
-    if (lba_mode == 1 && dma == 1 && direction == 0)
-    {
-        cmd = ATA_CMD_WRITE_DMA;
-    }
-    if (lba_mode == 2 && dma == 1 && direction == 0)
-    {
-        cmd = ATA_CMD_WRITE_DMA_EXT;
-    }
-    if (lba_mode == 0 && dma == 0 && direction == 1)
-    {
-        cmd = ATA_CMD_WRITE_PIO;
-    }
-    if (lba_mode == 1 && dma == 0 && direction == 1)
-    {
-        cmd = ATA_CMD_WRITE_PIO;
-    }
-    if (lba_mode == 2 && dma == 0 && direction == 1)
-    {
-        cmd = ATA_CMD_WRITE_PIO_EXT;
-    }
-    if (lba_mode == 0 && dma == 1 && direction == 1)
-    {
-        cmd = ATA_CMD_WRITE_DMA;
-    }
-    if (lba_mode == 1 && dma == 1 && direction == 1)
-    {
-        cmd = ATA_CMD_WRITE_DMA;
-    }
-    if (lba_mode == 2 && dma == 1 && direction == 1)
-    {
-        cmd = ATA_CMD_WRITE_DMA_EXT;
+        if (dma)
+        {
+            cmd = (lba_mode == 2) ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_WRITE_DMA;
+        }
+        else
+        {
+            cmd = (lba_mode == 2) ? ATA_CMD_WRITE_PIO_EXT : ATA_CMD_WRITE_PIO;
+        }
     }
     ide_write(channel, ATA_REG_COMMAND, cmd);
 
@@ -549,10 +563,7 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
                 {
                     return error;
                 }
-                asm("pushw %es");
-                asm("mov %%ax, %%es" : : "a"(selector));
-                asm("rep insw" : : "c"(words), "d"(bus), "D"(edi));
-                asm("popw %es");
+                ide_insw(bus, selector, edi, words);
                 edi += (words * 2);
             }
         }
@@ -562,10 +573,7 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
             for (int i = 0; i < numsects; i++)
             {
                 ide_polling(channel, 0);
-                asm("pushw %ds");
-                asm("mov %%ax, %%ds" : : "a"(selector));
-                asm("rep outsw" : : "c"(words), "d"(bus), "S"(edi));
-                asm("popw %ds");
+                ide_outsw(bus, selector, edi, words);
                 edi += (words * 2);
             }
             ide_write(channel, ATA_REG_COMMAND, (char []){ ATA_CMD_CACHE_FLUSH, ATA_CMD_CACHE_FLUSH, ATA_CMD_CACHE_FLUSH_EXT }[lba_mode]);
@@ -585,6 +593,12 @@ void ide_wait_irq(void)
 void ide_irq_handler(void)
 {
     ide_irq_invoked = 1;
+}
+
+static void ide_irq_callback(registers_struct_type * registers)
+{
+    UNUSED(registers);
+    ide_irq_handler();
 }
 
 uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t selector, uint32_t edi)
@@ -638,7 +652,7 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     }
 
     // Send the packet data
-    asm("rep outsw" : : "c"(6), "d"(bus), "S"(atapi_packet));
+    ide_send_atapi_packet(bus);
 
     // Receive data
     for (int i = 0; i < numsects; i++)
@@ -648,10 +662,7 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
         {
             return error;
         }
-        asm("pushw %es");
-        asm("mov %%ax, %%es" : : "a"(selector));
-        asm("rep insw" : : "c"(words), "d"(bus), "D"(edi));
-        asm("popw %es");
+        ide_insw(bus, selector, edi, words);
         edi += (words * 2);
     }
 
@@ -686,6 +697,10 @@ void ide_read_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es
             for (int i = 0; i < numsects; i++)
             {
                 error = ide_atapi_read(drive, lba + i, 1, es, edi + (i * 2048));
+                if (error)
+                {
+                    break;
+                }
             }
         }
         error_package = ide_print_error(drive, error);
@@ -711,7 +726,7 @@ void ide_write_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t e
         }
         else if (IDEDevices[drive].Type == IDE_ATAPI)
         {
-            error_package = 4;  // Write-protected
+            error = 4;  // Write-protected
         }
         error_package = ide_print_error(drive, error);
     }
@@ -719,6 +734,12 @@ void ide_write_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t e
 
 void ide_atapi_eject(uint8_t drive)
 {
+    if (drive > 3 || IDEDevices[drive].Reserved == 0)  // Check if the drive presents
+    {
+        error_package = 1;
+        return;
+    }
+
     uint32_t channel = IDEDevices[drive].Channel;
     uint32_t slavebit = IDEDevices[drive].Drive;
     uint32_t bus = IDEChannels[channel].base;
@@ -727,11 +748,7 @@ void ide_atapi_eject(uint8_t drive)
 
     ide_irq_invoked = 0;
 
-    if (drive > 3 || IDEDevices[drive].Reserved == 0)  // Check if the drive presents
-    {
-        error_package = 1;
-    }
-    else if (IDEDevices[drive].Type == IDE_ATA)  // Check the drive isn't ATAPI
+    if (IDEDevices[drive].Type == IDE_ATA)  // Check the drive isn't ATAPI
     {
         error_package = 20;
     }
@@ -770,7 +787,7 @@ void ide_atapi_eject(uint8_t drive)
             error_package = error;
         }
         else {  // Send the packet data
-            asm("rep outsw" : : "c"(6), "d"(bus), "S"(atapi_packet));
+            ide_send_atapi_packet(bus);
             ide_wait_irq();
             error = ide_polling(channel, 1);
             if ((error == 3))

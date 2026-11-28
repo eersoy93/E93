@@ -29,8 +29,8 @@ struct pci_device_type_common
 struct pci_device_type_0
 {
     struct pci_device_type_common pci_device_info_common_0;
-    uint16_t BAR_O_high;
-    uint16_t BAR_O_low;
+    uint16_t BAR_0_high;
+    uint16_t BAR_0_low;
     uint16_t BAR_1_high;
     uint16_t BAR_1_low;
     uint16_t BAR_2_high;

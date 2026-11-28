@@ -22,7 +22,6 @@ int get_offset_row(int offset);
 int printl_char(char character, int col, int row, char attribute);
 
 void set_cursor_offset(int offset);
-void set_cursor_shape(void);
 
 
 // Public Kernel API Definitions
@@ -57,14 +56,13 @@ void enable_cursor(uint8_t cursor_start, uint8_t cursor_end)
     port_byte_out(PORT_SCREEN_DATA, (port_byte_in(PORT_SCREEN_DATA) & 0xc0) | cursor_start);
     port_byte_out(PORT_SCREEN_CTRL, 0x0b);
     port_byte_out(PORT_SCREEN_DATA, (port_byte_in(PORT_SCREEN_DATA) & 0xe0) | cursor_end);
-    set_cursor_shape();
 }
 
-// Get cursor column and row
+// Get cursor column (low byte) and row (high byte)
 uint16_t get_cursor_column_and_row(void)
 {
     int offset = get_cursor_offset();
-    return offset / 2;
+    return (uint16_t)((get_offset_row(offset) << 8) | get_offset_col(offset));
 }
 
 // Detect if the video is colored
@@ -219,9 +217,10 @@ int printl_char(char character, int col, int row, char attribute)
         }
 
     char * lastline = get_offset(0, ROWS_MAX - 1) + VIDEO_ADDRESS;
-    for (i = 0; i < COLS_MAX * 2; i++)
+    for (i = 0; i < COLS_MAX; i++)
     {
-        lastline[i] = 0;
+        lastline[i * 2] = ' ';
+        lastline[i * 2 + 1] = CLRSCR_COLOR;
     }
 
     offset -= COLS_MAX * 2;
@@ -239,11 +238,4 @@ void set_cursor_offset(int offset)
     port_byte_out(PORT_SCREEN_DATA, (unsigned char) (offset >> 8));
     port_byte_out(PORT_SCREEN_CTRL, 15);
     port_byte_out(PORT_SCREEN_DATA, (unsigned char) (offset & 0xff));
-}
-
-// Set cursor shape
-void set_cursor_shape(void)
-{
-    port_byte_out(PORT_SCREEN_CTRL, 0x0a);
-    port_byte_out(PORT_SCREEN_DATA, 0x0F);  // As '_' character shaped cursor
 }

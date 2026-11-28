@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 // Volume Descriptor
-typedef struct {
+typedef struct __attribute__((packed)) {
     uint8_t type;
     int8_t id[5];
     uint8_t version;
@@ -25,7 +25,7 @@ typedef struct {
 #define ISO9660_VD_TERMINATOR     0xFF
 
 // Boot Record Volume Descriptor
-typedef struct {
+typedef struct __attribute__((packed)) {
     uint8_t type;
     int8_t id[5];
     uint8_t version;
@@ -35,7 +35,7 @@ typedef struct {
 } iso9660_boot_record_t;
 
 // Primary Volume Descriptor
-typedef struct {
+typedef struct __attribute__((packed)) {
     uint8_t type;
     int8_t id[5];
     uint8_t version;
@@ -77,7 +77,7 @@ typedef struct {
 } iso9660_pvd_t;
 
 // Volume Descriptor Set Terminator
-typedef struct {
+typedef struct __attribute__((packed)) {
     uint8_t type;
     int8_t id[5];
     uint8_t version;
@@ -85,19 +85,16 @@ typedef struct {
 } iso9660_vdst_t;
 
 // The Path Table
-typedef struct {
-    uint8_t directory_record_length;
+typedef struct __attribute__((packed)) {
+    uint8_t directory_identifier_length;
     uint8_t extended_attribute_record_length;
-    uint32_t extent_location_le;
-    uint32_t extent_location_be;
-    uint16_t parent_directory_number_le;
-    uint16_t parent_directory_number_be;
-    uint8_t directory_identifier_length[32];  // Variable length
-    int8_t directory_identifier[1];
+    uint32_t extent_location;          // Little-endian in the L table, big-endian in the M table
+    uint16_t parent_directory_number;  // Little-endian in the L table, big-endian in the M table
+    int8_t directory_identifier[];     // Variable length, padded to an even length
 } iso9660_path_table_t;
 
 // Date and Time Structure
-typedef struct {
+typedef struct __attribute__((packed)) {
     uint8_t years_since_1900;
     uint8_t month;
     uint8_t day;
@@ -108,7 +105,7 @@ typedef struct {
 } iso9660_datetime_t;
 
 // Directory Record
-typedef struct {
+typedef struct __attribute__((packed)) {
     uint8_t length;
     uint8_t extended_attribute_record_length;
     uint32_t extent_location_le;
@@ -122,17 +119,26 @@ typedef struct {
     uint16_t volume_sequence_number_le;
     uint16_t volume_sequence_number_be;
     uint8_t file_identifier_length;
-    uint8_t file_identifier[32]; // Variable length
+    uint8_t file_identifier[];  // Variable length (file_identifier_length bytes)
 } iso9660_dir_record_t;
 
-// File Flags
-#define ISO9660_FILE_FLAG_HIDDEN             0x00
-#define ISO9660_FILE_FLAG_DIRECTORY          0x01
-#define ISO9660_FILE_FLAG_ASSOCIATED_FILE    0x02
-#define ISO9660_FILE_FLAG_RECORD             0x03
-#define ISO9660_FILE_FLAG_PERMISSIONS        0x04
-#define ISO9660_FILE_FLAG_RESERVED_1         0x05
-#define ISO9660_FILE_FLAG_RESERVED_2         0x06
-#define ISO9660_FILE_FLAG_MULTI_EXTENT       0x07
+// File Flags (bit masks)
+#define ISO9660_FILE_FLAG_HIDDEN             0x01
+#define ISO9660_FILE_FLAG_DIRECTORY          0x02
+#define ISO9660_FILE_FLAG_ASSOCIATED_FILE    0x04
+#define ISO9660_FILE_FLAG_RECORD             0x08
+#define ISO9660_FILE_FLAG_PERMISSIONS        0x10
+#define ISO9660_FILE_FLAG_RESERVED_1         0x20
+#define ISO9660_FILE_FLAG_RESERVED_2         0x40
+#define ISO9660_FILE_FLAG_MULTI_EXTENT       0x80
+
+// On-disk sizes defined by ECMA-119
+_Static_assert(sizeof(iso9660_vd_t) == 2048, "Invalid volume descriptor size");
+_Static_assert(sizeof(iso9660_boot_record_t) == 2048, "Invalid boot record size");
+_Static_assert(sizeof(iso9660_pvd_t) == 2048, "Invalid primary volume descriptor size");
+_Static_assert(sizeof(iso9660_vdst_t) == 2048, "Invalid volume descriptor set terminator size");
+_Static_assert(sizeof(iso9660_path_table_t) == 8, "Invalid path table entry size");
+_Static_assert(sizeof(iso9660_datetime_t) == 7, "Invalid date and time size");
+_Static_assert(sizeof(iso9660_dir_record_t) == 33, "Invalid directory record size");
 
 #endif

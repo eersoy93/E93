@@ -11,6 +11,7 @@
 
 char * get_pci_vendor_str(uint8_t bus, uint8_t slot);
 char * get_pci_vendor_and_device_str(uint8_t bus, uint8_t slot);
+char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_id);
 
 void get_pci_vendor_hex_str(uint8_t bus, uint8_t slot, char * vendor_hex_str);
 void get_pci_device_hex_str(uint8_t bus, uint8_t slot, char * device_hex_str);

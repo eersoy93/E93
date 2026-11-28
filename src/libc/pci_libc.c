@@ -40,9 +40,12 @@ char * get_pci_vendor_str(uint8_t bus, uint8_t slot)
 
 char * get_pci_vendor_and_device_str(uint8_t bus, uint8_t slot)
 {
-    uint16_t vendor_id = pci_get_vendor_id(bus, slot);
-    uint16_t device_id = pci_get_device_id(bus, slot);
+    return get_pci_vendor_and_device_str_by_id(pci_get_vendor_id(bus, slot),
+                                               pci_get_device_id(bus, slot));
+}
 
+char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_id)
+{
     if (vendor_id != 0xffff && device_id != 0xffff)
     {
         switch (vendor_id)
@@ -117,19 +120,41 @@ void get_pci_device_hex_str(uint8_t bus, uint8_t slot, char * device_id_str)
     append(device_id_str, '\0');
 }
 
+// Returns 0xFFFF if there is no device at the given function
+static uint16_t pci_function_vendor_id(uint8_t bus, uint8_t slot, uint8_t func)
+{
+    return pci_config_read_word(bus, slot, func, 0);
+}
+
+// Returns how many functions to scan for the given slot
+static uint8_t pci_function_count(uint8_t bus, uint8_t slot)
+{
+    uint8_t header_type = pci_config_read_word(bus, slot, 0, 0x0e) & 0xff;
+
+    return (header_type & 0x80) ? 8 : 1;
+}
+
 uint16_t get_pci_devices_count(void)
 {
     uint16_t count = 0;
 
-    for (uint8_t bus = 0; bus < 255; bus++)
+    for (uint16_t bus = 0; bus < 256; bus++)
     {
         for (uint8_t slot = 0; slot < 32; slot++)
         {
-            uint16_t vendor_id = pci_get_vendor_id(bus, slot);
-
-            if (vendor_id != 0xffff)
+            if (pci_function_vendor_id(bus, slot, 0) == 0xffff)
             {
-                count++;
+                continue;
+            }
+
+            uint8_t functions = pci_function_count(bus, slot);
+
+            for (uint8_t func = 0; func < functions; func++)
+            {
+                if (pci_function_vendor_id(bus, slot, func) != 0xffff)
+                {
+                    count++;
+                }
             }
         }
     }
@@ -145,12 +170,23 @@ void list_pci_devices(void)
     {
         for (uint8_t slot = 0; slot < 32; slot++)
         {
-            uint16_t vendor_id = pci_get_vendor_id(bus, slot);
-
-            if (vendor_id != 0xffff)
+            if (pci_function_vendor_id(bus, slot, 0) == 0xffff)
             {
-                uint16_t vendor_id = pci_get_vendor_id(bus, slot);
-                uint16_t device_id = pci_get_device_id(bus, slot);
+                continue;
+            }
+
+            uint8_t functions = pci_function_count(bus, slot);
+
+            for (uint8_t func = 0; func < functions; func++)
+            {
+                uint16_t vendor_id = pci_function_vendor_id(bus, slot, func);
+
+                if (vendor_id == 0xffff)
+                {
+                    continue;
+                }
+
+                uint16_t device_id = pci_config_read_word(bus, slot, func, 2);
 
                 char vendor_hex_str[7] = "";
                 char device_hex_str[7] = "";
@@ -158,7 +194,7 @@ void list_pci_devices(void)
                 hex_to_ascii(vendor_id, vendor_hex_str);
                 hex_to_ascii(device_id, device_hex_str);
 
-                char * vendor_and_device_str = get_pci_vendor_and_device_str(bus, slot);
+                char * vendor_and_device_str = get_pci_vendor_and_device_str_by_id(vendor_id, device_id);
 
                 char line_to_print[256] = "";
                 strcat(line_to_print, vendor_hex_str);
