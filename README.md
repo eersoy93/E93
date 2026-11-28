@@ -41,7 +41,7 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 
 ## ROADMAP
 
-### 0.3.0
+### 0.4.0
 - [ ] Make initial CD-ROM read/write support
 - [ ] Use pci.ids instead of embedding names
 
