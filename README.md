@@ -35,6 +35,10 @@ The ISO 9660 unit tests read the files of `E93.iso`, so the ISO image is built b
 
 GitHub Actions runs the same build and tests for every push and pull request (see `.github/workflows/ci.yml`).
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do before sending a change.
+
 ## Studying TODOs
 
 - [X] Finish studying [os-tutorial](https://github.com/cfenollosa/os-tutorial). (0.0.x)
