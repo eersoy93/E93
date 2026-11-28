@@ -1,5 +1,5 @@
 SOURCES_ASM = $(wildcard cpu/*.asm shell/*.asm)
-SOURCES_C = $(wildcard cpu/*.c drivers/*.c shell/*.c libc/*.c)
+SOURCES_C = $(wildcard cpu/*.c drivers/*.c fs/*.c shell/*.c libc/*.c)
 OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)
 DEPS = $(SOURCES_C:.c=.d)
 
@@ -24,12 +24,14 @@ all: E93.elf
 E93.elf: $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
-E93.iso: E93.elf menu.lst ../bin/stage2_eltorito
+E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE.BSD-3-Clause
 	mkdir -p iso/boot/grub
 	cp E93.elf iso/boot/E93.elf
 	cp menu.lst iso/boot/grub/menu.lst
 	cp ../bin/stage2_eltorito iso/boot/grub/stage2_eltorito
-	printf 'Test\n' > iso/boot/test.txt
+	cp data/pci.ids iso/boot/pci.ids
+	cp ../LICENSE.BSD-3-Clause iso/boot/pciids.lic
+	printf 'Hello from the E93 CD-ROM!\n' > iso/boot/test.txt
 	xorriso -as mkisofs -R -b boot/grub/stage2_eltorito -no-emul-boot -boot-load-size 4 -boot-info-table -o $@ iso/
 
 iso: E93.iso

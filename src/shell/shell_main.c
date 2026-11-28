@@ -57,7 +57,7 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
 
         init();
 
-        println("Welcome to E93!", OUTPUT_COLOR);
+        println("\nWelcome to E93!", OUTPUT_COLOR);
         println("Type HELP for help.", OUTPUT_COLOR);
 
         while(TRUE)

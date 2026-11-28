@@ -82,7 +82,7 @@ def wait_for_text(monitor, dump_path, text, timeout):
 
 
 def type_text(monitor, text):
-    keys = {" ": "spc", "\n": "ret"}
+    keys = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot"}
     for character in text:
         key = keys.get(character, character)
         if character.isupper():
@@ -110,6 +110,7 @@ def run(iso_path):
             screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
             assert "Your video card is VGA compatible!" in screen, screen
             assert "ATAPI" in screen, screen
+            assert "ISO 9660 file system mounted from IDE device" in screen, screen
 
             print("Checking the HELP command (typed in lowercase)...")
             monitor.command("sendkey ctrl-l")  # Not a printable key, must be ignored
@@ -122,6 +123,23 @@ def run(iso_path):
             type_text(monitor, "PCIDEVS\n")
             screen = wait_for_text(monitor, dump_path, "PCI Devices Count:", COMMAND_TIMEOUT)
             assert "0x8086:0x1237" in screen, screen
+            # The names come from pci.ids on the CD
+            assert "0x8086:0x1237 Intel Corporation 440FX - 82441FX PMC [Natoma]" in screen, screen
+            assert "0x8086:0x7113 Intel Corporation 82371AB/EB/MB PIIX4 ACPI" in screen, screen
+
+            print("Checking the DIR command...")
+            type_text(monitor, "cls\n")
+            type_text(monitor, "dir /boot\n")
+            screen = wait_for_text(monitor, dump_path, "5 entries", COMMAND_TIMEOUT)
+            assert "<DIR>       grub" in screen, screen
+            assert "pci.ids" in screen, screen
+
+            print("Checking the TYPE command...")
+            type_text(monitor, "cls\n")
+            type_text(monitor, "type /BOOT/TEST.TXT\n")
+            wait_for_text(monitor, dump_path, "Hello from the E93 CD-ROM!", COMMAND_TIMEOUT)
+            type_text(monitor, "type /boot/missing.txt\n")
+            wait_for_text(monitor, dump_path, "File not found: /boot/missing.txt", COMMAND_TIMEOUT)
 
             print("Checking an unknown command...")
             type_text(monitor, "cls\n")

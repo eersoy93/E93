@@ -9,8 +9,6 @@
 
 #include <stdint.h>
 
-char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_id);
-
 void list_pci_devices(void);
 
 #endif

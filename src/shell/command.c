@@ -7,6 +7,7 @@
 #include "command.h"
 
 #include "../libc/ending.h"
+#include "../libc/file_libc.h"
 #include "../libc/io.h"
 #include "../libc/ide_libc.h"
 #include "../libc/pci_libc.h"
@@ -16,25 +17,63 @@
 #include "paging.h"
 
 struct command commands[] = {
-    {0, "BEEP", "Beeps from PC speaker.", &beep},
-    {1, "CLS", "Clears the screen.", &cls},
-    {2, "END", "Halts the CPU.", &end},
-    {3, "HELP", "Shows this help message.", &commands_help},
-    {4, "IDEDEVS", "Lists IDE devices.", &list_ide_devices},
-    {5, "PAGE", "Requests a kernel allocation.", &allocate_page},
-    {6, "PCIDEVS", "Lists PCI devices.", &list_pci_devices}
+    {0, "BEEP", "Beeps from PC speaker.", &beep, NULL},
+    {1, "CLS", "Clears the screen.", &cls, NULL},
+    {2, "DIR", "Lists a CD-ROM directory: DIR [path]", NULL, &list_directory},
+    {3, "END", "Halts the CPU.", &end, NULL},
+    {4, "HELP", "Shows this help message.", &commands_help, NULL},
+    {5, "IDEDEVS", "Lists IDE devices.", &list_ide_devices, NULL},
+    {6, "PAGE", "Requests a kernel allocation.", &allocate_page, NULL},
+    {7, "PCIDEVS", "Lists PCI devices.", &list_pci_devices, NULL},
+    {8, "TYPE", "Prints a CD-ROM text file: TYPE <file>", NULL, &print_file}
 };
 
 void command_execute(char * input_command)
 {
-    // Commands are case-insensitive
+    while (*input_command == ' ')
+    {
+        input_command++;
+    }
+
+    // Split the input into the command name and its arguments
+    char * arguments = input_command;
+
+    while (*arguments != '\0' && *arguments != ' ')
+    {
+        arguments++;
+    }
+
+    if (*arguments == ' ')
+    {
+        *arguments = '\0';
+        arguments++;
+
+        while (*arguments == ' ')
+        {
+            arguments++;
+        }
+    }
+
+    // Command names are case-insensitive; the arguments are kept as typed
     str_to_upper(input_command);
 
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++)
     {
         if (strcmp(commands[i].command_name, input_command) == 0)
         {
-            commands[i].command_function();
+            if (commands[i].command_arguments_function != NULL)
+            {
+                commands[i].command_arguments_function(arguments);
+            }
+            else if (*arguments != '\0')
+            {
+                print(commands[i].command_name, INPUT_COLOR);
+                println(" does not take arguments.", ERROR_COLOR);
+            }
+            else
+            {
+                commands[i].command_function();
+            }
             return;
         }
     }

@@ -9,3 +9,4 @@ iso/
 
 .vscode/
 tests/test_libc
+tests/test_iso9660

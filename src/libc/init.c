@@ -9,6 +9,7 @@
 #include "../cpu/isr.h"
 #include "../drivers/ide.h"
 #include "ending.h"
+#include "file_libc.h"
 #include "io.h"
 #include "video.h"
 
@@ -29,4 +30,5 @@ void init(void)
     irq_install();
     ide_init(0x1F0, 0x3F6, 0x170, 0x376, 0x000);
     ide_print_devices();
+    mount_cdrom();
 }

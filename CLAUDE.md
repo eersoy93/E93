@@ -8,8 +8,12 @@ E93 is a hobby operating system for old PCs (i386 and later), written in C and
 NASM assembly and booted by GRUB 0.97 from an ISO image.
 
 - `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/`, `win32/`.
-- `tests/` holds the host-side C library unit tests (`test_libc.c`) and the
-  QEMU boot test (`boot_test.py`).
+- `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
+  used under the 3-clause BSD license (`LICENSE.BSD-3-Clause`). It is copied
+  to the CD as `/boot/pci.ids`; do not add the project header to it.
+- `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
+  `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
+  `src/E93.iso`) and the QEMU boot test (`boot_test.py`).
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without

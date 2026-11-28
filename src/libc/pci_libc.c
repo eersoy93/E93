@@ -7,70 +7,18 @@
 #include "pci_libc.h"
 
 #include "../drivers/pci.h"
+#include "../fs/iso9660.h"
 #include "io.h"
+#include "pci_ids.h"
 #include "string.h"
 
-char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_id)
-{
-    if (vendor_id != 0xffff && device_id != 0xffff)
-    {
-        switch (vendor_id)
-        {
-            case 0x1234:
-            {
-                switch (device_id)
-                {
-                    case 0x1111:
-                    {
-                        return "QEMU Virtual Video Controller (-vga=std)";
-                    }
-                    default:
-                    {
-                        return "Unknown Vendor and Device";
-                    }
-                }
-            }
-            case 0x8086:
-            {
-                switch (device_id)
-                {
-                    case 0x100E:
-                    {
-                        return "Intel Corporation 82540EM Gigabit Ethernet Controller";
-                    }
-                    case 0x1237:
-                    {
-                        return "Intel Corporation 440FX - 82441FX PMC [Natoma]";
-                    }
-                    case 0x7000:
-                    {
-                        return "Intel Corporation 82371SB PIIX3 ISA [Natoma/Triton II]";
-                    }
-                    case 0x7010:
-                    {
-                        return "Intel Corporation 82371SB PIIX3 IDE [Natoma/Triton II]";
-                    }
-                    case 0x7030:
-                    {
-                        return "Intel Corporation 430VX - 82437VX TVX [Triton VX]";
-                    }
-                    default:
-                    {
-                        return "Unknown Vendor and Device";
-                    }
-                }
-            }
-            default:
-            {
-                return "Unknown Vendor and Device";
-            }
-        }
-    }
-    else
-    {
-        return "No Device";
-    }
-}
+// Every bus, slot and function number: 256 * 32 * 8
+#define PCI_FUNCTION_NUMBERS  65536
+
+// Devices whose names are looked up with one pass over pci.ids
+#define PCI_LIST_BATCH_SIZE   32
+
+static struct pci_ids_entry pci_list_entries[PCI_LIST_BATCH_SIZE];
 
 // Returns 0xFFFF if there is no device at the given function
 static uint16_t pci_function_vendor_id(uint8_t bus, uint8_t slot, uint8_t func)
@@ -86,52 +34,108 @@ static uint8_t pci_function_count(uint8_t bus, uint8_t slot)
     return (header_type & 0x80) ? 8 : 1;
 }
 
+// Collects up to max devices, starting at the function number *position
+// (bus << 8 | slot << 3 | function). Moves *position past the last one.
+static uint32_t pci_collect_devices(uint32_t * position, struct pci_ids_entry * entries, uint32_t max)
+{
+    uint32_t count = 0;
+
+    while (*position < PCI_FUNCTION_NUMBERS && count < max)
+    {
+        uint8_t bus = (uint8_t) (*position >> 8);
+        uint8_t slot = (uint8_t) ((*position >> 3) & 0x1F);
+        uint8_t func = (uint8_t) (*position & 0x07);
+        uint32_t next_slot = (*position | 0x07) + 1;
+
+        uint16_t vendor_id = pci_function_vendor_id(bus, slot, func);
+
+        if (vendor_id == 0xffff)
+        {
+            // Without function 0 the slot is empty
+            *position = (func == 0) ? next_slot : *position + 1;
+            continue;
+        }
+
+        entries[count].vendor_id = vendor_id;
+        entries[count].device_id = pci_config_read_word(bus, slot, func, 2);
+        count++;
+
+        if (func == 0 && pci_function_count(bus, slot) == 1)
+        {
+            *position = next_slot;
+        }
+        else
+        {
+            *position = *position + 1;
+        }
+    }
+
+    return count;
+}
+
+static void print_pci_device(struct pci_ids_entry * entry)
+{
+    char vendor_hex_str[11] = "";
+    char device_hex_str[11] = "";
+
+    hex_to_ascii(entry->vendor_id, vendor_hex_str);
+    hex_to_ascii(entry->device_id, device_hex_str);
+
+    print(vendor_hex_str, OUTPUT_COLOR);
+    print(":", OUTPUT_COLOR);
+    print(device_hex_str, OUTPUT_COLOR);
+    print(" ", OUTPUT_COLOR);
+
+    if (entry->vendor_name[0] == '\0')
+    {
+        println("Unknown Vendor and Device", OUTPUT_COLOR);
+        return;
+    }
+
+    print(entry->vendor_name, OUTPUT_COLOR);
+    print(" ", OUTPUT_COLOR);
+
+    if (entry->device_name[0] == '\0')
+    {
+        println("Unknown Device", OUTPUT_COLOR);
+    }
+    else
+    {
+        println(entry->device_name, OUTPUT_COLOR);
+    }
+}
+
 void list_pci_devices(void)
 {
     uint16_t pci_devices_count = 0;
+    uint32_t position = 0;
+    uint8_t names_missing = 0;
 
-    for (uint16_t bus = 0; bus < 256; bus++)
+    while (1)
     {
-        for (uint8_t slot = 0; slot < 32; slot++)
+        uint32_t count = pci_collect_devices(&position, pci_list_entries, PCI_LIST_BATCH_SIZE);
+
+        if (count == 0)
         {
-            if (pci_function_vendor_id(bus, slot, 0) == 0xffff)
-            {
-                continue;
-            }
-
-            uint8_t functions = pci_function_count(bus, slot);
-
-            for (uint8_t func = 0; func < functions; func++)
-            {
-                uint16_t vendor_id = pci_function_vendor_id(bus, slot, func);
-
-                if (vendor_id == 0xffff)
-                {
-                    continue;
-                }
-
-                uint16_t device_id = pci_config_read_word(bus, slot, func, 2);
-
-                char vendor_hex_str[7] = "";
-                char device_hex_str[7] = "";
-
-                hex_to_ascii(vendor_id, vendor_hex_str);
-                hex_to_ascii(device_id, device_hex_str);
-
-                char * vendor_and_device_str = get_pci_vendor_and_device_str_by_id(vendor_id, device_id);
-
-                char line_to_print[256] = "";
-                strcat(line_to_print, vendor_hex_str);
-                append(line_to_print, ':');
-                strcat(line_to_print, device_hex_str);
-                append(line_to_print, ' ');
-                strcat(line_to_print, vendor_and_device_str);
-
-                println(line_to_print, OUTPUT_COLOR);
-
-                pci_devices_count++;
-            }
+            break;
         }
+
+        uint8_t result = pci_ids_lookup(pci_list_entries, count);
+
+        if (result != ISO9660_OK && !names_missing)
+        {
+            names_missing = 1;
+            print("Device names are not available: ", ERROR_COLOR);
+            print((char *) iso9660_error_string(result), ERROR_COLOR);
+            println(" (" PCI_IDS_PATH ")", ERROR_COLOR);
+        }
+
+        for (uint32_t i = 0; i < count; i++)
+        {
+            print_pci_device(&pci_list_entries[i]);
+        }
+
+        pci_devices_count += count;
     }
 
     char line_to_print_2[32] = "PCI Devices Count: ";

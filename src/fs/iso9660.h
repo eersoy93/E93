@@ -141,4 +141,56 @@ _Static_assert(sizeof(iso9660_path_table_t) == 8, "Invalid path table entry size
 _Static_assert(sizeof(iso9660_datetime_t) == 7, "Invalid date and time size");
 _Static_assert(sizeof(iso9660_dir_record_t) == 33, "Invalid directory record size");
 
+// File system API
+
+// Result codes
+#define ISO9660_OK                   0
+#define ISO9660_END                  1  // No more directory entries
+#define ISO9660_ERROR_NOT_MOUNTED    2
+#define ISO9660_ERROR_NO_VOLUME      3
+#define ISO9660_ERROR_READ           4
+#define ISO9660_ERROR_CORRUPT        5
+#define ISO9660_ERROR_UNSUPPORTED    6
+#define ISO9660_ERROR_NOT_FOUND      7
+#define ISO9660_ERROR_NOT_DIRECTORY  8
+
+// Size of the name buffer in a directory entry, with the terminating NUL
+#define ISO9660_NAME_SIZE  64
+
+// An open file or directory: where its data is and how long it is
+typedef struct {
+    uint32_t extent;  // First logical block
+    uint32_t size;    // Length in bytes
+    uint8_t flags;    // ISO9660_FILE_FLAG_* bits
+} iso9660_file_t;
+
+// One entry returned by iso9660_read_directory()
+typedef struct {
+    char name[ISO9660_NAME_SIZE];  // Without the ";1" version suffix
+    uint32_t size;
+    uint8_t is_directory;
+} iso9660_dir_entry_t;
+
+// Looks for an ISO 9660 volume on the CD-ROM drives and mounts the first one
+uint8_t iso9660_mount(void);
+uint8_t iso9660_is_mounted(void);
+uint8_t iso9660_get_drive(void);
+
+// Finds a file or directory by its path, such as "/BOOT/E93.ELF".
+// Names are matched without regard to case and to the ";1" suffix.
+uint8_t iso9660_open(const char * path, iso9660_file_t * file);
+
+// Reads up to size bytes from offset. *bytes_read is set to the number of
+// bytes copied, which is less than size at the end of the file.
+uint8_t iso9660_read(const iso9660_file_t * file, uint32_t offset, void * buffer,
+                     uint32_t size, uint32_t * bytes_read);
+
+// Returns the next entry of a directory. *position must be 0 for the first
+// call and is advanced by each call. Returns ISO9660_END after the last entry.
+uint8_t iso9660_read_directory(const iso9660_file_t * directory, uint32_t * position,
+                               iso9660_dir_entry_t * entry);
+
+// Returns a short English description of a result code
+const char * iso9660_error_string(uint8_t result);
+
 #endif

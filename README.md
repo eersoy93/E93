@@ -31,6 +31,8 @@ The tests need Python 3 in addition to the tools above. From the src directory, 
 
 `make test`
 
+The ISO 9660 unit tests read the files of `E93.iso`, so the ISO image is built before them.
+
 GitHub Actions runs the same build and tests for every push and pull request (see `.github/workflows/ci.yml`).
 
 ## Studying TODOs
@@ -42,8 +44,8 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 ## ROADMAP
 
 ### 0.4.0
-- [ ] Make initial CD-ROM file read support
-- [ ] Use pci.ids instead of embedding names
+- [X] Make initial CD-ROM file read support
+- [X] Use pci.ids instead of embedding names
 
 ## References
 
@@ -57,12 +59,14 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 - [OSDev Wiki PCI IDE Controller Page](https://wiki.osdev.org/PCI_IDE_Controller)
 - [OSDev Wiki Inline Assembly/Examples](https://wiki.osdev.org/Inline_Assembly/Examples)
 - [New OSDev Wiki IS09660 File System](https://osdev.wiki/wiki/ISO_9660)
+- [ECMA-119 (ISO 9660) Standard](https://ecma-international.org/publications-and-standards/standards/ecma-119/)
+- [OSDev Wiki ATAPI Page](https://wiki.osdev.org/ATAPI)
 - [OSDev Forum of Keydown and Keyup Events](https://forum.osdev.org/viewtopic.php?t=9761)
 - [x86 and amd64 Instruction Reference](https://www.felixcloutier.com/x86/index.html)
 - [VGA Color Palettes](https://www.fountainware.com/EXPL/vga_color_palettes.htm)
 - [VGA Text Mode (Wikipedia)](https://en.wikipedia.org/wiki/VGA_text_mode)
 - [Device Hunt](https://devicehunt.com/)
-- [The PCI ID Repository](https://pci-ids.ucw.cz/)
+- [The PCI ID Repository](https://pci-ids.ucw.cz/) (the source of `src/data/pci.ids`)
 - [RapidTables ASCII Table](https://www.rapidtables.com/code/text/ascii-table.html)
 - [Pardus's Calculator :)](https://apps.pardus.org.tr/app/gnome-calculator)
 
@@ -81,7 +85,9 @@ Licensed with MIT License. See LICENSE file for details.
 
 **NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2. Because these files are part of the build, the resulting E93.elf and E93.iso are also licensed with GNU GPLv2. See LICENSE.GPLv2 for GPLv2 license.
 
-**NOTE 2:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
+**NOTE 2:** src/data/pci.ids is the PCI ID database from [The PCI ID Repository](https://pci-ids.ucw.cz/). It is copied to the CD as /boot/pci.ids, next to E93.elf, and E93 reads the PCI vendor and device names from it. Its header allows it to be distributed under either the GNU GPL (version 2 or higher) or the 3-clause BSD License; E93 distributes it under the 3-clause BSD License. The copyright of the database is held by Martin Mares and Albert Pool. See LICENSE.BSD-3-Clause for the license, which is also copied to the CD as /boot/pciids.lic.
+
+**NOTE 3:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
 
     Copyright © 2010-2018 Free Software Foundation, Inc.
 

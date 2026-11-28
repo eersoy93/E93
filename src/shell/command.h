@@ -15,7 +15,8 @@ struct command
     uint8_t command_no;
     char * command_name;
     char * command_help;
-    void (* command_function)(void);
+    void (* command_function)(void);                      // For commands without arguments
+    void (* command_arguments_function)(char * arguments);  // For commands with arguments
 };
 
 void commands_help(void);
