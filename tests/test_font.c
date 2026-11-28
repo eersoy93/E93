@@ -158,19 +158,14 @@ static void test_cp437_table(void)
     CHECK(font_unicode_to_cp437(0x263A) == 0x01);  // Smiling face
     CHECK(font_unicode_to_cp437(0x00A0) == 0xFF);  // No-break space
 
-    // Turkish letters that code page 437 does not have
-    CHECK(font_unicode_to_cp437(0x011E) == 'G');
-    CHECK(font_unicode_to_cp437(0x011F) == 'g');
-    CHECK(font_unicode_to_cp437(0x0130) == 'I');
-    CHECK(font_unicode_to_cp437(0x0131) == 'i');
-    CHECK(font_unicode_to_cp437(0x015E) == 'S');
-    CHECK(font_unicode_to_cp437(0x015F) == 's');
-
-    // A base letter that is in code page 437 but not in ASCII: A with ring
-    // and acute becomes A with ring
-    CHECK(font_unicode_to_cp437(0x01FA) == 0x8F);
-
-    // No look-alike
+    // Characters that code page 437 does not have, Turkish letters too
+    CHECK(font_unicode_to_cp437(0x011E) == FONT_MISSING_CHARACTER);
+    CHECK(font_unicode_to_cp437(0x011F) == FONT_MISSING_CHARACTER);
+    CHECK(font_unicode_to_cp437(0x0130) == FONT_MISSING_CHARACTER);
+    CHECK(font_unicode_to_cp437(0x0131) == FONT_MISSING_CHARACTER);
+    CHECK(font_unicode_to_cp437(0x015E) == FONT_MISSING_CHARACTER);
+    CHECK(font_unicode_to_cp437(0x015F) == FONT_MISSING_CHARACTER);
+    CHECK(font_unicode_to_cp437(0x01FA) == FONT_MISSING_CHARACTER);  // A with ring and acute
     CHECK(font_unicode_to_cp437(0x20AC) == FONT_MISSING_CHARACTER);  // Euro sign
     CHECK(font_unicode_to_cp437(0x0421) == FONT_MISSING_CHARACTER);  // Cyrillic Es
     CHECK(font_unicode_to_cp437(0xFFFD) == FONT_MISSING_CHARACTER);
@@ -205,6 +200,9 @@ static void test_unicode_glyphs(void)
 
         CHECK(font_unicode_glyph(0x10FFFF, height) == missing);
     }
+
+    // The characters of code page 437 from 01h to 1Fh, 7Fh and from 80h
+    CHECK(font_cp437_count == 31 + 1 + 128);
 
     for (uint32_t i = 1; i < font_cp437_count; i++)
     {

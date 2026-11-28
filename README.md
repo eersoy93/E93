@@ -62,7 +62,7 @@ E93 does not use the font of the VGA BIOS; it has its own fonts, with 16 and 8 l
 - **Text modes:** [Modern DOS](https://www.dafont.com/modern-dos.font) by Jayvee Enaguas (HarvettFox96), released under CC0 1.0. E93 loads its 256 code page 437 characters into the VGA.
 - **Graphics modes:** [Unscii](https://github.com/viznut/unscii) by Viznut, which is in the public domain. It has about 3000 Unicode characters, such as Latin (Turkish too), Greek, Cyrillic, box drawing and block characters.
 
-The text printed by the shell is UTF-8. In graphics modes it is drawn with Unscii; characters that Unscii does not have are shown as `?`. Text modes show the characters of code page 437, other letters as their base letters (such as `s` for `ş`, `i` for `ı`), and the others as `?`. Try `TYPE /boot/unicode.txt` in both kinds of modes.
+The text printed by the shell is UTF-8. In graphics modes it is drawn with Unscii; characters that Unscii does not have are shown as `?`. Text modes show the characters of code page 437; the others, such as `ğ`, `ı`, `İ` and `ş`, are shown as `?`. Try `TYPE /boot/unicode.txt` in both kinds of modes.
 
 ## Contributing
 

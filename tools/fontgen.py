@@ -14,14 +14,12 @@
 # - the text mode fonts (Modern DOS), 256 glyphs in code page 437 order,
 # - the graphics mode fonts (Unscii), sorted by Unicode code point,
 # - the table that shows Unicode characters with code page 437 in text
-#   modes. A character that is not in code page 437 is shown as its base
-#   letter when it has one, such as "s" for "ş".
+#   modes. Characters that are not in code page 437 are not in it.
 #
 # Usage: fontgen.py fonts_directory output.c
 
 import os
 import sys
-import unicodedata
 
 # Unicode code points of the 256 code page 437 characters. Python's cp437
 # codec gives control characters for 00h-1Fh and 7Fh; the VGA shows them as
@@ -36,19 +34,6 @@ CP437 = (CP437_SYMBOLS
          + [ord(c) for c in bytes(range(0x20, 0x7F)).decode("cp437")]
          + [0x2302]
          + [ord(c) for c in bytes(range(0x80, 0x100)).decode("cp437")])
-
-# Letters with no canonical decomposition and their code page 437 look-alike
-EXTRA_FALLBACKS = {
-    0x0131: "i",  # Dotless i
-    0x0110: "D", 0x0111: "d",
-    0x0126: "H", 0x0127: "h",
-    0x0141: "L", 0x0142: "l",
-    0x0166: "T", 0x0167: "t",
-    0x2018: "'", 0x2019: "'", 0x201A: "'",
-    0x201C: '"', 0x201D: '"', 0x201E: '"',
-    0x2010: "-", 0x2011: "-", 0x2012: "-", 0x2013: "-", 0x2014: "-",
-    0x2026: ".",
-}
 
 TEXT_FONTS = (("font_text_16", "moderndos-8x16.hex", 16),
               ("font_text_8", "moderndos-8x8.hex", 8))
@@ -103,37 +88,10 @@ def c_words(values, indent="    "):
     return "\n".join(lines)
 
 
-def cp437_table(candidates):
+def cp437_table():
     """Returns sorted (code point, code page 437 byte) pairs for the
     characters outside ASCII that text modes can show."""
-    byte_of = {}
-    for byte, codepoint in enumerate(CP437):
-        if codepoint >= 0x80:
-            byte_of[codepoint] = byte
-
-    table = dict(byte_of)
-    for codepoint in candidates:
-        if codepoint < 0x80 or codepoint in table or 0xD800 <= codepoint <= 0xDFFF:
-            continue
-        if codepoint in EXTRA_FALLBACKS:
-            bases = [EXTRA_FALLBACKS[codepoint]]
-        else:
-            # Leave out the marks from the end one at a time, so that
-            # "A with ring and acute" becomes "A with ring" before "A"
-            decomposed = unicodedata.normalize("NFD", chr(codepoint))
-            bases = [unicodedata.normalize("NFC", decomposed[:length])
-                     for length in range(len(decomposed) - 1, 0, -1)]
-        for base in bases:
-            if len(base) != 1:
-                continue
-            base = ord(base)
-            if 0x20 <= base < 0x7F:
-                table[codepoint] = base
-                break
-            if base in byte_of:
-                table[codepoint] = byte_of[base]
-                break
-    return sorted(table.items())
+    return sorted((codepoint, byte) for byte, codepoint in enumerate(CP437) if codepoint >= 0x80)
 
 
 def main():
@@ -143,7 +101,6 @@ def main():
 
     directory, output_path = sys.argv[1], sys.argv[2]
     parts = [HEADER]
-    candidates = set(EXTRA_FALLBACKS) | set(range(0xA0, 0x250)) | set(range(0x1E00, 0x1F00))
 
     for name, file_name, height in TEXT_FONTS:
         glyphs = read_hex_font(os.path.join(directory, file_name), height)
@@ -158,7 +115,6 @@ def main():
     for name, file_name, height in UNICODE_FONTS:
         glyphs = read_hex_font(os.path.join(directory, file_name), height)
         codepoints = sorted(glyphs)
-        candidates |= set(codepoints)
         rows = []
         for codepoint in codepoints:
             rows.extend(glyphs[codepoint])
@@ -169,7 +125,7 @@ def main():
         parts.append("\nconst uint8_t %s_glyphs[%d * %d] = {\n%s\n};\n"
                      % (name, len(codepoints), height, c_bytes(rows)))
 
-    table = cp437_table(candidates)
+    table = cp437_table()
     parts.append("\n// Unicode characters outside ASCII that text modes can show\n"
                  "const uint32_t font_cp437_count = %d;\n" % len(table))
     parts.append("\nconst uint32_t font_cp437_codepoints[%d] = {\n%s\n};\n"

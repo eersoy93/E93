@@ -22,9 +22,9 @@ VGA_TEXT_ADDRESS = 0xB8000
 FONTS_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "data", "fonts")
 
 # The UTF-8 text of /boot/unicode.txt, and how text modes show it with
-# code page 437: letters that it does not have become their base letters
+# code page 437: characters that it does not have become '?'
 UNICODE_TEXT = "Unicode: \u00e7\u011f\u0131\u00f6\u015f\u00fc \u00c7\u011e\u0130\u00d6\u015e\u00dc \u20ac"
-UNICODE_TEXT_CP437 = "Unicode: \u00e7gi\u00f6s\u00fc \u00c7GI\u00d6S\u00dc ?"
+UNICODE_TEXT_CP437 = "Unicode: \u00e7??\u00f6?\u00fc \u00c7??\u00d6?\u00dc ?"
 
 BOOT_TIMEOUT = 90       # GRUB waits 10 seconds in its menu before booting
 COMMAND_TIMEOUT = 15
