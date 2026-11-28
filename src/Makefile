@@ -4,7 +4,9 @@ OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)
 DEPS = $(SOURCES_C:.c=.d)
 
 CC = i686-linux-gnu-gcc
-CFLAGS = -m32 -O2 -ffreestanding -fno-pie -fno-builtin -fno-stack-protector \
+# The cross compiler targets i686 by default and emits CMOV instructions,
+# which pre-i686 CPUs (386, 486, Pentium, AMD K5/K6, ...) do not have.
+CFLAGS = -m32 -march=i386 -O2 -ffreestanding -fno-pie -fno-builtin -fno-stack-protector \
          -fno-asynchronous-unwind-tables -nostdlib -nostartfiles -nodefaultlibs \
          -Wall -Wextra -Werror
 DEPFLAGS = -MMD -MP
