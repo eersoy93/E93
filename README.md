@@ -7,6 +7,18 @@
 
 Erdem Ersoy's (eersoy93's) hobby operating system for old PCs.
 
+## System Requirements
+
+- **CPU:** Intel 80386 or a compatible CPU. A floating point unit is not needed.
+- **Memory:** 2 MB of RAM. With 1 MB, GRUB cannot load E93 ("Error 28: Selected item cannot fit into memory").
+- **Video:** A VGA compatible video card. E93 stops at startup with other video cards (MDA, CGA, EGA).
+- **Booting:** A BIOS that can boot from a CD (El Torito). Many 386 and 486 BIOSes cannot do this; then a boot loader on a floppy or a hard disk is needed to start the CD.
+- **CD-ROM drive:** An ATAPI (IDE) CD-ROM drive. E93 reads its file system from the CD (the `DIR`, `TYPE` and `CD` commands and the PCI names of `PCIDEVS`).
+- **Keyboard:** A PS/2 or AT keyboard. E93 uses the US QWERTY layout.
+- **Optional:** A PCI bus for `PCIDEVS` and a PC speaker for `BEEP`.
+
+E93 is tested in QEMU (`qemu-system-i386`).
+
 ## Building and Running
 
 In [Pardus 25](https://www.pardus.org.tr/) or Debian 13, clone this repository. After that, install GCC x86 cross compiler, NASM and QEMU:
@@ -76,35 +88,35 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do
 
 ## References
 
-- [The Little Book About OS Development](https://littleosbook.github.io/)
-- [GRUB 0.97 stage2_eltorito Binary File](https://github.com/pasandevin/carbonOS/blob/setup_booting_os/stage2_eltorito)
 - [cfenollosa's OS Tutorial](https://github.com/cfenollosa/os-tutorial)
-- [OSDev Wiki PC Speaker Page](https://wiki.osdev.org/PC_Speaker)
-- [OSDev Wiki Color/Monochrome Monitors Page](https://wiki.osdev.org/Detecting_Colour_and_Monochrome_Monitors)
-- [OSDev Wiki Text Mode Cursor Page](https://wiki.osdev.org/Text_Mode_Cursor)
-- [OSDev Wiki PCI Page](https://wiki.osdev.org/PCI)
-- [OSDev Wiki PCI IDE Controller Page](https://wiki.osdev.org/PCI_IDE_Controller)
-- [OSDev Wiki Inline Assembly/Examples](https://wiki.osdev.org/Inline_Assembly/Examples)
-- [New OSDev Wiki IS09660 File System](https://osdev.wiki/wiki/ISO_9660)
+- [Code Page 437 (Wikipedia)](https://en.wikipedia.org/wiki/Code_page_437)
+- [Device Hunt](https://devicehunt.com/)
 - [ECMA-119 (ISO 9660) Standard](https://ecma-international.org/publications-and-standards/standards/ecma-119/)
-- [OSDev Wiki ATAPI Page](https://wiki.osdev.org/ATAPI)
-- [OSDev Forum of Keydown and Keyup Events](https://forum.osdev.org/viewtopic.php?t=9761)
-- [x86 and amd64 Instruction Reference](https://www.felixcloutier.com/x86/index.html)
 - [FreeVGA Project](http://www.osdever.net/FreeVGA/home.htm)
-- [OSDev Wiki VGA Hardware Page](https://wiki.osdev.org/VGA_Hardware)
+- [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
+- [GRUB 0.97 stage2_eltorito Binary File](https://github.com/pasandevin/carbonOS/blob/setup_booting_os/stage2_eltorito)
 - [Michael Abrash's Graphics Programming Black Book, Chapters 47-49](https://www.jagregory.com/abrash-black-book/)
+- [Modern DOS Font](https://www.dafont.com/modern-dos.font)
+- [New OSDev Wiki IS09660 File System](https://osdev.wiki/wiki/ISO_9660)
+- [OSDev Forum of Keydown and Keyup Events](https://forum.osdev.org/viewtopic.php?t=9761)
+- [OSDev Wiki ATAPI Page](https://wiki.osdev.org/ATAPI)
+- [OSDev Wiki Color/Monochrome Monitors Page](https://wiki.osdev.org/Detecting_Colour_and_Monochrome_Monitors)
+- [OSDev Wiki Inline Assembly/Examples](https://wiki.osdev.org/Inline_Assembly/Examples)
+- [OSDev Wiki PC Speaker Page](https://wiki.osdev.org/PC_Speaker)
+- [OSDev Wiki PCI IDE Controller Page](https://wiki.osdev.org/PCI_IDE_Controller)
+- [OSDev Wiki PCI Page](https://wiki.osdev.org/PCI)
+- [OSDev Wiki Text Mode Cursor Page](https://wiki.osdev.org/Text_Mode_Cursor)
+- [OSDev Wiki VGA Hardware Page](https://wiki.osdev.org/VGA_Hardware)
+- [Pardus's Calculator :)](https://apps.pardus.org.tr/app/gnome-calculator)
+- [RapidTables ASCII Table](https://www.rapidtables.com/code/text/ascii-table.html)
+- [The Little Book About OS Development](https://littleosbook.github.io/)
+- [The PCI ID Repository](https://pci-ids.ucw.cz/)
+- [Unicode Code Page 437 to Unicode Mapping Table](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT)
+- [Unscii Font](https://github.com/viznut/unscii)
+- [UTF-8 (Wikipedia)](https://en.wikipedia.org/wiki/UTF-8)
 - [VGA Color Palettes](https://www.fountainware.com/EXPL/vga_color_palettes.htm)
 - [VGA Text Mode (Wikipedia)](https://en.wikipedia.org/wiki/VGA_text_mode)
-- [Device Hunt](https://devicehunt.com/)
-- [The PCI ID Repository](https://pci-ids.ucw.cz/)
-- [RapidTables ASCII Table](https://www.rapidtables.com/code/text/ascii-table.html)
-- [Modern DOS Font](https://www.dafont.com/modern-dos.font)
-- [Unscii Font](https://github.com/viznut/unscii)
-- [Code Page 437 (Wikipedia)](https://en.wikipedia.org/wiki/Code_page_437)
-- [Unicode Code Page 437 to Unicode Mapping Table](https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT)
-- [UTF-8 (Wikipedia)](https://en.wikipedia.org/wiki/UTF-8)
-- [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
-- [Pardus's Calculator :)](https://apps.pardus.org.tr/app/gnome-calculator)
+- [x86 and amd64 Instruction Reference](https://www.felixcloutier.com/x86/index.html)
 
 ### Win32 References
 
