@@ -161,7 +161,7 @@ static void test_read_large_file(const unsigned char * pci_ids, size_t pci_ids_s
     uint32_t bytes_read = 0;
     iso9660_file_t file;
 
-    CHECK(iso9660_open("/BOOT/PCI.IDS", &file) == ISO9660_OK);
+    CHECK(iso9660_open(PCI_IDS_PATH, &file) == ISO9660_OK);
     CHECK(file.size == pci_ids_size);
 
     // A read that crosses sector and read-ahead cache boundaries
@@ -194,30 +194,28 @@ static void test_read_large_file(const unsigned char * pci_ids, size_t pci_ids_s
     CHECK(sector_reads <= (pci_ids_size / CDROM_SECTOR_SIZE) / 4 + 2);
 }
 
-static void test_read_directory(void)
+// Lists a directory and returns how many entries it has. Sets *found when
+// one of them is called name (without case) and is a directory if is_dir
+// is set or a non-empty file otherwise.
+static int list_directory(const char * path, const char * name, int is_dir, int * found)
 {
     iso9660_file_t directory;
     iso9660_dir_entry_t entry;
     uint32_t position = 0;
-    int found_grub = 0;
-    int found_pci_ids = 0;
     int entries = 0;
     uint8_t result = 0;
 
-    CHECK(iso9660_open("/BOOT", &directory) == ISO9660_OK);
+    *found = 0;
+    CHECK(iso9660_open(path, &directory) == ISO9660_OK);
 
     while ((result = iso9660_read_directory(&directory, &position, &entry)) == ISO9660_OK)
     {
         entries++;
 
         // The names are stored as xorriso wrote them, so compare without case
-        if (strcasecmp(entry.name, "GRUB") == 0)
+        if (strcasecmp(entry.name, name) == 0)
         {
-            found_grub = entry.is_directory;
-        }
-        if (strcasecmp(entry.name, "PCI.IDS") == 0)
-        {
-            found_pci_ids = !entry.is_directory && entry.size > 0;
+            *found = is_dir ? entry.is_directory : (!entry.is_directory && entry.size > 0);
         }
 
         // "." and ".." are not listed, and the ";1" suffix is removed
@@ -226,14 +224,48 @@ static void test_read_directory(void)
     }
 
     CHECK(result == ISO9660_END);
-    CHECK(entries == 5);  // E93.ELF, GRUB, PCI.IDS, PCIIDS.LIC, TEST.TXT
-    CHECK(found_grub);
-    CHECK(found_pci_ids);
+    return entries;
+}
 
+static void test_read_directory(void)
+{
+    int found = 0;
+
+    CHECK(list_directory("/", "DOCS", 1, &found) == 4);  // boot, boot.catalog (made by xorriso), docs, etc
+    CHECK(found);
+    CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 3);  // E93.ELF, GRUB, TEST.TXT
+    CHECK(found);
+    CHECK(list_directory("/DOCS", "GPLV2.TXT", 0, &found) == 3);  // BSD3.TXT, GPLV2.TXT, LICENSE.TXT
+    CHECK(found);
+    CHECK(list_directory("/ETC", "PCI.IDS", 0, &found) == 1);
+    CHECK(found);
+
+    iso9660_dir_entry_t entry;
     iso9660_file_t file;
+    uint32_t position = 0;
     CHECK(iso9660_open("/BOOT/TEST.TXT", &file) == ISO9660_OK);
-    position = 0;
     CHECK(iso9660_read_directory(&file, &position, &entry) == ISO9660_ERROR_NOT_DIRECTORY);
+}
+
+// Checks that a license file is on the CD and starts with the given text
+static void check_license_file(const char * path, const char * start)
+{
+    char buffer[64];
+    uint32_t length = (uint32_t) strlen(start);
+    uint32_t bytes_read = 0;
+    iso9660_file_t file;
+
+    CHECK(iso9660_open(path, &file) == ISO9660_OK);
+    CHECK(!(file.flags & ISO9660_FILE_FLAG_DIRECTORY) && file.size > length);
+    CHECK(iso9660_read(&file, 0, buffer, length, &bytes_read) == ISO9660_OK);
+    CHECK(bytes_read == length && memcmp(buffer, start, length) == 0);
+}
+
+static void test_license_files(void)
+{
+    check_license_file("/docs/license.txt", "Copyright 2022-2026 Erdem Ersoy");
+    check_license_file("/docs/gplv2.txt", "\t\t    GNU GENERAL PUBLIC LICENSE");
+    check_license_file("/docs/bsd3.txt", "This license applies to src/data/pci.ids");
 }
 
 static void test_pci_ids_lookup(void)
@@ -297,6 +329,7 @@ int main(int argc, char * argv[])
     test_read_small_file();
     test_read_large_file(pci_ids, pci_ids_size);
     test_read_directory();
+    test_license_files();
     test_pci_ids_lookup();
 
     free(pci_ids);

@@ -130,9 +130,20 @@ def run(iso_path):
             print("Checking the DIR command...")
             type_text(monitor, "cls\n")
             type_text(monitor, "dir /boot\n")
-            screen = wait_for_text(monitor, dump_path, "5 entries", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "3 entries", COMMAND_TIMEOUT)
             assert "<DIR>       grub" in screen, screen
+            assert "test.txt" in screen, screen
+            type_text(monitor, "cls\n")
+            type_text(monitor, "dir /etc\n")
+            screen = wait_for_text(monitor, dump_path, "1 entries", COMMAND_TIMEOUT)
             assert "pci.ids" in screen, screen
+            # The license files are in /docs
+            type_text(monitor, "cls\n")
+            type_text(monitor, "dir /docs\n")
+            screen = wait_for_text(monitor, dump_path, "3 entries", COMMAND_TIMEOUT)
+            assert "license.txt" in screen, screen
+            assert "gplv2.txt" in screen, screen
+            assert "bsd3.txt" in screen, screen
 
             print("Checking the TYPE command...")
             type_text(monitor, "cls\n")

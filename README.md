@@ -75,11 +75,11 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 
 Copyright (c) 2022-2026 Erdem Ersoy (eersoy93).
 
-Licensed with MIT License. See LICENSE file for details.
+Licensed with MIT License. See LICENSE file for details. The license is also copied to the CD as /docs/license.txt.
 
-**NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2. Because these files are part of the build, the resulting E93.elf and E93.iso are also licensed with GNU GPLv2. See LICENSE.GPLv2 for GPLv2 license.
+**NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2. Because these files are part of the build, the resulting E93.elf and E93.iso are also licensed with GNU GPLv2. See LICENSE.GPLv2 for GPLv2 license, which is also copied to the CD as /docs/gplv2.txt.
 
-**NOTE 2:** src/data/pci.ids is the PCI ID database from [The PCI ID Repository](https://pci-ids.ucw.cz/). It is copied to the CD as /boot/pci.ids, next to E93.elf, and E93 reads the PCI vendor and device names from it. Its header allows it to be distributed under either the GNU GPL (version 2 or higher) or the 3-clause BSD License; E93 distributes it under the 3-clause BSD License. The copyright of the database is held by Martin Mares and Albert Pool. See LICENSE.BSD-3-Clause for the license, which is also copied to the CD as /boot/pciids.lic.
+**NOTE 2:** src/data/pci.ids is the PCI ID database from [The PCI ID Repository](https://pci-ids.ucw.cz/). It is copied to the CD as /etc/pci.ids, and E93 reads the PCI vendor and device names from it. Its header allows it to be distributed under either the GNU GPL (version 2 or higher) or the 3-clause BSD License; E93 distributes it under the 3-clause BSD License. The copyright of the database is held by Martin Mares and Albert Pool. See LICENSE.BSD-3-Clause for the license, which is also copied to the CD as /docs/bsd3.txt.
 
 **NOTE 3:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
 

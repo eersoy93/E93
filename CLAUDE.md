@@ -10,7 +10,11 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
 - `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/`, `win32/`.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
   used under the 3-clause BSD license (`LICENSE.BSD-3-Clause`). It is copied
-  to the CD as `/boot/pci.ids`; do not add the project header to it.
+  to the CD as `/etc/pci.ids`; do not add the project header to it.
+- The license files are copied to the CD with 8.3 names, so that the shell's
+  `DIR` and `TYPE` commands show the same names: `LICENSE` as
+  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt` and
+  `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt`.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
   `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
   `src/E93.iso`) and the QEMU boot test (`boot_test.py`).

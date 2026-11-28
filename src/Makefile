@@ -24,13 +24,16 @@ all: E93.elf
 E93.elf: $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
-E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE.BSD-3-Clause
-	mkdir -p iso/boot/grub
+E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICENSE.GPLv2 ../LICENSE.BSD-3-Clause
+	rm -rf iso/
+	mkdir -p iso/boot/grub iso/docs iso/etc
 	cp E93.elf iso/boot/E93.elf
 	cp menu.lst iso/boot/grub/menu.lst
 	cp ../bin/stage2_eltorito iso/boot/grub/stage2_eltorito
-	cp data/pci.ids iso/boot/pci.ids
-	cp ../LICENSE.BSD-3-Clause iso/boot/pciids.lic
+	cp data/pci.ids iso/etc/pci.ids
+	cp ../LICENSE iso/docs/license.txt
+	cp ../LICENSE.GPLv2 iso/docs/gplv2.txt
+	cp ../LICENSE.BSD-3-Clause iso/docs/bsd3.txt
 	printf 'Hello from the E93 CD-ROM!\n' > iso/boot/test.txt
 	xorriso -as mkisofs -R -b boot/grub/stage2_eltorito -no-emul-boot -boot-load-size 4 -boot-info-table -o $@ iso/
 
