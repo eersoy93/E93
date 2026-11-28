@@ -1,6 +1,6 @@
 /* DESCRIPTION: E93 Win32 Data Type Definitions File
  * AUTHOR: Erdem Ersoy (eersoy93)
- * COPYRIGHT: Copyright (c) 2022-2024 Erdem Ersoy (eersoy93).
+ * COPYRIGHT: Copyright (c) 2022-2026 Erdem Ersoy (eersoy93).
  * LICENSE: MIT license. See README.md file for deatils.
  */
 

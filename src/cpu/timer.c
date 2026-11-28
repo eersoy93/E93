@@ -1,6 +1,6 @@
 /* DESCRIPTION: E93 CPU Timer Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
- * COPYRIGHT: Copyright (c) 2022-2024 Erdem Ersoy (eersoy93).
+ * COPYRIGHT: Copyright (c) 2022-2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
  */
 

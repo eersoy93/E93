@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # DESCRIPTION: E93 QEMU Boot Test
 # AUTHOR: Erdem Ersoy (eersoy93)
-# COPYRIGHT: Copyright (c) 2024 Erdem Ersoy (eersoy93).
+# COPYRIGHT: Copyright (c) 2024-2026 Erdem Ersoy (eersoy93).
 # LICENSE: Licensed with MIT License. See LICENSE file for details.
 #
 # Boots the E93 ISO in QEMU without a display, types shell commands through

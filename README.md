@@ -70,7 +70,7 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 
 ## Copyright and License
 
-Copyright (c) 2022-2024 Erdem Ersoy (eersoy93).
+Copyright (c) 2022-2026 Erdem Ersoy (eersoy93).
 
 Licensed with MIT License. See LICENSE file for details.
 
