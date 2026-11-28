@@ -4,17 +4,13 @@
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
  */
 
-#ifndef TYPES_H
-#define TYPES_H
+#ifndef DRVUTILS_H
+#define DRVUTILS_H
 
 #include <stdint.h>
 
-#define UNUSED(x) (void)(x)
-
-typedef uint8_t boolean;
-
-#define FALSE (boolean)0
-#define TRUE (boolean)1
+#include "../libc/boolean.h"
+#include "../libc/function.h"
 
 #define low16(address) (uint16_t)((address) & 0xFFFF)
 #define high16(address) (uint16_t)(((address) >> 16) & 0xFFFF)

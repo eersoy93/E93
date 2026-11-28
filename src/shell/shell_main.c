@@ -13,7 +13,6 @@
 #include "../libc/boolean.h"
 #include "../libc/init.h"
 #include "../libc/io.h"
-#include "../libc/memory.h"
 #include "../libc/string.h"
 
 void shell_main(uint32_t magic, struct multiboot_info * mb_info)

@@ -141,17 +141,6 @@ int32_t strcmp(char str_1[], char str_2[])
     return (int32_t)(unsigned char) str_1[i] - (int32_t)(unsigned char) str_2[i];
 }
 
-void strcpy(char str_1[], char str_2[])
-{
-    uint32_t i = 0;
-    while (str_2[i] != '\0')
-    {
-        str_1[i] = str_2[i];
-        i++;
-    }
-    str_1[i] = '\0';
-}
-
 char * strstr(char str[], char substr[])
 {
     if (!(substr[0]))

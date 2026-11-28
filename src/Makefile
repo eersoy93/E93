@@ -1,9 +1,13 @@
 SOURCES_ASM = $(wildcard cpu/*.asm shell/*.asm)
 SOURCES_C = $(wildcard cpu/*.c drivers/*.c shell/*.c libc/*.c)
-OBJECTS = ${SOURCES_ASM:.asm=.o} ${SOURCES_C:.c=.o}
+OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)
+DEPS = $(SOURCES_C:.c=.d)
 
 CC = i686-linux-gnu-gcc
-CFLAGS = -m32 -nostdlib -fno-builtin -fno-stack-protector -nostartfiles -nodefaultlibs -Wall -Wextra -Werror -c
+CFLAGS = -m32 -O2 -ffreestanding -fno-pie -fno-builtin -fno-stack-protector \
+         -fno-asynchronous-unwind-tables -nostdlib -nostartfiles -nodefaultlibs \
+         -Wall -Wextra -Werror
+DEPFLAGS = -MMD -MP
 
 LD = i686-linux-gnu-ld
 LDFLAGS = -T link.ld -melf_i386 -z noexecstack
@@ -11,17 +15,19 @@ LDFLAGS = -T link.ld -melf_i386 -z noexecstack
 AS = nasm
 ASFLAGS = -f elf32
 
+.PHONY: all iso run test clean
+
 all: E93.elf
 
-E93.elf: $(OBJECTS)
+E93.elf: $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
-E93.iso: E93.elf
+E93.iso: E93.elf menu.lst ../bin/stage2_eltorito
 	mkdir -p iso/boot/grub
-	cp $< iso/boot/E93.elf
+	cp E93.elf iso/boot/E93.elf
 	cp menu.lst iso/boot/grub/menu.lst
 	cp ../bin/stage2_eltorito iso/boot/grub/stage2_eltorito
-	echo "Test\n" > iso/boot/test.txt
+	printf 'Test\n' > iso/boot/test.txt
 	xorriso -as mkisofs -R -b boot/grub/stage2_eltorito -no-emul-boot -boot-load-size 4 -boot-info-table -o $@ iso/
 
 iso: E93.iso
@@ -29,11 +35,18 @@ iso: E93.iso
 run: iso
 	qemu-system-i386 -cdrom E93.iso -audiodev alsa,id=default -machine pcspk-audiodev=default
 
+test: iso
+	$(MAKE) -C ../tests
+	python3 ../tests/boot_test.py E93.iso
+
 %.o: %.c
-	$(CC) $(CFLAGS)  $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 %.o: %.asm
 	$(AS) $(ASFLAGS) $< -o $@
 
+# Also removes objects of deleted sources
 clean:
-	rm -rf ${OBJECTS} *.elf *.iso *.img *.bin iso/ kernel/*.elf
+	rm -rf */*.o */*.d E93.elf E93.iso iso/
+
+-include $(DEPS)

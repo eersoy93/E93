@@ -1,4 +1,5 @@
 *.o
+*.d
 *.elf
 *.iso
 *.img
@@ -7,3 +8,4 @@
 iso/
 
 .vscode/
+tests/test_libc

@@ -10,40 +10,6 @@
 #include "io.h"
 #include "string.h"
 
-char * get_pci_vendor_str(uint8_t bus, uint8_t slot)
-{
-    uint16_t vendor_id = pci_get_vendor_id(bus, slot);
-
-    if (vendor_id != 0xffff)
-    {
-        switch (vendor_id)
-        {
-            case 0x1234:
-            {
-                return "QEMU";
-            }
-            case 0x8086:
-            {
-                return "Intel Corporation";
-            }
-            default:
-            {
-                return "Unknown Vendor";
-            }
-        }
-    }
-    else
-    {
-        return "No Device";
-    }
-}
-
-char * get_pci_vendor_and_device_str(uint8_t bus, uint8_t slot)
-{
-    return get_pci_vendor_and_device_str_by_id(pci_get_vendor_id(bus, slot),
-                                               pci_get_device_id(bus, slot));
-}
-
 char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_id)
 {
     if (vendor_id != 0xffff && device_id != 0xffff)
@@ -102,24 +68,6 @@ char * get_pci_vendor_and_device_str_by_id(uint16_t vendor_id, uint16_t device_i
     }
 }
 
-void get_pci_vendor_hex_str(uint8_t bus, uint8_t slot, char * vendor_id_str)
-{
-    uint16_t vendor_id = pci_get_vendor_id(bus, slot);
-
-    hex_to_ascii(vendor_id, vendor_id_str);
-
-    append(vendor_id_str, '\0');
-}
-
-void get_pci_device_hex_str(uint8_t bus, uint8_t slot, char * device_id_str)
-{
-    uint16_t device_id = pci_get_device_id(bus, slot);
-
-    hex_to_ascii(device_id, device_id_str);
-
-    append(device_id_str, '\0');
-}
-
 // Returns 0xFFFF if there is no device at the given function
 static uint16_t pci_function_vendor_id(uint8_t bus, uint8_t slot, uint8_t func)
 {
@@ -132,34 +80,6 @@ static uint8_t pci_function_count(uint8_t bus, uint8_t slot)
     uint8_t header_type = pci_config_read_word(bus, slot, 0, 0x0e) & 0xff;
 
     return (header_type & 0x80) ? 8 : 1;
-}
-
-uint16_t get_pci_devices_count(void)
-{
-    uint16_t count = 0;
-
-    for (uint16_t bus = 0; bus < 256; bus++)
-    {
-        for (uint8_t slot = 0; slot < 32; slot++)
-        {
-            if (pci_function_vendor_id(bus, slot, 0) == 0xffff)
-            {
-                continue;
-            }
-
-            uint8_t functions = pci_function_count(bus, slot);
-
-            for (uint8_t func = 0; func < functions; func++)
-            {
-                if (pci_function_vendor_id(bus, slot, func) != 0xffff)
-                {
-                    count++;
-                }
-            }
-        }
-    }
-
-    return count;
 }
 
 void list_pci_devices(void)

@@ -21,16 +21,6 @@ void memory_copy(uint8_t * source, uint8_t * destination, uint32_t n_bytes)
     }
 }
 
-void memory_set(uint8_t * destination, uint8_t value, uint32_t length)
-{
-    uint8_t * tmp = (uint8_t *) destination;
-    for( ; length != 0; length--)
-    {
-        *tmp = value;
-        tmp++;
-    }
-}
-
 uint32_t kmalloc(size_t size, int align, uint32_t * physical_address)
 {
     if (free_memory_address == 0)

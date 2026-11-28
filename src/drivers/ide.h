@@ -79,7 +79,6 @@
 #define ATA_REG_ALTSTATUS         0x0C
 #define ATA_REG_DEVADDRESS        0x0D
 
-
 // ATA Error Registers
 #define ATA_ER_BBK                0x80
 #define ATA_ER_UNC                0x40
@@ -89,7 +88,6 @@
 #define ATA_ER_ABRT               0x04
 #define ATA_ER_TK0NF              0x02
 #define ATA_ER_AMNF               0x01
-
 
 // ATA Status Registers
 #define ATA_SR_BSY                0x80
@@ -101,7 +99,6 @@
 #define ATA_SR_IDX                0x02
 #define ATA_SR_ERR                0x01
 
-
 // IDE Channel Register Struct
 struct IDEChannelRegisters {
    uint16_t base;
@@ -111,7 +108,6 @@ struct IDEChannelRegisters {
 };
 
 extern struct IDEChannelRegisters IDEChannels[2];
-
 
 // IDE Device Information Struct
 struct ide_device {
@@ -128,7 +124,6 @@ struct ide_device {
 
 extern struct ide_device IDEDevices[4];
 
-
 // IDE Variables
 
 extern uint8_t ide_buffer[2048];
@@ -138,7 +133,6 @@ extern volatile uint8_t ide_irq_invoked;
 extern uint8_t atapi_packet[12];
 
 extern uint8_t error_package;
-
 
 // IDE Functions
 
@@ -163,8 +157,6 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
 void ide_read_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es, uint32_t edi);
 void ide_write_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es, uint32_t edi);
 void ide_atapi_eject(uint8_t drive);
-
-// uint32_t ide_atapi_read_capacity(uint8_t drive);
 
 void ide_print_devices(void);
 

@@ -58,31 +58,16 @@ void enable_cursor(uint8_t cursor_start, uint8_t cursor_end)
     port_byte_out(PORT_SCREEN_DATA, (port_byte_in(PORT_SCREEN_DATA) & 0xe0) | cursor_end);
 }
 
-// Get cursor column (low byte) and row (high byte)
-uint16_t get_cursor_column_and_row(void)
-{
-    int offset = get_cursor_offset();
-    return (uint16_t)((get_offset_row(offset) << 8) | get_offset_col(offset));
-}
-
 // Detect if the video is colored
 uint8_t get_video_colored_type(void)
 {
-    const char * video_type_information = VIDEO_TYPE_ADDRESS;
+    uintptr_t video_type_address = (uintptr_t) VIDEO_TYPE_ADDRESS;
 
-    return ((*video_type_information) & 0x30);
-}
+    // Hide the fixed BIOS data area address from the optimizer; otherwise
+    // GCC 12+ reports a false -Warray-bounds error for low addresses.
+    asm("" : "+r"(video_type_address));
 
-// Print message at cursor location
-void printl(char * message)
-{
-    printl_color(message, DEFAULT_COLOR);
-}
-
-// Print message at specific location
-void printl_at(char * message, int col, int row)
-{
-    printl_at_color(message, col, row, DEFAULT_COLOR);
+    return (*(volatile const uint8_t *) video_type_address) & 0x30;
 }
 
 // Print message at cursor location  with specfific color

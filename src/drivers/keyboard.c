@@ -11,20 +11,6 @@
 #include "../cpu/ports.h"
 #include "screen.h"
 
-volatile uint8_t current_scancode;
-
-volatile enum current_modes current_mode;
-
-const char * scancode_name[] = {"ERROR", "Esc", "1", "2", "3", "4", "5", "6",
-                                "7", "8", "9", "0", "-", "=", "Backspace",
-                                "Tab", "Q", "W", "E", "R", "T", "Y", "U", "I",
-                                "O", "P", "[", "]", "Enter", "Left Ctrl",
-                                "A", "S", "D", "F", "G", "H", "J", "K", "L",
-                                ";", "'", "`", "Left Shift", "\\", "Z", "X",
-                                "C", "V", "B", "N", "M", ",", ".", "/",
-                                "Right Shift", "Keypad *", "Left Alt",
-                                "Spacebar"};
-
 // US QWERTY layout, scancode set 1. 0 means "no character".
 static const char scancode_ascii[SCANCODE_MAX + 1] =
 {
@@ -113,9 +99,6 @@ static char scancode_to_char(uint8_t scancode)
 
 void keydown_handler(uint8_t scancode)
 {
-    current_scancode = scancode;
-    current_mode = KEYDOWN;
-
     if (scancode == LEFT_SHIFT || scancode == RIGHT_SHIFT)
     {
         shift_pressed = 1;
@@ -136,9 +119,6 @@ void keydown_handler(uint8_t scancode)
 
 void keyup_handler(uint8_t scancode)
 {
-    current_scancode = scancode;
-    current_mode = KEYUP;
-
     if (scancode == LEFT_SHIFT || scancode == RIGHT_SHIFT)
     {
         shift_pressed = 0;
@@ -185,7 +165,5 @@ static void keyboard_callback(registers_struct_type * registers)
 void init_keyboard(void)
 {
     printl_color("Initializing the keyboard...\n", OUTPUT_COLOR);
-    current_mode = KEYUP;
-    current_scancode = 0;
     register_interrupt_handler(IRQ1, keyboard_callback);
 }

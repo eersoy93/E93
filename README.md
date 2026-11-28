@@ -20,6 +20,14 @@ After building, you can run:
 
 `make run`
 
+## Testing
+
+The tests need Python 3 in addition to the tools above. From the src directory, run the unit tests of the C library and a QEMU boot test:
+
+`make test`
+
+GitHub Actions runs the same build and tests for every push and pull request (see `.github/workflows/ci.yml`).
+
 ## Studying TODOs
 
 - [X] Finish studying [os-tutorial](https://github.com/cfenollosa/os-tutorial). (0.0.x)

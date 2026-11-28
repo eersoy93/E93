@@ -26,18 +26,6 @@
 // Size of the character ring buffer (must be a power of two)
 #define KEYBOARD_BUFFER_SIZE 128
 
-extern volatile uint8_t current_scancode;
-
-enum current_modes
-{
-    KEYDOWN = 0,
-    KEYUP = 1
-};
-
-extern volatile enum current_modes current_mode;
-
-extern const char * scancode_name[];
-
 void keydown_handler(uint8_t scancode);
 void keyup_handler(uint8_t scancode);
 
