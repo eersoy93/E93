@@ -65,14 +65,27 @@ files) for copied code:
 
 - The code must be original. It must not be copied, or copied with only
   renamed identifiers, from os-tutorial, The Little Book About OS Development,
-  the OSDev Wiki and forum, Linux, other hobby OS projects, Stack Overflow or
-  any other source.
+  the OSDev forum, Linux, other hobby OS projects, Stack Overflow or any other
+  source, except the public domain and CC0 sources described below.
+- os-tutorial is a tutorial that E93 was started from, so the code already in
+  the repository that follows it is accepted and is not a finding. From now
+  on, no new code may be copied or adapted from os-tutorial.
+- Code from the OSDev Wiki, or from any other source released into the public
+  domain or under CC0, may be used and adapted. It is not a plagiarism
+  finding, but the source must be listed in the References section of
+  `README.md`.
 - Using a reference for facts (port numbers, register layouts, PCI IDs,
   hardware sequences, ISO 9660 structures) is fine; the code that uses those
   facts must be written for E93.
 - If a non-trivial idea or algorithm was taken from a source, make sure the
   source is listed in the References section of `README.md`.
 - No code may be added under a license incompatible with E93's MIT license.
+  The one exception is the GNU GPLv2 code taken from GNU GRUB 0.97
+  (`bin/stage2_eltorito`, `src/shell/mb_header.h`, `src/shell/mb_info.h`).
+  Because these files are part of the build, `E93.elf` and `E93.iso` are
+  GPLv2 licensed, as the README says. Do not add other GPLv2 code without the
+  user's approval; if it is approved, list the file in the GPLv2 note of
+  `README.md`.
 
 At the end of the response, state the result of the check: either that no
 copied code was found, or which parts look copied and how they were rewritten.
