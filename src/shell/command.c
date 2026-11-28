@@ -13,6 +13,7 @@
 #include "../libc/pci_libc.h"
 #include "../libc/sound.h"
 #include "../libc/string.h"
+#include "../libc/vga_libc.h"
 #include "shell_main.h"
 #include "paging.h"
 
@@ -27,7 +28,8 @@ struct command commands[] = {
     {7, "PAGE", "Requests a kernel allocation.", &allocate_page, NULL},
     {8, "PCIDEVS", "Lists PCI devices.", &list_pci_devices, NULL},
     {9, "PWD", "Prints the current directory.", &print_working_directory, NULL},
-    {10, "TYPE", "Prints a CD-ROM text file: TYPE <file>", NULL, &print_file}
+    {10, "TYPE", "Prints a CD-ROM text file: TYPE <file>", NULL, &print_file},
+    {11, "VGAMODE", "Lists or sets the VGA modes: VGAMODE [number]", NULL, &vga_mode_command}
 };
 
 void command_execute(char * input_command)

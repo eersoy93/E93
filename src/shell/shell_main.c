@@ -10,10 +10,14 @@
 #include "mb_header.h"
 #include "mb_info.h"
 #include "../cpu/halt.h"
+#include "../drivers/screen.h"
+#include "../drivers/vga.h"
 #include "../libc/boolean.h"
 #include "../libc/init.h"
 #include "../libc/io.h"
 #include "../libc/string.h"
+#include "../libc/vga_libc.h"
+#include "../libc/video.h"
 
 void shell_main(uint32_t magic, struct multiboot_info * mb_info)
 {
@@ -49,6 +53,34 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
         println("Mode parameter not found in command line!", ERROR_COLOR);
 
         halt();
+    }
+
+    // The VGA mode is optional; without it E93 uses 80x25 text
+    int vga_mode = VGA_MODE_DEFAULT;
+    uint8_t vga_mode_valid = TRUE;
+    char * vga_mode_parameter = "vga_mode=";
+    char * vga_mode_str = strstr(cmdline, vga_mode_parameter);
+
+    if (vga_mode_str != NULL)
+    {
+        vga_mode = parse_vga_mode_number(vga_mode_str + strlen(vga_mode_parameter));
+
+        if (vga_mode < 0)
+        {
+            vga_mode = VGA_MODE_DEFAULT;
+            vga_mode_valid = FALSE;
+        }
+    }
+
+    // Without a VGA card the BIOS text mode is kept; init() stops E93 then
+    if (get_video_type() == VIDEO_TYPE_VGA)
+    {
+        screen_set_mode((uint8_t) vga_mode);
+    }
+
+    if (!vga_mode_valid)
+    {
+        println("Unknown VGA mode in command line, using 80x25 text.", WARNING_COLOR);
     }
 
     if (win_mode == 0)

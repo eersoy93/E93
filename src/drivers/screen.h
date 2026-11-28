@@ -15,8 +15,10 @@
 
 #define VIDEO_ADDRESS (char *) 0xb8000
 #define VIDEO_TYPE_ADDRESS (char *) 0x410
-#define ROWS_MAX 25
-#define COLS_MAX 80
+
+// The screen size before the first screen_set_mode() call (BIOS text mode)
+#define BOOT_ROWS 25
+#define BOOT_COLS 80
 
 // Screen I/O Ports Definitions
 
@@ -38,5 +40,13 @@ void printl_at_color(char * message, int col, int row, char color);
 void printl_backspace(void);
 
 void set_cursor_column_and_row(int col, int row);
+
+// Changes the VGA mode (see vga.h) and keeps the text on the screen: the
+// lines up to the cursor are kept, the oldest ones are dropped if the new
+// mode has fewer rows. Returns 0 if there is no such mode.
+uint8_t screen_set_mode(uint8_t mode_index);
+
+// Returns the current VGA mode, or -1 before the first screen_set_mode() call
+int screen_get_mode(void);
 
 #endif

@@ -35,6 +35,26 @@ The ISO 9660 unit tests read the files of `E93.iso`, so the ISO image is built b
 
 GitHub Actions runs the same build and tests for every push and pull request (see `.github/workflows/ci.yml`).
 
+## Video Modes
+
+The GRUB menu has two shell entries: **E93 (80x25 Text)** and **E93 (640x480x4 Graphics)**. GRUB gives the mode to E93 with the `vga_mode=<number>` kernel parameter, and E93 sets it by programming the VGA registers.
+
+In the shell, `VGAMODE` lists the VGA modes and `VGAMODE <number>` changes the mode. The text on the screen is kept when the mode changes.
+
+| Number | Mode | Text Console |
+|--------|------|--------------|
+| 0 | 40x25 text (mode 01h) | 40x25 |
+| 1 | 80x25 text (mode 03h) | 80x25 |
+| 2 | 80x50 text | 80x50 |
+| 3 | 90x30 text | 90x30 |
+| 4 | 90x60 text | 90x60 |
+| 5 | 640x480x4 (mode 12h) | 80x30 |
+| 6 | 320x200x8 (mode 13h) | 40x25 |
+| 7 | 320x240x8 (Mode X) | 40x30 |
+| 8 | 320x200x8 (Mode Y) | 40x25 |
+
+In graphics modes, the shell draws the text with the font of the VGA BIOS, which E93 copies at boot. The 8 line font of some modes is made from it.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do before sending a change.
@@ -61,6 +81,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do
 - [OSDev Wiki ATAPI Page](https://wiki.osdev.org/ATAPI)
 - [OSDev Forum of Keydown and Keyup Events](https://forum.osdev.org/viewtopic.php?t=9761)
 - [x86 and amd64 Instruction Reference](https://www.felixcloutier.com/x86/index.html)
+- [FreeVGA Project](http://www.osdever.net/FreeVGA/home.htm) (VGA registers)
+- [OSDev Wiki VGA Hardware Page](https://wiki.osdev.org/VGA_Hardware) (VGA registers and mode values)
+- [Michael Abrash's Graphics Programming Black Book, Chapters 47-49](https://www.jagregory.com/abrash-black-book/) (Mode X, unchained 256 color modes and copying with the VGA latches)
 - [VGA Color Palettes](https://www.fountainware.com/EXPL/vga_color_palettes.htm)
 - [VGA Text Mode (Wikipedia)](https://en.wikipedia.org/wiki/VGA_text_mode)
 - [Device Hunt](https://devicehunt.com/)
@@ -73,17 +96,17 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do
 - [Win32 Data Types](https://learn.microsoft.com/en-us/windows/win32/winprog/windows-data-types)
 - [Win32 Data Types for Strings](https://learn.microsoft.com/en-us/windows/win32/intl/windows-data-types-for-strings)
 
-**NOTE:** Also I have being used GitHub Copilot and ChatGPT but I don't directly use code completions.
+**NOTE:** Also I have being used AI. See [CLAUDE.md](CLAUDE.md) for details.
 
 ## Copyright and License
 
 Copyright (c) 2022-2026 Erdem Ersoy (eersoy93).
 
-Licensed with MIT License. See LICENSE file for details. The license is also copied to the CD as /docs/license.txt.
+Licensed with MIT License. See [LICENSE](LICENSE) file for details. The license is also copied to the CD as /docs/license.txt.
 
-**NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2. Because these files are part of the build, the resulting E93.elf and E93.iso are also licensed with GNU GPLv2. See LICENSE.GPLv2 for GPLv2 license, which is also copied to the CD as /docs/gplv2.txt.
+**NOTE:** bin/stage2_eltorito, shell/mb_header.h and shell/mb_info.h is GNU GPLv2 licensed because GNU GRUB 0.97 is licensed with GNU GPLv2. Because these files are part of the build, the resulting E93.elf and E93.iso are also licensed with GNU GPLv2. See [LICENSE.GPLv2](LICENSE.GPLv2) for GPLv2 license, which is also copied to the CD as /docs/gplv2.txt.
 
-**NOTE 2:** src/data/pci.ids is the PCI ID database from [The PCI ID Repository](https://pci-ids.ucw.cz/). It is copied to the CD as /etc/pci.ids, and E93 reads the PCI vendor and device names from it. Its header allows it to be distributed under either the GNU GPL (version 2 or higher) or the 3-clause BSD License; E93 distributes it under the 3-clause BSD License. The copyright of the database is held by Martin Mares and Albert Pool. See LICENSE.BSD-3-Clause for the license, which is also copied to the CD as /docs/bsd3.txt.
+**NOTE 2:** src/data/pci.ids is the PCI ID database from [The PCI ID Repository](https://pci-ids.ucw.cz/). It is copied to the CD as /etc/pci.ids, and E93 reads the PCI vendor and device names from it. Its header allows it to be distributed under either the GNU GPL (version 2 or higher) or the 3-clause BSD License; E93 distributes it under the 3-clause BSD License. The copyright of the database is held by Martin Mares and Albert Pool. See [LICENSE.BSD-3-Clause](LICENSE.BSD-3-Clause) for the license, which is also copied to the CD as /docs/bsd3.txt.
 
 **NOTE 3:** The copyright of GNU GRUB 0.97 (from https://www.gnu.org/software/grub/):
 
