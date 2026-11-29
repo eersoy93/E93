@@ -58,6 +58,35 @@ uint8_t line_edit_backspace(struct line_edit * line)
     return 1;
 }
 
+uint8_t line_edit_overwrite(struct line_edit * line, char character)
+{
+    if (line->cursor >= line->length)
+    {
+        return line_edit_insert(line, character);
+    }
+
+    line->text[line->cursor++] = character;
+    return 1;
+}
+
+uint8_t line_edit_delete(struct line_edit * line)
+{
+    if (line->cursor >= line->length)
+    {
+        return 0;
+    }
+
+    // The rest of the line, with its NUL, moves one place back
+    for (uint16_t i = line->cursor; i < line->length; i++)
+    {
+        line->text[i] = line->text[i + 1];
+    }
+
+    line->length--;
+
+    return 1;
+}
+
 uint8_t line_edit_left(struct line_edit * line)
 {
     if (line->cursor == 0)

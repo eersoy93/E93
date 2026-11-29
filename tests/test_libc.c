@@ -732,6 +732,33 @@ static void test_line_edit(void)
     CHECK(!line_edit_insert(&line, 'x'));
     CHECK(line_edit_left(&line) && !line_edit_insert(&line, 'x'));
     CHECK(line_edit_backspace(&line) && line_edit_insert(&line, 'x'));
+
+    // Delete removes the character at the cursor, not at the end
+    line_edit_set(&line, "pwxd");
+    CHECK(!line_edit_delete(&line));
+    CHECK(line_edit_left(&line) && line_edit_left(&line) && line_edit_delete(&line));
+    CHECK(same(line.text, "pwd") && line.cursor == 2 && line.length == 3);
+    CHECK(line_edit_delete(&line) && same(line.text, "pw") && line.cursor == 2 && !line_edit_delete(&line));
+    CHECK(line_edit_left(&line) && line_edit_left(&line) && line_edit_delete(&line) && line_edit_delete(&line));
+    CHECK(same(line.text, "") && line.length == 0 && !line_edit_delete(&line));
+
+    // Typing over replaces at the cursor and adds at the end
+    line_edit_set(&line, "pq");
+    CHECK(line_edit_left(&line) && line_edit_overwrite(&line, 'w'));
+    CHECK(same(line.text, "pw") && line.cursor == 2 && line.length == 2);
+    CHECK(line_edit_overwrite(&line, 'd') && same(line.text, "pwd") && line.cursor == 3 && line.length == 3);
+
+    // A full line can still be typed over, but not made longer
+    line_edit_set(&line, "");
+
+    for (int i = 0; i < INPUT_BUFFER_SIZE - 1; i++)
+    {
+        CHECK(line_edit_insert(&line, 'a'));
+    }
+
+    CHECK(!line_edit_overwrite(&line, 'x'));
+    CHECK(line_edit_left(&line) && line_edit_overwrite(&line, 'x'));
+    CHECK(line.length == INPUT_BUFFER_SIZE - 1 && line.text[line.length - 1] == 'x' && line.text[line.length] == '\0');
 }
 
 static void test_shell_history(void)

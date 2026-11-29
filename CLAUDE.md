@@ -8,6 +8,12 @@ E93 is a hobby operating system for old PCs (i386 and later), written in C and
 NASM assembly and booted by GRUB 0.97 from an ISO image.
 
 - `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/`, `win32/`.
+- `src/boot/hybrid_mbr.asm` is the first sector of `E93.iso` (assembled to
+  `src/gen/hybrid_mbr.bin`, put in by xorriso with a partition table), so
+  that the image also boots when it is written as it is to a USB stick or a
+  hard disk (Rufus's DD mode). It loads `stage2_eltorito` as an El Torito
+  BIOS would and gives it the disk as a CD drive (`E0h`) through INT 13h.
+  Its code must fit in 440 bytes; nasm stops the build otherwise.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
   used under the 3-clause BSD license (`LICENSE.BSD-3-Clause`). It is copied
   to the CD as `/etc/pci.ids`; do not add the project header to it.

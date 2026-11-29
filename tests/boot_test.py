@@ -127,7 +127,7 @@ ISADEVS_EMPTY_LINE = "No ISA devices were found."
 # The startup line of the floppy driver, which does not show what it found
 FLOPPY_STARTUP_LINE = "Detecting floppy drives..."
 
-ISADEVS_HEADER = "I/O ports      IRQ DMA  Device"
+ISADEVS_HEADER = "I/O Ports      IRQ DMA  Device"
 ISADEVS_PNP_LINE = "ISA Plug and Play: No cards answered the isolation (read port 20B)"
 
 # What ISADEVS must not show: the parts of the motherboard, VGA, the
@@ -309,6 +309,24 @@ def read_screen(monitor, dump_path, cols=80, rows=25):
     characters = data[0::2]
     lines = [characters[i:i + cols].decode("cp437").rstrip() for i in range(0, len(characters), cols)]
     return "\n".join(lines)
+
+
+# The text colors of E93 (src/drivers/screen_colors.h), as VGA attributes
+GREEN = 0x02
+CYAN = 0x03
+
+
+def text_colors(monitor, dump_path, text, cols=80, rows=25):
+    """Returns the attributes of the characters (not of the spaces) of the
+    first place on the screen where the text is, within a row."""
+    screen = read_screen(monitor, dump_path, cols, rows)
+    with open(dump_path, "rb") as dump:
+        attributes = dump.read()[1::2]
+    for row, line in enumerate(screen.split("\n")):
+        col = line.find(text)
+        if col >= 0:
+            return {attributes[row * cols + col + i] for i, character in enumerate(text) if character != " "}
+    raise AssertionError("Text not on the screen: %r\n%s" % (text, screen))
 
 
 def wait_for_text(monitor, dump_path, text, timeout, cols=80, rows=25):
@@ -592,7 +610,11 @@ def read_memmap(monitor, dump_path, digits):
     for row in rows:
         assert len(row) < 80, text
     assert re.fullmatch(r"BIOS memory map \(INT 15h, E820h\) from the boot loader, [0-9]+ entries:", rows[0]), text
-    assert rows[1] == "  " + "Address range".ljust(2 * (2 + digits) + 1) + "        Size  Type", text
+    # A blank line, then the table with its heading in green
+    assert rows[1] == "", text
+    del rows[1]
+    assert rows[1] == "  " + "Address Range".ljust(2 * (2 + digits) + 1) + "        Size  Type", text
+    assert text_colors(monitor, dump_path, rows[1].strip()) == {GREEN}, text
 
     ranges = []
     kernel_range = None
@@ -626,6 +648,9 @@ def read_memmap(monitor, dump_path, digits):
         assert match.group(3) == format_size(end - start), row
         return start, end
 
+    # A blank line between the map and the kernel image
+    assert rows[index] == "", text
+    index += 1
     kernel = image_line("E93 kernel image:", rows[index])
     code = image_line("  Code:", rows[index + 1])
     read_only = image_line("  Read-only data:", rows[index + 2])
@@ -701,7 +726,12 @@ def check_memory(monitor, dump_path, megabytes, page_kb=None):
     # Only the numbers: the explanations are in README.md
     assert rows[0].startswith("Total memory:") and rows[-1].startswith("Above 4 GB:" if above_4gb else "  For the heap:"), \
         text
-    assert len(rows) == (9 if above_4gb else 8), text
+    # The groups of lines are between blank lines: total, used, free, above 4 GB
+    groups = [rows[0:3], rows[4:7], rows[8:10]] + ([rows[11:12]] if above_4gb else [])
+    assert len(rows) == (12 if above_4gb else 10), text
+    assert all(rows[index] == "" for index in ((3, 7, 10) if above_4gb else (3, 7))), text
+    assert [group[0].split(":")[0] for group in groups] == ["Total memory", "Used memory", "Free memory",
+                                                           "Above 4 GB"][:len(groups)], text
     assert not any(row.startswith(("Total is", "Used is", "reserved, ACPI")) for row in rows), text
 
     # PAGE gives 1000 bytes, each at a new page
@@ -741,12 +771,14 @@ def check_memory(monitor, dump_path, megabytes, page_kb=None):
         type_text(monitor, "page\n")
         wait_for_text(monitor, dump_path, ">page\nOut of memory: the kernel heap is full.\n>", COMMAND_TIMEOUT)
 
-    # MEM and MEMMAP take no arguments
-    for command in ("mem", "memmap"):
-        type_text(monitor, "cls\n")
-        type_text(monitor, command + " /v\n")
-        wait_for_text(monitor, dump_path, ">%s /v\n%s does not take arguments.\n>" % (command, command.upper()),
-                      COMMAND_TIMEOUT)
+    # MEM /V shows the same as MEMMAP, which takes no arguments
+    assert command_rows(monitor, dump_path, "mem /v") == command_rows(monitor, dump_path, "memmap")
+    type_text(monitor, "cls\n")
+    type_text(monitor, "mem /x\n")
+    wait_for_text(monitor, dump_path, ">mem /x\nUnknown argument: /x\nType HELP MEM for its usage.\n>", COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "memmap /v\n")
+    wait_for_text(monitor, dump_path, ">memmap /v\nMEMMAP does not take arguments.\n>", COMMAND_TIMEOUT)
     return numbers["Total memory"], numbers["Used memory"]
 
 def read_paged_lines(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT, poll=0.5):
@@ -1149,21 +1181,31 @@ def check_isadevs(monitor, dump_path, bus_line, extra_rows, absent_names):
     text = "\n".join(rows)
     expected = dict(ISADEVS_COMMON_ROWS)
     expected.update(extra_rows)
-    assert rows[0] == bus_line and rows[1] == (ISADEVS_HEADER if expected else ISADEVS_EMPTY_LINE), text
+    # The table is between blank lines, with its heading in green
+    if expected:
+        assert rows[0] == bus_line and rows[1] == "" and rows[2] == ISADEVS_HEADER, text
+    else:
+        assert rows[0] == bus_line and rows[1] == ISADEVS_EMPTY_LINE, text
     assert table == expected, "%r\n%s" % (sorted(set(table.items()) ^ set(expected.items())), text)
     # The rows are sorted by their ports
     order = [row.split()[0] for row in rows if ISADEVS_ROW.fullmatch(row)]
     assert sorted(set(order), key=lambda ports: int(ports[:3], 16)) == list(dict.fromkeys(order)), text
     # Every row is a device row or goes on from one: no notes, no lists
     last = rows.index(ISADEVS_PNP_LINE)
-    for row in rows[2:last]:
-        assert ISADEVS_ROW.fullmatch(row) or row.startswith(" " * ISADEVS_TEXT_COLUMN), text
+    if expected:
+        assert rows[last - 1] == "", text
+        for row in rows[3:last - 1]:
+            assert ISADEVS_ROW.fullmatch(row) or row.startswith(" " * ISADEVS_TEXT_COLUMN), text
+    else:
+        assert last == 2, text
     assert rows[last + 1] == ">", text
     for name in ISADEVS_NOT_SHOWN + absent_names:
         assert name not in text, "%r is in the ISADEVS output:\n%s" % (name, text)
 
     # The probes run once: the second ISADEVS shows the same
     assert read_isadevs(monitor, dump_path)[1] == table
+    if expected:
+        assert text_colors(monitor, dump_path, ISADEVS_HEADER) == {GREEN}, text
 
     type_text(monitor, "cls\n")
     type_text(monitor, "isadevs /v\n")
@@ -1286,6 +1328,21 @@ def check_glyphs(monitor, picture_path, size, cell_size, row, text, font):
         assert drawn == expected, "Glyph of %r at column %d is %r, not %r" % (character, col, drawn, expected)
 
 
+def cell_lines(pixels, size, cell_size, col, row):
+    """Returns the scan lines of a character cell of a screenshot, a bit
+    for each pixel that is not black."""
+    cell_width, cell_height = cell_size
+    drawn = []
+    for y in range(cell_height):
+        bits = 0
+        for x in range(8):
+            offset = (((row * cell_height + y) * size[0]) + col * cell_width + x) * 3
+            if pixels[offset:offset + 3] != b"\0\0\0":
+                bits |= 0x80 >> x
+        drawn.append(bits)
+    return drawn
+
+
 def type_text(monitor, text):
     keys = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", ":": "shift-semicolon", "\\": "backslash",
             '"': "shift-apostrophe", "|": "shift-backslash", "-": "minus", "_": "shift-minus", "~": "shift-grave_accent", "*": "shift-8",
@@ -1325,9 +1382,13 @@ def check_vga_modes(monitor, dump_path, picture_path):
     type_text(monitor, "vgamode\n")
     screen = wait_for_text(monitor, dump_path, "VGA 8: 320x200x8 (Mode Y)", COMMAND_TIMEOUT)
     assert "VGA 0: 40x25 text (mode 01h)" in screen, screen
-    assert "VGA 1: 80x25 text (mode 03h) [current]" in screen, screen
+    assert "VGA 1: 80x25 text (mode 03h) (current)" in screen, screen
     assert "VGA 5: 640x480x4 (mode 12h)" in screen, screen
     assert "VGA 6: 320x200x8 (mode 13h)" in screen, screen
+    assert "[current]" not in screen and screen.count("(current)") == 1, screen
+    # The mark is green after the cyan mode
+    assert text_colors(monitor, dump_path, "VGA 1: 80x25 text (mode 03h)") == {CYAN}, screen
+    assert text_colors(monitor, dump_path, "(current)") == {GREEN}, screen
     assert "VGA 7: 320x240x8 (Mode X)" in screen, screen
     type_text(monitor, "vgamode 9\n")
     wait_for_text(monitor, dump_path, "Unknown VGA mode: 9", COMMAND_TIMEOUT)
@@ -1359,7 +1420,7 @@ def check_vga_modes(monitor, dump_path, picture_path):
     assert ">vgamode 3\n" in screen, screen
     wait_for_picture(monitor, picture_path, (720, 400), COMMAND_TIMEOUT)
     type_text(monitor, "vgamode\n")
-    wait_for_text(monitor, dump_path, "VGA 1: 80x25 text (mode 03h) [current]", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, "VGA 1: 80x25 text (mode 03h) (current)", COMMAND_TIMEOUT)
 
 
 def run_graphics_boot(iso_path, temp_dir):
@@ -1394,6 +1455,16 @@ def run_graphics_boot(iso_path, temp_dir):
         wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=4)
         check_glyphs(monitor, picture_path, (640, 480), (8, 16), 1, UNICODE_TEXT,
                      read_hex_font("unscii-16.hex"))
+
+        print("Checking the cursor of typing in and typing over...")
+        type_text(monitor, "cls\n")
+        # The cursor is after the prompt: an underline, a block after Insert
+        for key, lines in ((None, [0] * 15 + [0xFF]), ("insert", [0xFF] * 16), ("insert", [0] * 15 + [0xFF])):
+            if key is not None:
+                press(monitor, key)
+            wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=2)
+            drawn = cell_lines(read_picture(monitor, picture_path)[1], (640, 480), (8, 16), 1, 0)
+            assert drawn == lines, "The cursor cell is %r, not %r" % (drawn, lines)
     finally:
         stop_qemu(qemu, monitor)
 
@@ -1863,6 +1934,232 @@ def check_line_editing(monitor, dump_path):
     wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
 
 
+def check_delete_and_insert(monitor, dump_path):
+    """Delete removes the character at the cursor; Insert switches to typing
+    over the characters, which ends with the line."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "pwxd")
+    press(monitor, "left", 2)
+    press(monitor, "delete")
+    wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+    # Nothing to delete at the end of the line
+    press(monitor, "right", 2)
+    press(monitor, "delete")
+    press(monitor, "ret")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+
+    # A line of two rows: the rest of the line moves back
+    type_text(monitor, "cls\n")
+    type_text(monitor, "a" * 70 + "b" * 20)
+    press(monitor, "left", 85)
+    press(monitor, "delete", 3)
+    wait_for_text(monitor, dump_path, ">" + "a" * 67 + "b" * 12 + "\n" + "b" * 8 + "\n", COMMAND_TIMEOUT)
+    # The line before CLS
+    press(monitor, "up", 2)
+    press(monitor, "ret")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+
+    # Typing over a character, and adding at the end of the line
+    type_text(monitor, "cls\n")
+    type_text(monitor, "pq")
+    press(monitor, "left")
+    press(monitor, "insert")
+    type_text(monitor, "wd")
+    wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+    # Insert again goes back to putting the characters in
+    press(monitor, "left", 3)
+    press(monitor, "insert")
+    type_text(monitor, "x")
+    wait_for_text(monitor, dump_path, ">xpwd\n", COMMAND_TIMEOUT)
+    press(monitor, "left")
+    press(monitor, "delete")
+    press(monitor, "insert")
+    press(monitor, "ret")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    # A new line starts with putting the characters in
+    type_text(monitor, "pd")
+    press(monitor, "left")
+    type_text(monitor, "w\n")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>pwd\nC:\\\n>", COMMAND_TIMEOUT)
+
+
+# The keypad keys of QEMU's sendkey and what they type with Num Lock on
+KEYPAD_NUMBERS = [("kp_%d" % digit, str(digit)) for digit in range(10)] + [
+    ("kp_decimal", "."), ("kp_add", "+"), ("kp_subtract", "-"), ("kp_multiply", "*"), ("kp_divide", "/")]
+
+
+def check_keypad(monitor, dump_path):
+    """With Num Lock on, the keypad types digits; with Num Lock off, and
+    with Shift, its keys are the arrow keys, Insert and Delete. Pause does
+    not change Num Lock. Num Lock starts as the BIOS left it."""
+    type_text(monitor, "cls\n")
+    press(monitor, "kp_1")
+    press(monitor, "kp_enter")
+    screen = wait_for_screen(monitor, dump_path, lambda lines: ">" in lines[1:], "the prompt", COMMAND_TIMEOUT)
+    if screen.startswith(">1\n"):
+        print("  Num Lock starts on")
+    else:
+        print("  Num Lock starts off")
+        press(monitor, "num_lock")
+    press(monitor, "pause")
+
+    type_text(monitor, "cls\n")
+    for key, _ in KEYPAD_NUMBERS:
+        press(monitor, key)
+    typed = "".join(character for _, character in KEYPAD_NUMBERS)
+    wait_for_text(monitor, dump_path, ">" + typed + "\n", COMMAND_TIMEOUT)
+    # With Shift: Left, Left, Delete (the *) and Insert, then 5 goes over the /
+    for key in ("shift-kp_4", "shift-kp_4", "shift-kp_decimal", "shift-kp_0"):
+        press(monitor, key)
+    press(monitor, "kp_5")
+    wait_for_text(monitor, dump_path, ">" + typed[:-2] + "5\n", COMMAND_TIMEOUT)
+    # Keypad Enter runs the line
+    press(monitor, "kp_enter")
+    wait_for_text(monitor, dump_path, "Unrecognized command: " + typed[:-2] + "5\n>", COMMAND_TIMEOUT)
+
+    # Num Lock off: 4 and 6 move, . deletes, 0 is Insert, 8 is Up
+    press(monitor, "num_lock")
+    type_text(monitor, "cls\n")
+    type_text(monitor, "pwxd")
+    for key in ("kp_4", "kp_4", "kp_decimal", "kp_6", "kp_0", "kp_0"):
+        press(monitor, key)
+    # 1, 3, 5, 7 and 9 (End, Page Down, Home, Page Up) do nothing in the shell
+    for key in ("kp_1", "kp_3", "kp_5", "kp_7", "kp_9"):
+        press(monitor, key)
+    wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+    press(monitor, "kp_enter")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    # The history: CLS, PWD, back to CLS, PWD
+    for key in ("kp_8", "kp_8", "kp_2", "kp_8"):
+        press(monitor, key)
+    wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+    press(monitor, "ret")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    # The operators do not depend on Num Lock
+    press(monitor, "kp_add")
+    press(monitor, "kp_subtract")
+    press(monitor, "kp_divide")
+    press(monitor, "kp_multiply")
+    press(monitor, "kp_enter")
+    wait_for_text(monitor, dump_path, "Unrecognized command: +-/*\n>", COMMAND_TIMEOUT)
+    press(monitor, "num_lock")
+
+
+def check_beep(monitor, dump_path):
+    """BEEP beeps, and BEEP <frequency> <duration> plays the frequency for
+    the duration; wrong arguments are reported."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "beep\n")
+    wait_for_text(monitor, dump_path, ">beep\n>", COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "beep 440 1500\n")
+    start = time.time()
+    wait_for_text(monitor, dump_path, ">beep 440 1500\n>", COMMAND_TIMEOUT)
+    assert time.time() - start >= 1.0, "BEEP 440 1500 took %.2f s" % (time.time() - start)
+    for arguments, output in (
+            ("440", "BEEP takes both a frequency and a duration, or neither.\nType HELP BEEP for its usage."),
+            ("x 100", "Unknown argument: x\nType HELP BEEP for its usage."),
+            ("440 1o", "Unknown argument: 1o\nType HELP BEEP for its usage."),
+            ("440 100 5", "Unknown argument: 5\nType HELP BEEP for its usage."),
+            ("123456 100", "Unknown argument: 123456\nType HELP BEEP for its usage."),
+            ("19 100", "The frequency must be from 20 to 20000 Hz: 19"),
+            ("20001 100", "The frequency must be from 20 to 20000 Hz: 20001"),
+            ("440 0", "The duration must be from 1 to 10000 ms: 0"),
+            ("440 10001", "The duration must be from 1 to 10000 ms: 10001")):
+        type_text(monitor, "cls\n")
+        type_text(monitor, "beep %s\n" % arguments)
+        wait_for_text(monitor, dump_path, ">beep %s\n%s\n>" % (arguments, output), COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "help beep\n")
+    wait_for_text(monitor, dump_path,
+                  ">help beep\n"
+                  "BEEP: Beeps from the PC speaker.\n"
+                  "Usage: BEEP [frequency duration]\n"
+                  "  frequency: The pitch in Hz, from 20 to 20000; without it, 1000 Hz.\n"
+                  "  duration: The length in milliseconds, from 1 to 10000; without it, 100 ms.\n"
+                  ">", COMMAND_TIMEOUT)
+
+
+def wav_frequency(path):
+    """Returns the frequency of the sound in a WAV file of QEMU's PC speaker
+    and how many seconds it is heard, from the changes of sign."""
+    import wave
+    with wave.open(path, "rb") as sound:
+        rate = sound.getframerate()
+        width = sound.getsampwidth()
+        channels = sound.getnchannels()
+        frames = sound.readframes(sound.getnframes())
+    step = width * channels
+    samples = [int.from_bytes(frames[i:i + width], "little", signed=(width > 1)) - (0 if width > 1 else 128)
+               for i in range(0, len(frames) - step + 1, step)]
+    rises = [i for i in range(1, len(samples)) if samples[i - 1] <= 0 < samples[i]]
+    if len(rises) < 2:
+        return 0, 0
+    # The beep is where the rises are close to each other
+    period = sorted(rises[i] - rises[i - 1] for i in range(1, len(rises)))[len(rises) // 2]
+    heard = [rises[i] for i in range(1, len(rises)) if rises[i] - rises[i - 1] <= 2 * period]
+    return rate / period, (heard[-1] - heard[0]) / rate
+
+
+def check_hybrid_mbr(iso_path):
+    """The first sector of the ISO image is an MBR with an active partition,
+    as a USB stick needs it (and Rufus finds in DD mode)."""
+    with open(iso_path, "rb") as image:
+        sector = image.read(512)
+        size = os.fstat(image.fileno()).st_size
+    assert sector[510:512] == b"\x55\xaa", "The ISO image has no MBR signature"
+    entries = [sector[446 + 16 * i:462 + 16 * i] for i in range(4)]
+    assert entries[0][0] == 0x80 and entries[0][4] != 0, entries[0].hex()
+    first = int.from_bytes(entries[0][8:12], "little")
+    count = int.from_bytes(entries[0][12:16], "little")
+    assert first >= 1 and (first + count) * 512 <= size, (first, count, size)
+    assert not any(entry[4] for entry in entries[1:]), sector[446:510].hex()
+
+
+def run_hybrid_boot(iso_path, temp_dir, kind):
+    """Boots the ISO image written to a disk as it is: an IDE hard disk or
+    a USB stick, without a CD in the CD-ROM drive. The PC speaker goes to
+    a WAV file, to check the frequency and the duration of BEEP."""
+    monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % kind)
+    dump_path = os.path.join(temp_dir, "screen_%s.bin" % kind)
+    wav_path = os.path.join(temp_dir, "speaker_%s.wav" % kind)
+    if kind == "usb":
+        drive = ["-drive", "if=none,id=stick,format=raw,snapshot=on,file=%s" % iso_path, "-usb",
+                 "-device", "usb-storage,drive=stick,bootindex=0"]
+    else:
+        drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % iso_path, "-boot", "c"]
+    qemu = subprocess.Popen(
+        ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path,
+         "-audiodev", "wav,id=speaker,path=%s" % wav_path, "-machine", "pcspk-audiodev=speaker"] + drive,
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Booting the ISO image as a %s..." % ("USB stick" if kind == "usb" else "hard disk"))
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        assert "Executing the shell..." in screen, screen
+        run_and_expect(monitor, dump_path, "ver", ["E93 version " + read_version(), "Git hash: " + read_git_hash()])
+        rows = command_rows(monitor, dump_path, "drives")
+        if kind == "hd":
+            # The ISO 9660 volume of the disk is not read; its partition is listed
+            assert any(re.fullmatch(r"- +- +[0-9.]+ MB +- +- +IDE 0, MBR 1", row) for row in rows), "\n".join(rows)
+            assert "  No file system that E93 knows (type CDh)" in rows, "\n".join(rows)
+        if kind == "usb":
+            type_text(monitor, "cls\n")
+            type_text(monitor, "beep 440 500\n")
+            wait_for_text(monitor, dump_path, ">beep 440 500\n>", COMMAND_TIMEOUT)
+    finally:
+        stop_qemu(qemu, monitor)
+    if kind == "usb":
+        frequency, seconds = wav_frequency(wav_path)
+        assert 430 <= frequency <= 450 and 0.4 <= seconds <= 0.6, "BEEP 440 500: %.1f Hz for %.2f s" % (
+            frequency, seconds)
+        print("  BEEP 440 500: %.1f Hz for %.2f s" % (frequency, seconds))
+
+
 def run_udf_boot(iso_path, temp_dir):
     """Boots with a UDF 2.00 disc written with a VAT, as a CD-R is, in a
     second CD-ROM drive that comes first: it is the drive that E93 mounts.
@@ -1970,9 +2267,11 @@ def run(iso_path):
                           ">", COMMAND_TIMEOUT)
             # A command without arguments has only the usage line
             type_text(monitor, "cls\n")
-            type_text(monitor, "help beep\n")
-            wait_for_text(monitor, dump_path,
-                          ">help beep\nBEEP: Beeps from the PC speaker.\nUsage: BEEP\n>", COMMAND_TIMEOUT)
+            type_text(monitor, "help cls\n")
+            wait_for_text(monitor, dump_path, ">help cls\nCLS: Clears the screen.\nUsage: CLS\n>", COMMAND_TIMEOUT)
+
+            print("Checking the BEEP command...")
+            check_beep(monitor, dump_path)
             type_text(monitor, "cls\n")
             type_text(monitor, "help foo\n")
             wait_for_text(monitor, dump_path,
@@ -2002,6 +2301,14 @@ def run(iso_path):
                           ">help memmap\n"
                           "MEMMAP: Shows the BIOS memory map and where E93 is in it.\n"
                           "Usage: MEMMAP\n"
+                          ">", COMMAND_TIMEOUT)
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help mem\n")
+            wait_for_text(monitor, dump_path,
+                          ">help mem\n"
+                          "MEM: Shows the total, used and free memory.\n"
+                          "Usage: MEM [/V]\n"
+                          "  /V: Shows the BIOS memory map and where E93 is in it, as MEMMAP does.\n"
                           ">", COMMAND_TIMEOUT)
 
             print("Checking the PCIDEVS command...")
@@ -2150,6 +2457,10 @@ def run(iso_path):
 
             print("Checking the Left and Right arrow keys...")
             check_line_editing(monitor, dump_path)
+            print("Checking the Delete and Insert keys...")
+            check_delete_and_insert(monitor, dump_path)
+            print("Checking the keypad and Num Lock...")
+            check_keypad(monitor, dump_path)
 
             print("Checking an unknown command...")
             type_text(monitor, "cls\n")
@@ -2183,6 +2494,10 @@ def run(iso_path):
             run_floppy_boot(iso_path, temp_dir)
 
             run_udf_boot(iso_path, temp_dir)
+
+            check_hybrid_mbr(iso_path)
+            for kind in ("hd", "usb"):
+                run_hybrid_boot(iso_path, temp_dir, kind)
 
             print("Boot test passed.")
             return 0

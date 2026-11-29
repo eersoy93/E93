@@ -55,7 +55,12 @@ uint8_t vga_set_mode(uint8_t index);
 
 // Drawing for the text console in graphics modes; the character is a
 // Unicode code point
-void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t with_cursor);
+// The cursor of vga_draw_char()
+#define VGA_CURSOR_NONE      0
+#define VGA_CURSOR_UNDERLINE 1  // On the last scan line
+#define VGA_CURSOR_BLOCK     2  // The whole cell in reverse
+
+void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor);
 void vga_fill_screen(uint8_t color);
 void vga_scroll_up(void);
 

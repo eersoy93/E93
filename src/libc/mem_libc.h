@@ -27,8 +27,9 @@ void memory_init(uint32_t map_address, uint32_t map_length, boolean has_sizes, u
 // Returns the memory map that memory_init() has made
 struct memory_map * memory_get_map(void);
 
-// The MEM command: the total, used and free memory
-void memory_command(void);
+// The MEM command: the total, used and free memory; with /V, the same as
+// MEMMAP
+void memory_command(char * arguments);
 
 // The MEMMAP command: the memory map and where the kernel is in it
 void memory_map_command(void);

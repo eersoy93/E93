@@ -407,10 +407,26 @@ uint8_t vga_set_mode(uint8_t index)
     return 1;
 }
 
+// A scan line of a character cell with the cursor: the underline fills the
+// last scan line, the block shows the character in reverse
+static uint8_t cell_line_bits(const uint8_t * glyph, uint8_t line, uint8_t height, uint8_t cursor)
+{
+    if (cursor == VGA_CURSOR_BLOCK)
+    {
+        return (uint8_t) ~glyph[line];
+    }
+
+    if (cursor == VGA_CURSOR_UNDERLINE && line == height - 1)
+    {
+        return 0xFF;
+    }
+
+    return glyph[line];
+}
+
 // Draws a character cell of the text console with the Unicode font. The
-// cursor is an underline on the last scan line, like the text mode cursor
-// of E93.
-void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t with_cursor)
+// cursor is like the text mode cursor of E93.
+void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor)
 {
     if (current_mode == NULL || current_mode->memory_model == VGA_MEMORY_TEXT)
     {
@@ -439,7 +455,7 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 
             for (uint8_t line = 0; line < height; line++)
             {
-                uint8_t bits = (with_cursor && line == height - 1) ? 0xFF : glyph[line];
+                uint8_t bits = cell_line_bits(glyph, line, height, cursor);
 
                 memory[address + line * bytes_per_line] =
                     (uint8_t) ((bits & foreground_bits) | (~bits & background_bits));
@@ -454,7 +470,7 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 
         for (uint8_t line = 0; line < height; line++)
         {
-            uint8_t bits = (with_cursor && line == height - 1) ? 0xFF : glyph[line];
+            uint8_t bits = cell_line_bits(glyph, line, height, cursor);
 
             for (uint8_t x = 0; x < 8; x++)
             {
@@ -477,7 +493,7 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 
             for (uint8_t line = 0; line < height; line++)
             {
-                uint8_t bits = (with_cursor && line == height - 1) ? 0xFF : glyph[line];
+                uint8_t bits = cell_line_bits(glyph, line, height, cursor);
                 uint32_t line_address = address + line * bytes_per_line;
 
                 memory[line_address] = (bits & (0x80 >> plane)) ? foreground : background;

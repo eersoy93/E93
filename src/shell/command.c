@@ -29,8 +29,10 @@ static struct command commands[] = {
     {
         .name = "BEEP",
         .description = "Beeps from the PC speaker.",
-        .usage = "BEEP",
-        .function = &beep
+        .usage = "BEEP [frequency duration]",
+        .arguments_help = "frequency: The pitch in Hz, from 20 to 20000; without it, 1000 Hz.\n"
+                          "duration: The length in milliseconds, from 1 to 10000; without it, 100 ms.",
+        .arguments_function = &beep_command
     },
     {
         .name = "CD",
@@ -96,8 +98,9 @@ static struct command commands[] = {
     {
         .name = "MEM",
         .description = "Shows the total, used and free memory.",
-        .usage = "MEM",
-        .function = &memory_command
+        .usage = "MEM [/V]",
+        .arguments_help = "/V: Shows the BIOS memory map and where E93 is in it, as MEMMAP does.",
+        .arguments_function = &memory_command
     },
     {
         .name = "MEMMAP",

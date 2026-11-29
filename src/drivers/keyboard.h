@@ -15,13 +15,30 @@
 #define LEFT_SHIFT 0x2A
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK 0x3A
+#define NUM_LOCK 0x45
 #define EXTENDED_PREFIX 0xE0
+// Pause sends E1 1D 45 E1 9D C5: two bytes follow each E1
+#define PAUSE_PREFIX 0xE1
 
-// Scancodes that follow EXTENDED_PREFIX
+// The keypad keys from 7 to the decimal point (0x47 to 0x53), and *
+#define KEYPAD_FIRST 0x47
+#define KEYPAD_LAST 0x53
+#define KEYPAD_MULTIPLY 0x37
+
+// Scancodes that follow EXTENDED_PREFIX; without it, the same ones are
+// the keypad keys 8, 2, 4, 6, 0 and the decimal point
 #define ARROW_UP 0x48
 #define ARROW_DOWN 0x50
 #define ARROW_LEFT 0x4B
 #define ARROW_RIGHT 0x4D
+#define INSERT 0x52
+#define DELETE 0x53
+// Keypad / after EXTENDED_PREFIX
+#define KEYPAD_DIVIDE 0x35
+
+// What the keyboard answers to a command
+#define KEYBOARD_ACK 0xFA
+#define KEYBOARD_RESEND 0xFE
 
 #define SCANCODE_MAX 57
 
@@ -33,6 +50,8 @@
 #define KEY_CHAR_DOWN '\x12'
 #define KEY_CHAR_LEFT '\x13'
 #define KEY_CHAR_RIGHT '\x14'
+#define KEY_CHAR_INSERT '\x15'
+#define KEY_CHAR_DELETE '\x16'
 
 // Size of the character ring buffer (must be a power of two)
 #define KEYBOARD_BUFFER_SIZE 128
@@ -43,6 +62,8 @@ void keyup_handler(uint8_t scancode);
 // Returns the next buffered character, or 0 if the buffer is empty
 char keyboard_get_char(void);
 
+// Starts the keyboard. Num Lock and Caps Lock start as the BIOS left them,
+// and the keyboard LEDs show them.
 void init_keyboard(void);
 
 #endif

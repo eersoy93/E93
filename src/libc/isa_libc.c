@@ -27,10 +27,15 @@
 // The column that the next character goes to
 static uint8_t column;
 
-static boolean out(char * text)
+static boolean out_color(char * text, char attribute)
 {
     column = (uint8_t) (column + strlen(text));
-    return pager_print(text, OUTPUT_COLOR);
+    return pager_print(text, attribute);
+}
+
+static boolean out(char * text)
+{
+    return out_color(text, OUTPUT_COLOR);
 }
 
 static boolean new_line(void)
@@ -50,6 +55,12 @@ static boolean pad_to(uint8_t wanted)
     }
 
     return TRUE;
+}
+
+// Prints the text in the color from the column
+static boolean out_at(uint8_t wanted, char * text, char attribute)
+{
+    return pad_to(wanted) && out_color(text, attribute);
 }
 
 // Prints the words of the text from the current column, going on at the
@@ -201,11 +212,13 @@ static boolean print_device(struct isa_device * device)
     return pad_to(COLUMN_DEVICE) && line(text, COLUMN_DEVICE);
 }
 
-// The table of the devices that the probes found, with the ports in hex
+// The table of the devices that the probes found, with the ports in hex,
+// after a blank line and with its heading in the variable color
 static boolean print_devices(struct isa_scan_result * scan)
 {
-    if (!out("I/O ports") || !pad_to(COLUMN_IRQ_END - 3) || !out("IRQ") || !pad_to(COLUMN_DMA_END - 3)
-        || !out("DMA") || !pad_to(COLUMN_DEVICE) || !out("Device") || !new_line())
+    if (!new_line() || !out_at(0, "I/O Ports", VARIABLE_COLOR) || !out_at(COLUMN_IRQ_END - 3, "IRQ", VARIABLE_COLOR)
+        || !out_at(COLUMN_DMA_END - 3, "DMA", VARIABLE_COLOR) || !out_at(COLUMN_DEVICE, "Device", VARIABLE_COLOR)
+        || !new_line())
     {
         return FALSE;
     }
@@ -218,7 +231,8 @@ static boolean print_devices(struct isa_scan_result * scan)
         }
     }
 
-    return TRUE;
+    // A blank line before the ISA Plug and Play lines
+    return new_line();
 }
 
 static void append_resource_problems(char * text, uint8_t problems)

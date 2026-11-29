@@ -25,6 +25,9 @@ Run these commands from the `src/` directory:
 
 - `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/` and
   `win32/`.
+- `src/boot/hybrid_mbr.asm` is the first sector of `E93.iso`, so that the
+  image also boots from a USB stick or a hard disk that it is written to as
+  it is (such as with Rufus in DD mode). Its code must fit in 440 bytes.
 - `src/data/pci.ids` is the PCI ID database from
   [The PCI ID Repository](https://pci-ids.ucw.cz/), used under the 3-clause
   BSD license (`LICENSE.BSD-3-Clause`). It is copied to the CD as

@@ -49,7 +49,15 @@ $(FONT_DATA): ../tools/fontgen.py $(FONT_FILES)
 	mkdir -p gen
 	python3 ../tools/fontgen.py data/fonts $@
 
-E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICENSE.GPLv2 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+# The first sector of the ISO image, so that it also boots from a USB stick
+# or a hard disk that it is written to as it is (boot/hybrid_mbr.asm)
+HYBRID_MBR = gen/hybrid_mbr.bin
+
+$(HYBRID_MBR): boot/hybrid_mbr.asm
+	mkdir -p gen
+	$(AS) -f bin $< -o $@
+
+E93.iso: E93.elf menu.lst $(HYBRID_MBR) ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICENSE.GPLv2 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -rf iso/
 	mkdir -p iso/boot/grub iso/docs iso/etc
 	cp E93.elf iso/boot/E93.elf
@@ -62,7 +70,8 @@ E93.iso: E93.elf menu.lst ../bin/stage2_eltorito data/pci.ids ../LICENSE ../LICE
 	cp ../LICENSE.CC0-1.0 iso/docs/cc0.txt
 	printf 'Hello from the E93 CD-ROM!\n' > iso/boot/test.txt
 	printf 'Unicode: \303\247\304\237\304\261\303\266\305\237\303\274 \303\207\304\236\304\260\303\226\305\236\303\234 \342\202\254\n' > iso/boot/unicode.txt
-	xorriso -as mkisofs -R -b boot/grub/stage2_eltorito -no-emul-boot -boot-load-size 4 -boot-info-table -o $@ iso/
+	xorriso -as mkisofs -R -b boot/grub/stage2_eltorito -no-emul-boot -boot-load-size 4 -boot-info-table \
+	    -G $(HYBRID_MBR) --protective-msdos-label -o $@ iso/
 
 iso: E93.iso
 

@@ -70,12 +70,39 @@ static void replace_input_line(struct line_edit * line, char * new_line)
     print(line->text, OUTPUT_COLOR);
 }
 
-// Reads a line. The Left and Right arrow keys move in the line, typing and
-// Backspace work at the cursor, the Up and Down arrow keys show the older
-// and newer lines of the history, and Enter adds the line to the history.
+// The rest of the line has moved back by one character: shows it, and a
+// space covers its old end
+static void show_rest_moved_back(struct line_edit * line)
+{
+    print(line->text + line->cursor, OUTPUT_COLOR);
+    print_char(' ', OUTPUT_COLOR);
+    screen_move_cursor(-(int) (line->length - line->cursor + 1));
+}
+
+// The cursor shows the typing mode: an underline ('_') when typing goes in
+// between the characters, a block when it goes over them
+static void show_typing_mode(boolean overwrite)
+{
+    if (overwrite)
+    {
+        enable_cursor(0, 15);
+    }
+    else
+    {
+        enable_cursor(15, 15);
+    }
+}
+
+// Reads a line. The Left and Right arrow keys move in the line, typing,
+// Backspace and Delete work at the cursor, Insert switches between putting
+// the typed characters in and typing over the ones at the cursor, the Up
+// and Down arrow keys show the older and newer lines of the history, and
+// Enter adds the line to the history. Each line starts with typing in.
 char * input(void)
 {
-    enable_cursor(15, 15);  // As '_' character shaped cursor
+    boolean overwrite = FALSE;
+
+    show_typing_mode(overwrite);
 
     static struct line_edit line;
     line_edit_set(&line, "");
@@ -86,7 +113,7 @@ char * input(void)
         char c = read_char();
         if (c >= ' ' && c <= '~')  // Printable characters only
         {
-            if (line_edit_insert(&line, c))
+            if (overwrite ? line_edit_overwrite(&line, c) : line_edit_insert(&line, c))
             {
                 print_char(c, OUTPUT_COLOR);
                 show_rest(&line);
@@ -96,12 +123,21 @@ char * input(void)
         {
             if (line_edit_backspace(&line))
             {
-                // The rest moves back, and a space covers its old end
                 screen_move_cursor(-1);
-                print(line.text + line.cursor, OUTPUT_COLOR);
-                print_char(' ', OUTPUT_COLOR);
-                screen_move_cursor(-(int) (line.length - line.cursor + 1));
+                show_rest_moved_back(&line);
             }
+        }
+        else if (c == KEY_CHAR_DELETE)
+        {
+            if (line_edit_delete(&line))
+            {
+                show_rest_moved_back(&line);
+            }
+        }
+        else if (c == KEY_CHAR_INSERT)
+        {
+            overwrite = !overwrite;
+            show_typing_mode(overwrite);
         }
         else if (c == KEY_CHAR_LEFT)
         {

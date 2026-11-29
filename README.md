@@ -13,6 +13,7 @@ Erdem Ersoy's (eersoy93's) hobby operating system for old PCs.
 - **Memory:** 2 MB of RAM. With 1 MB, GRUB cannot load E93.
 - **Video:** A VGA compatible video card. E93 stops at startup with other video cards (MDA, CGA, EGA).
 - **Booting:** A BIOS that can boot from a CD (El Torito). Many 386 and 486 BIOSes cannot do this; then a boot loader on a floppy or a hard disk is needed to start the CD.
+  E93.iso is also a hybrid image: written to a USB stick or a hard disk as it is (with Rufus in DD Image mode, or with `dd`), it boots from there with a BIOS that has the INT 13h extensions, as the BIOSes that boot from USB do. E93 has no USB driver, so it cannot read the files of the stick after it has started.
 - **CD-ROM drive:** An ATAPI (IDE) CD-ROM drive.
 - **Keyboard:** A PS/2 or AT keyboard.
 

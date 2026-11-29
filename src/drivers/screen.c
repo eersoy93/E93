@@ -72,7 +72,7 @@ static void blank_cells(int first_cell, int cell_count)
 }
 
 // Shows a cell of the console on the screen
-static void show_cell(int col, int row, uint8_t with_cursor)
+static void show_cell(int col, int row, uint8_t cursor)
 {
     int index = row * screen_cols + col;
 
@@ -82,7 +82,7 @@ static void show_cell(int col, int row, uint8_t with_cursor)
     }
     else
     {
-        vga_draw_char(col, row, cells[index].character, cells[index].attribute, with_cursor);
+        vga_draw_char(col, row, cells[index].character, cells[index].attribute, cursor);
     }
 }
 
@@ -92,7 +92,7 @@ static void put_cell(int col, int row, uint32_t character, char attribute)
 
     cells[index].character = character;
     cells[index].attribute = (uint8_t) attribute;
-    show_cell(col, row, 0);
+    show_cell(col, row, VGA_CURSOR_NONE);
 }
 
 static void set_hardware_cursor_position(int position)
@@ -120,7 +120,7 @@ static void hide_cursor(void)
 {
     if (cursor_drawn)
     {
-        show_cell(cursor_col, cursor_row, 0);
+        show_cell(cursor_col, cursor_row, VGA_CURSOR_NONE);
         cursor_drawn = 0;
     }
 }
@@ -138,7 +138,8 @@ static void show_cursor(void)
     }
     else if (cursor_enabled)
     {
-        show_cell(cursor_col, cursor_row, 1);
+        // The cursor that starts at the top is a block, as in text modes
+        show_cell(cursor_col, cursor_row, (cursor_start_line == 0) ? VGA_CURSOR_BLOCK : VGA_CURSOR_UNDERLINE);
         cursor_drawn = 1;
     }
 }
@@ -159,7 +160,7 @@ static void scroll_up(void)
 
         for (int col = 0; col < screen_cols; col++)
         {
-            show_cell(col, screen_rows - 1, 0);
+            show_cell(col, screen_rows - 1, VGA_CURSOR_NONE);
         }
     }
 }
@@ -427,7 +428,7 @@ uint8_t screen_set_mode(uint8_t mode_index)
 
                 if (cells[index].character != ' ' || (cells[index].attribute & 0x70) != 0)
                 {
-                    show_cell(col, row, 0);
+                    show_cell(col, row, VGA_CURSOR_NONE);
                 }
             }
         }

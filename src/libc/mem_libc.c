@@ -6,10 +6,12 @@
 
 #include "mem_libc.h"
 
+#include "../shell/command.h"
 #include "io.h"
 #include "memory.h"
 #include "pager.h"
 #include "string.h"
+#include "switches.h"
 
 #include <stddef.h>
 
@@ -135,8 +137,27 @@ static uint32_t heap_next(void)
     return (free_memory_address != 0) ? free_memory_address : (uint32_t) kernel_end;
 }
 
-void memory_command(void)
+// The bit of /V from switches_parse()
+#define MEM_SWITCH_V 0x01
+
+void memory_command(char * arguments)
 {
+    uint32_t switches = 0;
+    char * unknown = switches_parse(arguments, "V", &switches);
+
+    if (unknown != NULL)
+    {
+        command_argument_error("MEM", unknown);
+        return;
+    }
+
+    // MEM /V shows the same as MEMMAP
+    if (switches & MEM_SWITCH_V)
+    {
+        memory_map_command();
+        return;
+    }
+
     struct memory_usage usage;
 
     memory_usage_count(&memory_map, (uint32_t) kernel_start, (uint32_t) kernel_end, heap_next(),
@@ -158,7 +179,8 @@ void memory_command(void)
         return;
     }
 
-    if (!print_kb_line("Used memory:", usage.used_kb, NULL)
+    // A blank line between the groups of lines
+    if (!pager_println("", OUTPUT_COLOR) || !print_kb_line("Used memory:", usage.used_kb, NULL)
         || !print_kb_line("  Kernel image:", usage.kernel_kb, "(code, data, BSS and stack)")
         || !print_kb_line("  Kernel heap:", usage.heap_kb, "(given by kmalloc)"))
     {
@@ -166,7 +188,7 @@ void memory_command(void)
     }
 
     if (memory_map.source != MEMORY_SOURCE_NONE
-        && (!print_kb_line("Free memory:", usage.free_kb, NULL)
+        && (!pager_println("", OUTPUT_COLOR) || !print_kb_line("Free memory:", usage.free_kb, NULL)
             || !print_kb_line("  For the heap:", usage.heap_free_kb, NULL)))
     {
         return;
@@ -174,7 +196,8 @@ void memory_command(void)
 
     if (usage.above_4gb != 0)
     {
-        if (pager_print("Above 4 GB:     ", OUTPUT_COLOR) && print_size(usage.above_4gb))
+        if (pager_println("", OUTPUT_COLOR) && pager_print("Above 4 GB:     ", OUTPUT_COLOR)
+            && print_size(usage.above_4gb))
         {
             pager_println(", not in Total: E93 cannot use it without PAE", OUTPUT_COLOR);
         }
@@ -249,9 +272,23 @@ static boolean print_ranges(uint8_t digits)
 {
     int32_t kernel_range = memory_map_find(&memory_map, (uint32_t) kernel_start);
 
-    // The address column is as wide as "0x...-0x..."
-    if (!pager_print("  ", OUTPUT_COLOR) || !print_left("Address range", 2 * (2 + digits) + 1)
-        || !pager_println("        Size  Type", OUTPUT_COLOR))
+    // The heading, in the variable color; the address column is as wide as
+    // "0x...-0x..."
+    if (!pager_print("  ", OUTPUT_COLOR) || !pager_print("Address Range", VARIABLE_COLOR))
+    {
+        return FALSE;
+    }
+
+    for (uint16_t length = strlen("Address Range"); length < 2 * (2 + digits) + 1; length++)
+    {
+        if (!pager_print(" ", OUTPUT_COLOR))
+        {
+            return FALSE;
+        }
+    }
+
+    if (!pager_print("        Size", VARIABLE_COLOR) || !pager_print("  ", OUTPUT_COLOR)
+        || !pager_println("Type", VARIABLE_COLOR))
     {
         return FALSE;
     }
@@ -381,11 +418,16 @@ void memory_map_command(void)
             }
         }
 
-        if (!print_source() || !print_ranges(digits) || !print_problems())
+        // A blank line between the first line and the table
+        if (!print_source() || !pager_println("", OUTPUT_COLOR) || !print_ranges(digits) || !print_problems())
         {
             return;
         }
     }
 
-    print_kernel();
+    // A blank line between the memory map and the kernel image
+    if (pager_println("", OUTPUT_COLOR))
+    {
+        print_kernel();
+    }
 }

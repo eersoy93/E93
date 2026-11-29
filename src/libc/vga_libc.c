@@ -76,7 +76,7 @@ void vga_mode_command(char * arguments)
 
             if (i == screen_get_mode())
             {
-                print(" [current]", VARIABLE_COLOR);
+                print(" (current)", VARIABLE_COLOR);
             }
 
             print("\n", OUTPUT_COLOR);
