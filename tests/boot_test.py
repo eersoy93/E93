@@ -2083,19 +2083,23 @@ def check_beep(monitor, dump_path):
 
 def wav_frequency(path):
     """Returns the frequency of the sound in a WAV file of QEMU's PC speaker
-    and how many seconds it is heard, from the changes of sign."""
+    and how many seconds it is heard, from the changes of sign; None if the
+    file is not a WAV file with sound."""
     import wave
-    with wave.open(path, "rb") as sound:
-        rate = sound.getframerate()
-        width = sound.getsampwidth()
-        channels = sound.getnchannels()
-        frames = sound.readframes(sound.getnframes())
+    try:
+        with wave.open(path, "rb") as sound:
+            rate = sound.getframerate()
+            width = sound.getsampwidth()
+            channels = sound.getnchannels()
+            frames = sound.readframes(sound.getnframes())
+    except (OSError, EOFError, wave.Error):
+        return None
     step = width * channels
     samples = [int.from_bytes(frames[i:i + width], "little", signed=(width > 1)) - (0 if width > 1 else 128)
                for i in range(0, len(frames) - step + 1, step)]
     rises = [i for i in range(1, len(samples)) if samples[i - 1] <= 0 < samples[i]]
     if len(rises) < 2:
-        return 0, 0
+        return None
     # The beep is where the rises are close to each other
     period = sorted(rises[i] - rises[i - 1] for i in range(1, len(rises)))[len(rises) // 2]
     heard = [rises[i] for i in range(1, len(rises)) if rises[i] - rises[i - 1] <= 2 * period]
@@ -2124,15 +2128,19 @@ def run_hybrid_boot(iso_path, temp_dir, kind):
     monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % kind)
     dump_path = os.path.join(temp_dir, "screen_%s.bin" % kind)
     wav_path = os.path.join(temp_dir, "speaker_%s.wav" % kind)
+    # QEMU's messages go to a file: a pipe that is not read could fill up
+    # and stop QEMU
+    log_path = os.path.join(temp_dir, "qemu_%s.log" % kind)
     if kind == "usb":
         drive = ["-drive", "if=none,id=stick,format=raw,snapshot=on,file=%s" % iso_path, "-usb",
                  "-device", "usb-storage,drive=stick,bootindex=0"]
     else:
         drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % iso_path, "-boot", "c"]
-    qemu = subprocess.Popen(
-        ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path,
-         "-audiodev", "wav,id=speaker,path=%s" % wav_path, "-machine", "pcspk-audiodev=speaker"] + drive,
-        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    with open(log_path, "wb") as log:
+        qemu = subprocess.Popen(
+            ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path,
+             "-audiodev", "wav,id=speaker,path=%s" % wav_path, "-machine", "pcspk-audiodev=speaker"] + drive,
+            stdout=subprocess.DEVNULL, stderr=log)
     monitor = None
     try:
         monitor = Monitor(monitor_path)
@@ -2154,7 +2162,17 @@ def run_hybrid_boot(iso_path, temp_dir, kind):
     finally:
         stop_qemu(qemu, monitor)
     if kind == "usb":
-        frequency, seconds = wav_frequency(wav_path)
+        measured = wav_frequency(wav_path)
+        if measured is None:
+            # Some versions of QEMU write no sound of the PC speaker to the
+            # file; the length of BEEP is checked by the first boot
+            with open(log_path, "rb") as log:
+                messages = log.read().decode("utf-8", "replace").strip()
+            print("  QEMU wrote no PC speaker sound to the WAV file; the BEEP frequency is not checked")
+            if messages:
+                print("  QEMU said: " + messages[-500:].replace("\n", "\n    "))
+            return
+        frequency, seconds = measured
         assert 430 <= frequency <= 450 and 0.4 <= seconds <= 0.6, "BEEP 440 500: %.1f Hz for %.2f s" % (
             frequency, seconds)
         print("  BEEP 440 500: %.1f Hz for %.2f s" % (frequency, seconds))
