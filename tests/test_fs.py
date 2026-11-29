@@ -682,13 +682,21 @@ def test_exfat_variant(name, size, options):
     return image
 
 
+def mkfs_exfat_sets_sector_size():
+    """mkfs.exfat of older exfatprogs (1.2.2) has no --sector-size option."""
+    return "--sector-size" in run([TOOLS["mkfs.exfat"], "-h"]).stdout
+
+
 def test_exfat():
     if not have("mkfs.exfat", "fsck.exfat", "exfatlabel"):
         SKIPPED.append("exFAT tests (exfatprogs is not installed)")
         return
     test_exfat_variant("exfat.img", 32 << 20, [])
     test_exfat_variant("exfat512.img", 16 << 20, ["-c", "512"])
-    test_exfat_variant("exfat4k.img", 64 << 20, ["-s", "4096", "-c", "32K"])
+    if mkfs_exfat_sets_sector_size():
+        test_exfat_variant("exfat4k.img", 64 << 20, ["-s", "4096", "-c", "32K"])
+    else:
+        SKIPPED.append("exFAT with 4096-byte sectors (this mkfs.exfat has no --sector-size option)")
 
     # A set with a bad checksum is not listed; the others are
     image = make_exfat("badset.img", 16 << 20)
