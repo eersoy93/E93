@@ -50,12 +50,6 @@ GitHub Actions runs the same build and tests for every push and pull request (se
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules and the checks to do before sending a change.
 
-## Studying TODOs
-
-- [X] Finish studying [os-tutorial](https://github.com/cfenollosa/os-tutorial). (0.0.x)
-- [X] Finish studying [The Little Book About OS Development](https://littleosbook.github.io/). (0.1.x)
-- [ ] ~~Finish studying [İşletim Sistemleri - BTK Akademi](https://www.btkakademi.gov.tr/portal/course/isletim-sistemleri-69118).~~ (0.?.x)
-
 ## References
 
 See [REFERENCES.md](REFERENCES.md).
