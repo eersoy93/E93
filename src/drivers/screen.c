@@ -323,6 +323,26 @@ void printl_backspace(void)
     show_cursor();
 }
 
+void screen_move_cursor(int cells)
+{
+    int position = cursor_row * screen_cols + cursor_col + cells;
+    int last = screen_rows * screen_cols - 1;
+
+    if (position < 0)
+    {
+        position = 0;
+    }
+    else if (position > last)
+    {
+        position = last;
+    }
+
+    hide_cursor();
+    cursor_col = position % screen_cols;
+    cursor_row = position / screen_cols;
+    show_cursor();
+}
+
 // Set cursor column and row
 void set_cursor_column_and_row(int col, int row)
 {

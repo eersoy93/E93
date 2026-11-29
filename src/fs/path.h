@@ -9,8 +9,9 @@
 
 #include <stdint.h>
 
-// Size of a path buffer, with the terminating NUL
-#define PATH_SIZE  256
+// Size of a path buffer, with the terminating NUL: a path with a name of
+// 255 characters (765 bytes of UTF-8) and its directories fits
+#define PATH_SIZE  1024
 
 // Result codes
 #define PATH_OK             0

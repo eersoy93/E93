@@ -16,6 +16,7 @@
 #include "../src/drivers/isapnp.h"
 #include "../src/drivers/pci_decode.h"
 #include "../src/fs/path.h"
+#include "../src/libc/line_edit.h"
 #include "../src/libc/shell_history.h"
 #include "../src/libc/memory.h"
 #include "../src/libc/memory_map.h"
@@ -692,6 +693,45 @@ static void test_utf8_decode(void)
     utf8_decoder_reset(&decoder);
     CHECK(utf8_decode_byte(&decoder, 0xC4, output) == 0);
     CHECK(utf8_decode_byte(&decoder, 0x9F, output) == 1 && output[0] == 0x011F);
+}
+
+static void test_line_edit(void)
+{
+    static struct line_edit line;
+
+    line_edit_set(&line, "");
+    CHECK(line.length == 0 && line.cursor == 0);
+    CHECK(!line_edit_left(&line) && !line_edit_right(&line) && !line_edit_backspace(&line));
+
+    line_edit_set(&line, "dr");
+    CHECK(line.length == 2 && line.cursor == 2 && !line_edit_right(&line));
+
+    // Typing and Backspace work at the cursor
+    CHECK(line_edit_left(&line));
+    CHECK(line_edit_insert(&line, 'i'));
+    CHECK(same(line.text, "dir") && line.cursor == 2 && line.length == 3);
+    CHECK(line_edit_right(&line) && !line_edit_right(&line));
+    CHECK(line_edit_left(&line) && line_edit_left(&line) && line_edit_left(&line) && !line_edit_left(&line));
+    CHECK(!line_edit_backspace(&line));
+    CHECK(line_edit_insert(&line, '>'));
+    CHECK(same(line.text, ">dir") && line.cursor == 1);
+    CHECK(line_edit_backspace(&line));
+    CHECK(same(line.text, "dir") && line.cursor == 0 && line.length == 3);
+    CHECK(line_edit_right(&line) && line_edit_right(&line) && line_edit_backspace(&line));
+    CHECK(same(line.text, "dr") && line.cursor == 1);
+
+    // A full line takes no more characters, in the middle either
+    line_edit_set(&line, "");
+
+    for (int i = 0; i < INPUT_BUFFER_SIZE - 1; i++)
+    {
+        CHECK(line_edit_insert(&line, (char) ('a' + i % 26)));
+    }
+
+    CHECK(line.length == INPUT_BUFFER_SIZE - 1 && line.text[line.length] == '\0');
+    CHECK(!line_edit_insert(&line, 'x'));
+    CHECK(line_edit_left(&line) && !line_edit_insert(&line, 'x'));
+    CHECK(line_edit_backspace(&line) && line_edit_insert(&line, 'x'));
 }
 
 static void test_shell_history(void)
@@ -3496,6 +3536,7 @@ int main(void)
 {
     test_int_to_ascii();
     test_shell_history();
+    test_line_edit();
     test_hex_to_ascii();
     test_reverse();
     test_append_and_backspace();

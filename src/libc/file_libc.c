@@ -12,8 +12,8 @@
 #include "../drivers/floppy.h"
 #include "../drivers/ide_block.h"
 #include "../drivers/rtc.h"
+#include "../fs/cd_volume.h"
 #include "../fs/iso9660.h"
-#include "../fs/iso9660_vfs.h"
 #include "../fs/partition.h"
 #include "../fs/path.h"
 #include "../fs/vfs.h"
@@ -25,8 +25,11 @@
 #include "pager.h"
 #include "string.h"
 
-// Room for a line with a path and a message
-#define LINE_SIZE 400
+// Room for a line with a path or a long name, and a message
+#define LINE_SIZE (PATH_SIZE + 128)
+
+// Room for "IDE 0, MBR 1"
+#define PLACE_SIZE 80
 
 static uint8_t file_buffer[CDROM_SECTOR_SIZE];
 static struct vfs_dir_entry entry;
@@ -216,7 +219,7 @@ static void rtc_clock(struct vfs_time * now)
 
 void mount_cdrom(void)
 {
-    uint8_t result = iso9660_mount();
+    uint8_t result = cd_mount();
 
     // Only a failure is shown at startup; DRIVES lists the volumes
     if (result != ISO9660_OK)
@@ -287,7 +290,7 @@ void file_system_init(void)
 
     vfs_set_clock(rtc_clock);
     vfs_init();
-    iso9660_vfs_add();
+    cd_volume_add();
 }
 
 // Prints the current directory of the volume, such as "C:\BOOT"
@@ -465,7 +468,11 @@ void list_directory(char * arguments)
         line[0] = '\0';
         append_time(line, &listed.modified);
 
-        if (listed.node.is_directory)
+        if (listed.is_link)
+        {
+            append_text(line, "<LINK>      ");
+        }
+        else if (listed.node.is_directory)
         {
             append_text(line, "<DIR>       ");
         }
@@ -687,10 +694,6 @@ static uint8_t print_volume_notes(struct vfs_volume * volume, uint8_t result)
     {
         append_text(line, "  No file system that E93 knows");
     }
-    else if (volume->state == VFS_STATE_UNSUPPORTED && volume->fs_type == VFS_FS_XTAF)
-    {
-        append_text(line, "  XTAF (the Xbox 360's FATX) is not supported");
-    }
     else if (volume->state == VFS_STATE_NO_MEDIUM && device != NULL && device->kind == BLOCK_KIND_FLOPPY)
     {
         append_text(line, "  No disk in the drive");
@@ -728,7 +731,7 @@ void list_drives(void)
         struct vfs_volume * volume = vfs_volume_at(i);
         char letter[3] = { volume->letter ? volume->letter : '-', volume->letter ? ':' : ' ', '\0' };
         char size_text[16];
-        char where[LINE_SIZE];
+        char where[PLACE_SIZE];
         char label[13];
         uint64_t total = 0;
         uint64_t free = 0;

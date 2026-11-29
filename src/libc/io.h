@@ -11,7 +11,8 @@
 
 #include "../drivers/screen_colors.h"
 
-#define INPUT_BUFFER_SIZE 256
+// Room for a command with a path of a long name; it fits on a 40x25 screen
+#define INPUT_BUFFER_SIZE 512
 
 void print_char(char character, char attribute);
 void print(char * str, char attribute);

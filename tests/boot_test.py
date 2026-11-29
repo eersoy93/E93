@@ -18,6 +18,8 @@ import sys
 import tempfile
 import time
 
+import udf_image
+
 VGA_TEXT_ADDRESS = 0xB8000
 
 REPOSITORY_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -1818,6 +1820,103 @@ def run_floppy_boot(iso_path, temp_dir):
     print("  Eject, change and write protection work; fsck.fat and mdir agree")
 
 
+def press(monitor, key, times=1):
+    for _ in range(times):
+        monitor.command("sendkey " + key)
+        time.sleep(0.05)
+
+
+def check_line_editing(monitor, dump_path):
+    """Left and Right move in the line; typing and Backspace work there."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "pd")
+    press(monitor, "left")
+    type_text(monitor, "w")
+    wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+    # Right stops at the end of the line, Left at its start
+    press(monitor, "right", 3)
+    type_text(monitor, "x")
+    wait_for_text(monitor, dump_path, ">pwdx\n", COMMAND_TIMEOUT)
+    press(monitor, "left", 6)
+    press(monitor, "backspace")
+    press(monitor, "right", 4)
+    press(monitor, "backspace")
+    # Enter runs the whole line from anywhere in it
+    press(monitor, "left", 2)
+    press(monitor, "ret")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+
+    # A line of two rows: editing in the first row moves the rest
+    type_text(monitor, "cls\n")
+    type_text(monitor, "a" * 70 + "b" * 20)
+    press(monitor, "left", 85)
+    type_text(monitor, "XY")
+    wait_for_text(monitor, dump_path, ">" + "a" * 5 + "XY" + "a" * 65 + "b" * 7 + "\n" + "b" * 13 + "\n",
+                  COMMAND_TIMEOUT)
+    press(monitor, "backspace", 2)
+    wait_for_text(monitor, dump_path, ">" + "a" * 70 + "b" * 9 + "\n" + "b" * 11 + "\n", COMMAND_TIMEOUT)
+    # A line from the history replaces it whole
+    press(monitor, "up", 2)
+    screen = wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
+    assert "a" * 5 not in screen and "b" * 5 not in screen, screen
+    press(monitor, "ret")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+
+
+def run_udf_boot(iso_path, temp_dir):
+    """Boots with a UDF 2.00 disc written with a VAT, as a CD-R is, in a
+    second CD-ROM drive that comes first: it is the drive that E93 mounts.
+    Finding its VAT needs READ CAPACITY."""
+    monitor_path = os.path.join(temp_dir, "monitor_udf.sock")
+    dump_path = os.path.join(temp_dir, "screen_udf.bin")
+    disc = os.path.join(temp_dir, "disc.udf")
+    long_name = "A long UDF directory name " + "z" * 100
+    udf_image.make(disc, 0x0200, {
+        long_name: {"inside.txt": b"Inside a long name\n"},
+        "hello.txt": b"Hello from a UDF disc\n",
+        "link": udf_image.Link("hello.txt"),
+    }, kind="virtual", label="UDFDISC")
+
+    qemu = subprocess.Popen(
+        ["qemu-system-i386",
+         "-drive", "if=none,id=e93,media=cdrom,readonly=on,format=raw,file=" + iso_path,
+         "-device", "ide-cd,drive=e93,bus=ide.1,unit=0,bootindex=0",
+         "-drive", "if=ide,index=0,media=cdrom,format=raw,file=" + disc,
+         "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+
+        print("Checking a UDF disc in a second CD-ROM drive...")
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        rows = command_rows(monitor, dump_path, "drives")
+        assert re.fullmatch(r"C: +UDF +.+ +UDFDISC +IDE 0, CD-ROM", drives_row(rows, "C:")), "\n".join(rows)
+
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir\n")
+        screen = wait_for_text(monitor, dump_path, "3 entries", COMMAND_TIMEOUT)
+        assert "<DIR>       " in screen and "<LINK>      link" in screen, screen
+        type_text(monitor, "cls\n")
+        type_text(monitor, "type link\n")
+        wait_for_text(monitor, dump_path, "Hello from a UDF disc\n>", COMMAND_TIMEOUT)
+
+        # A name longer than a row of the screen
+        type_text(monitor, "cls\n")
+        type_text(monitor, "cd " + long_name + "\n")
+        type_text(monitor, "type inside.txt\n")
+        wait_for_text(monitor, dump_path, "Inside a long name\n", COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "pwd\n")
+        path = "C:\\" + long_name
+        wait_for_text(monitor, dump_path, "\n" + path[:80].rstrip() + "\n" + path[80:] + "\n", COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "md new\n")
+        wait_for_text(monitor, dump_path, "The drive is read-only (CD-ROM): new", COMMAND_TIMEOUT)
+    finally:
+        stop_qemu(qemu, monitor)
+
+
 def run(iso_path):
     with tempfile.TemporaryDirectory() as temp_dir:
         monitor_path = os.path.join(temp_dir, "monitor.sock")
@@ -2049,6 +2148,9 @@ def run(iso_path):
             screen = wait_for_text(monitor, dump_path, ">pwd\nC:\\\n", COMMAND_TIMEOUT)
             assert "x" not in screen, screen
 
+            print("Checking the Left and Right arrow keys...")
+            check_line_editing(monitor, dump_path)
+
             print("Checking an unknown command...")
             type_text(monitor, "cls\n")
             type_text(monitor, "Foo\n")
@@ -2079,6 +2181,8 @@ def run(iso_path):
             run_disk_boot(iso_path, temp_dir)
 
             run_floppy_boot(iso_path, temp_dir)
+
+            run_udf_boot(iso_path, temp_dir)
 
             print("Boot test passed.")
             return 0

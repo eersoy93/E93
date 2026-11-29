@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 IS09660 File System Header File
+/* DESCRIPTION: E93 ISO 9660 File System Header File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2024-2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -154,8 +154,16 @@ _Static_assert(sizeof(iso9660_dir_record_t) == 33, "Invalid directory record siz
 #define ISO9660_ERROR_NOT_FOUND      7
 #define ISO9660_ERROR_NOT_DIRECTORY  8
 
-// Size of the name buffer in a directory entry, with the terminating NUL
-#define ISO9660_NAME_SIZE  64
+// Size of the name buffer in a directory entry, with the terminating NUL.
+// Rock Ridge and Joliet names have up to 255 characters, of at most 3 bytes
+// of UTF-8 each.
+#define ISO9660_NAME_SIZE  766
+#define ISO9660_LINK_SIZE  1024
+
+// The extensions of the mounted volume that are used for its names
+#define ISO9660_NAMES_PLAIN       0  // ISO 9660 identifiers
+#define ISO9660_NAMES_ROCK_RIDGE  1
+#define ISO9660_NAMES_JOLIET      2
 
 // An open file or directory: where its data is and how long it is
 typedef struct {
@@ -166,15 +174,25 @@ typedef struct {
 
 // One entry returned by iso9660_read_directory()
 typedef struct {
-    char name[ISO9660_NAME_SIZE];  // Without the ";1" version suffix
+    char name[ISO9660_NAME_SIZE];  // UTF-8, without the ";1" version suffix
     uint32_t size;
     uint8_t is_directory;
+    uint8_t is_link;               // A Rock Ridge symbolic link
     iso9660_file_t file;           // To open the entry
-    iso9660_datetime_t recorded;   // The recording date and time
+    iso9660_datetime_t recorded;   // The recording or modification time
+    char link[ISO9660_LINK_SIZE];  // The target of a link, with '/'
 } iso9660_dir_entry_t;
 
 // Looks for an ISO 9660 volume on the CD-ROM drives and mounts the first one
 uint8_t iso9660_mount(void);
+
+// Mounts the volume of one drive; iso9660_unmount() forgets it
+uint8_t iso9660_mount_drive(uint8_t drive);
+void iso9660_unmount(void);
+
+// The ISO9660_NAMES_ of the mounted volume: Rock Ridge if it has it, else
+// Joliet if it has it
+uint8_t iso9660_get_names(void);
 uint8_t iso9660_is_mounted(void);
 uint8_t iso9660_get_drive(void);
 
@@ -186,8 +204,15 @@ uint32_t iso9660_get_blocks(void);
 void iso9660_get_label(char * label, uint32_t size);
 
 // Finds a file or directory by its path, such as "/BOOT/E93.ELF".
-// Names are matched without regard to case and to the ";1" suffix.
+// Names are matched without regard to case and to the ";1" suffix, and
+// symbolic links are followed.
 uint8_t iso9660_open(const char * path, iso9660_file_t * file);
+
+// Finds the entry of a name (length bytes of UTF-8) in a directory. The
+// entry of a symbolic link has its name, and the file, size and kind of
+// what it points to; ISO9660_ERROR_NOT_FOUND if that does not exist.
+uint8_t iso9660_lookup(const iso9660_file_t * directory, const char * name, uint32_t length,
+                       iso9660_dir_entry_t * entry);
 
 // Reads up to size bytes from offset. *bytes_read is set to the number of
 // bytes copied, which is less than size at the end of the file.

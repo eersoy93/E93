@@ -188,6 +188,27 @@ void fs_utf16_to_utf8(const uint16_t * units, uint32_t count, char * text, uint3
     }
 }
 
+void fs_clean_name(char * name)
+{
+    for (uint32_t i = 0; name[i] != '\0'; i++)
+    {
+        if (name[i] == '/' || name[i] == '\\')
+        {
+            name[i] = '_';
+        }
+        else if ((uint8_t) name[i] < 0x20)
+        {
+            name[i] = '?';
+        }
+    }
+
+    if (name[0] == '\0' || (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))))
+    {
+        name[0] = '_';
+        name[1] = '\0';
+    }
+}
+
 uint16_t fs_upcase(uint16_t c)
 {
     if (c >= 'a' && c <= 'z')

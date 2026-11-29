@@ -38,6 +38,10 @@ uint16_t fs_downcase(uint16_t character);
 // Compares UTF-8 names without regard to case (with fs_upcase)
 uint8_t fs_names_equal(const char * name_1, uint32_t length_1, const char * name_2, uint32_t length_2);
 
+// Makes a name read from a disc usable in a path: '/' and '\\' become '_',
+// control characters '?', and "", "." and ".." become "_"
+void fs_clean_name(char * name);
+
 // The Unicode character of a code page 437 byte, and the byte of a
 // character (0 if code page 437 does not have it)
 uint16_t fs_cp437_to_unicode(uint8_t byte);

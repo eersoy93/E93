@@ -876,6 +876,75 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     return 0;
 }
 
+// One try of READ CAPACITY (10), which sends 8 bytes back
+static uint8_t ide_atapi_capacity_once(uint8_t drive, uint16_t selector, uint32_t edi)
+{
+    unsigned int channel  = IDEDevices[drive].Channel;
+    unsigned int slavebit = IDEDevices[drive].Drive;
+    unsigned int bus      = IDEChannels[channel].base;
+    uint8_t error         = 0;
+
+    // Enable IRQs
+    ide_write(channel, ATA_REG_CONTROL, IDEChannels[channel].nIEN = (ide_irq_invoked = 0x00));
+
+    for (int i = 0; i < 12; i++)
+    {
+        atapi_packet[i] = 0;
+    }
+    atapi_packet[0] = ATAPI_CMD_READ_CAPACITY;
+
+    ide_write(channel, ATA_REG_HDDEVSEL, slavebit << 4);
+    ide_delay_400ns(channel);
+
+    // PIO, and 8 bytes at most in one data block
+    ide_write(channel, ATA_REG_FEATURES, 0);
+    ide_write(channel, ATA_REG_LBA1, 8);
+    ide_write(channel, ATA_REG_LBA2, 0);
+    ide_write(channel, ATA_REG_COMMAND, ATA_CMD_PACKET);
+
+    if ((error = ide_polling(channel, 1)))
+    {
+        return error;
+    }
+
+    ide_send_atapi_packet(bus);
+
+    if ((error = ide_wait_irq(channel)))
+    {
+        return error;
+    }
+    if ((error = ide_polling(channel, 1)))
+    {
+        return error;
+    }
+    ide_insw(bus, selector, edi, 4);
+
+    // The interrupt and the status at the end of the command
+    if ((error = ide_wait_irq(channel)))
+    {
+        return error;
+    }
+    if (ide_wait_status_clear(channel, ATA_SR_BSY | ATA_SR_DRQ))
+    {
+        return IDE_ERROR_TIMEOUT;
+    }
+
+    return 0;
+}
+
+uint8_t ide_atapi_read_capacity(uint8_t drive, uint16_t selector, uint32_t edi)
+{
+    uint8_t error = ide_atapi_capacity_once(drive, selector, edi);
+
+    // The first command after a reset or a new disc may only report it
+    if (error != 0)
+    {
+        error = ide_atapi_capacity_once(drive, selector, edi);
+    }
+
+    return error;
+}
+
 void ide_read_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es, uint32_t edi)
 {
     if (drive > 3 || IDEDevices[drive].Reserved == 0)  // Check if the drive presents

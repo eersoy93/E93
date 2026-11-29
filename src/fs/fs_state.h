@@ -59,11 +59,13 @@ struct exfat_state
     uint32_t next_free;
 };
 
-// FATX, the file system of the original Xbox (fs/fatx.c)
+// FATX and XTAF, the file systems of the Xbox and the Xbox 360 (fs/fatx.c)
 struct fatx_state
 {
     uint8_t entry_bytes;       // 2 or 4: the size of a FAT entry
     uint8_t cluster_shift;     // Device sectors per cluster
+    uint8_t big_endian;        // 1: XTAF
+    uint32_t root_cluster;
     uint32_t volume_id;
     uint32_t fat_start;
     uint32_t fat_sectors;

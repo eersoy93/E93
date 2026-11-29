@@ -14,7 +14,7 @@
 #define SHELL_HISTORY_SIZE 16
 
 // Longest line, with its '\0' (the same as INPUT_BUFFER_SIZE in io.h)
-#define SHELL_HISTORY_LINE_SIZE 256
+#define SHELL_HISTORY_LINE_SIZE 512
 
 // Adds a line as the newest one and stops browsing. Empty lines and lines
 // that are the same as the newest one are not added.

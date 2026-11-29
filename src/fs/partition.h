@@ -24,6 +24,9 @@
 // - The fixed partitions of the original Xbox hard disk (X, Y, Z, C, E, F),
 //   when a FATX superblock is at 512 KB (the X partition). Only those of
 //   them that have a FATX superblock are listed.
+// - The fixed partitions of the retail Xbox 360 hard disk (SysExt, SysExt2,
+//   the compatibility partition and Data), when an XTAF superblock is where
+//   the Data partition starts. Only those that have one are listed.
 //
 // Every entry is checked against the size of the disk; entries that point
 // outside it, that overlap an entry before them, or logical drives outside
@@ -40,6 +43,7 @@
 #define PARTITION_SCHEME_MBR   1
 #define PARTITION_SCHEME_GPT   2
 #define PARTITION_SCHEME_XBOX  3   // The fixed partitions of the original Xbox
+#define PARTITION_SCHEME_XBOX360 4 // The fixed partitions of the Xbox 360
 
 // The kinds of entries
 #define PARTITION_KIND_WHOLE    0   // The whole disk
@@ -47,6 +51,12 @@
 #define PARTITION_KIND_LOGICAL  2   // MBR logical drive (numbers 5 and up)
 #define PARTITION_KIND_GPT      3   // GPT entry (numbers from 1, as in the entry array)
 #define PARTITION_KIND_XBOX     4   // Original Xbox partition (number is the letter)
+#define PARTITION_KIND_XBOX360  5   // Xbox 360 partition (number is XBOX360_)
+
+#define XBOX360_SYSEXT          0
+#define XBOX360_SYSEXT2         1
+#define XBOX360_COMPATIBILITY   2
+#define XBOX360_DATA            3
 
 // What was wrong with the partition table
 #define PARTITION_PROBLEM_READ         0x001   // A sector could not be read

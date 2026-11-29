@@ -114,7 +114,7 @@ class Results:
         return len(self.items)
 
 
-def fs_tool(images, *commands, floppy=None, read_only=()):
+def fs_tool(images, *commands, floppy=None, read_only=(), cds=()):
     """Runs fs_tool with the images as disks; commands are strings
     "command argument". Returns Results."""
     arguments = [FS_TOOL]
@@ -122,10 +122,12 @@ def fs_tool(images, *commands, floppy=None, read_only=()):
         arguments += ["-f", floppy]
     for image in images:
         arguments += ["-r" if image in read_only else "-d", image]
+    for cd in cds:
+        arguments += ["-c", cd]
     for command in commands:
         name, _, argument = command.partition(" ")
         arguments.append(name)
-        if name not in ("drives", "pwd", "change", "eject", "insert", "cp437", "upcase"):
+        if name not in ("drives", "pwd", "change", "eject", "insert", "cp437", "upcase", "cdinfo"):
             arguments.append(argument)
     result = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     text = result.stdout.decode("utf-8", "replace")
@@ -231,6 +233,11 @@ def pattern(length, seed):
     generator = random.Random(seed)
     return bytes(generator.choice(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz0123456789\n")
                  for _ in range(length))
+
+
+# Long names: the most that the FAT long names and exFAT allow, 255 UTF-16
+# characters, also of 2 bytes of UTF-8 each, and one inside another
+LONGEST = ["L" * 255, "\u015f" * 255, "L" * 255 + "/" + "M" * 255]
 
 
 # Character tables
@@ -346,7 +353,7 @@ def test_fat_variant(name, fat_bits, size_kb, options, label):
     # that grows over several clusters
     made = ["lower", "UPPER", "MiXed", "Long directory made by E93", "a.b.c", "x+y", "\u00f1and\u00fa",
             "\u65e5\u672c\u8a9e", "Long directory made by E93/Sub directory", "Long directory made by E92",
-            "growth"]
+            "growth"] + LONGEST
     growth = ["growth/directory with a long name %02d" % index for index in range(45)]
     commands = ["mkdir C:\\" + path.replace("/", "\\") for path in made + growth]
     errors = [
@@ -356,6 +363,8 @@ def test_fat_variant(name, fat_bits, size_kb, options, label):
         ("mkdir C:\\docs", "ERROR A file or directory with this name exists"),
         ("mkdir C:\\", "ERROR A file or directory with this name exists"),
         ("mkdir C:\\bad|name", "ERROR Invalid name"),
+        ("mkdir C:\\" + "x" * 256, "ERROR Invalid name"),
+        ("mkdir C:\\" + "x" * 1100, "ERROR Path is too long"),
         ("mkdir C:\\bad*name", "ERROR Invalid name"),
         ("mkdir C:\\trailing.", "ERROR Invalid name"),
         ("mkdir C:\\missing\\new", "ERROR File not found"),
@@ -645,14 +654,15 @@ def test_exfat_variant(name, size, options):
     check_contents([image], "C:", contents)
 
     made = ["lower", "Long directory made by E93", "\u011e\u00fc\u015f\u0130\u00f6\u00e7 directory",
-            "Contiguous Directory/Sub", "L" * 200]
+            "Contiguous Directory/Sub"] + LONGEST
     growth = ["Contiguous Directory/directory with a long name %02d" % index for index in range(40)]
     root_growth = ["root directory number %02d with a long name" % index for index in range(30)]
     errors = [
         ("mkdir C:\\LOWER", "ERROR A file or directory with this name exists"),
         ("mkdir C:\\\u011f\u00dc\u015f\u0130\u00d6\u00c7 DIRECTORY", "ERROR A file or directory with this name exists"),
         ("mkdir C:\\bad?name", "ERROR Invalid name"),
-        ("mkdir C:\\" + "x" * 256, "ERROR Path is too long"),
+        ("mkdir C:\\" + "x" * 256, "ERROR Invalid name"),
+        ("mkdir C:\\" + "x" * 1100, "ERROR Path is too long"),
         ("rmdir C:\\docs", "ERROR The directory is not empty"),
         ("rmdir C:\\fragmented.bin", "ERROR Not a directory"),
         ("rmdir C:\\", "ERROR The root directory cannot be removed"),
@@ -764,9 +774,10 @@ def fatx_listing(image, location="0"):
     return listing
 
 
-def test_fatx_variant(name, size, sectors_per_cluster, expected_fs):
+def test_fatx_variant(name, size, sectors_per_cluster, expected_fs, *root):
     image = path_in_temp(name)
-    fatx_tool("mkfs", image, str(size), "0", str(sectors_per_cluster))
+    fatx_tool("mkxtaf" if expected_fs == "XTAF" else "mkfs", image, str(size), "0", str(sectors_per_cluster),
+              *root)
     contents = {"/games": None, "/games/saves": None, "/games/readme.txt": b"Hello from FATX!\n",
                 "/big.bin": pattern(50000, 8), "/" + "A name of exactly 42 characters".ljust(42, "x"): b"42\n"}
     for path, data in contents.items():
@@ -778,7 +789,9 @@ def test_fatx_variant(name, size, sectors_per_cluster, expected_fs):
 
     table = drives([image])
     check(table[0]["fs"] == expected_fs, "FATX: %r" % table)
-    check_contents([image], "C:", contents)
+    listing = check_contents([image], "C:", contents)
+    # fatx_image.py stamps the entries with this time
+    check(listing["/games"][3] == FIXED_TIME, "time of /games: %r" % (listing["/games"][3],))
 
     made = ["new", "games/New Save", "Directory name of 42 characters".ljust(42, "y")]
     growth = ["games/save directory %02d" % index for index in range(20)]
@@ -813,6 +826,11 @@ def test_fatx_variant(name, size, sectors_per_cluster, expected_fs):
 def test_fatx():
     test_fatx_variant("fatx16.img", 32 << 20, 32, "FATX16")
     test_fatx_variant("fatx32.img", 40 << 20, 1, "FATX32")
+    # XTAF with 16-bit and 32-bit FAT entries, and a root directory that is
+    # not in cluster 1
+    test_fatx_variant("xtaf16.img", 32 << 20, 32, "XTAF")
+    test_fatx_variant("xtaf32.img", 40 << 20, 1, "XTAF")
+    test_fatx_variant("xtafroot.img", 32 << 20, 8, "XTAF", "5")
 
     # The fixed partitions of an original Xbox disk: X and C have FATX
     # superblocks, the others are missing
@@ -833,14 +851,43 @@ def test_fatx():
     check(result.returncode == 0, "Xbox C after E93:\n%s" % result.stdout)
     os.remove(disk)
 
-    # XTAF (Xbox 360) is recognized and not supported
-    image = path_in_temp("xtaf.img")
+    test_xbox360()
+    print("  FATX and XTAF on the fixed Xbox and Xbox 360 partitions")
+
+
+def test_xbox360():
+    # The fixed partitions of an Xbox 360 disk: SysExt2, the compatibility
+    # partition and Data have XTAF superblocks, SysExt is missing. The image
+    # is sparse.
+    disk = path_in_temp("xbox360.img")
+    data_start, data_size = 0x130EB0000, 64 << 20
+    with open(disk, "wb") as image:
+        image.truncate(data_start + data_size)
+    fatx_tool("mkxtaf", disk, str(0x08000000), str(0x118EB0000), "32")
+    fatx_tool("mkxtaf", disk, str(0x10000000), str(0x120EB0000), "32")
+    fatx_tool("mkxtaf", disk, str(data_size), str(data_start), "32")
+    location = "%d:%d" % (data_start, data_size)
+    fatx_tool("mkdir", disk, location, "/Content")
+    head, entries = partitions(disk)
+    names = ["360 SysExt2", "360 Compat", "360 Data"]
+    check(head["scheme"] == "4" and [entry[0] for entry in entries] == names, "Xbox 360: %r" % entries)
+    table = drives([disk])
+    check([(entry["letter"], entry["where"], entry["fs"]) for entry in table] ==
+          [("C", names[0], "XTAF"), ("D", names[1], "XTAF"), ("E", names[2], "XTAF")], "drives: %r" % table)
+    results = fs_tool([disk], "mkdir E:\\Content\\on the Xbox 360", "tree E:")
+    all_ok(results)
+    result = fatx_tool("check", disk, location, accept_failure=True)
+    check(result.returncode == 0, "Xbox 360 Data after E93:\n%s" % result.stdout)
+    check("/Content/on the Xbox 360" in fatx_listing(disk, location), "the new directory is missing")
+    os.remove(disk)
+
+    # A root cluster outside the volume is not mounted
+    image = path_in_temp("xtafbad.img")
     with open(image, "wb") as file:
         file.truncate(8 << 20)
-    write_bytes(image, 0, b"XTAF" + struct.pack(">III", 1, 32, 1))
+    write_bytes(image, 0, b"XTAF" + struct.pack(">III", 1, 32, 100000))
     table = drives([image])
-    check(table[0]["letter"] == "-" and table[0]["fs"] == "XTAF" and table[0]["state"] == "4", "XTAF: %r" % table)
-    print("  FATX on the fixed Xbox partitions; XTAF not supported")
+    check(table[0]["letter"] == "-", "XTAF with a bad root: %r" % table)
 
 
 # A floppy drive with media changes

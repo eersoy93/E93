@@ -243,12 +243,7 @@ static void mount_volume(struct vfs_volume * volume)
         return;
     }
 
-    if (fs_equal(sector, "XTAF", 4))
-    {
-        volume->fs_type = VFS_FS_XTAF;
-        result = VFS_ERROR_UNSUPPORTED;
-    }
-    else if (fs_equal(sector + 3, "NTFS    ", 8))
+    if (fs_equal(sector + 3, "NTFS    ", 8))
     {
         volume->fs_type = VFS_FS_NTFS;
         result = VFS_ERROR_UNSUPPORTED;
@@ -257,7 +252,7 @@ static void mount_volume(struct vfs_volume * volume)
     {
         result = exfat_mount(volume, sector);
     }
-    else if (fs_equal(sector, "FATX", 4))
+    else if (fs_equal(sector, "FATX", 4) || fs_equal(sector, "XTAF", 4))
     {
         result = fatx_mount(volume, sector);
     }
@@ -502,8 +497,8 @@ uint8_t vfs_check_volume(struct vfs_volume * volume)
 
     struct block_device * device = block_get(volume->device);
 
-    // The CD-ROM volume is read by the ISO 9660 code, not through here
-    if (volume->fs_type == VFS_FS_ISO9660 || device == NULL)
+    // The CD-ROM volume is read by the ISO 9660 and UDF code, not through here
+    if (volume->fs_type == VFS_FS_ISO9660 || volume->fs_type == VFS_FS_UDF || device == NULL)
     {
         return state_result(volume);
     }
@@ -1011,6 +1006,8 @@ const char * vfs_fs_name(uint8_t fs_type)
             return "XTAF";
         case VFS_FS_NTFS:
             return "NTFS";
+        case VFS_FS_UDF:
+            return "UDF";
         default:
             return "-";
     }

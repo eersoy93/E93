@@ -200,6 +200,8 @@ uint8_t ide_wait_irq(uint8_t channel);
 void ide_irq_handler(void);
 
 uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t selector, uint32_t edi);
+// READ CAPACITY (10): writes its 8 bytes to selector:edi
+uint8_t ide_atapi_read_capacity(uint8_t drive, uint16_t selector, uint32_t edi);
 
 void ide_read_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es, uint32_t edi);
 void ide_write_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es, uint32_t edi);

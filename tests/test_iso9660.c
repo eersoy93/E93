@@ -20,7 +20,7 @@
 #include "../src/drivers/block.h"
 #include "../src/drivers/cdrom.h"
 #include "../src/fs/iso9660.h"
-#include "../src/fs/iso9660_vfs.h"
+#include "../src/fs/cd_volume.h"
 #include "../src/fs/vfs.h"
 #include "../src/libc/pci_ids.h"
 
@@ -70,6 +70,17 @@ uint8_t cdrom_read_sectors(uint8_t drive, uint32_t lba, uint8_t count, void * bu
         return 1;
     }
 
+    return 0;
+}
+
+uint8_t cdrom_get_last_block(uint8_t drive, uint32_t * last_block)
+{
+    if (drive != TEST_DRIVE || fseek(iso_image, 0, SEEK_END) != 0)
+    {
+        return 1;
+    }
+
+    *last_block = (uint32_t) (ftell(iso_image) / CDROM_SECTOR_SIZE) - 1;
     return 0;
 }
 
@@ -403,8 +414,10 @@ static void test_volume(void)
 
     block_reset();
     vfs_reset();
+    CHECK(cd_mount() == ISO9660_OK);
+    CHECK(iso9660_get_names() == ISO9660_NAMES_ROCK_RIDGE);
     vfs_init();
-    CHECK(iso9660_vfs_add() == 'C');
+    CHECK(cd_volume_add() == 'C');
     CHECK(vfs_current_drive() == vfs_find_drive('c'));
     CHECK(strcmp(vfs_current_drive()->label, "ISOIMAGE") == 0);
 

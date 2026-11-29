@@ -41,6 +41,25 @@ static const struct xbox_partition xbox_partitions[] = {
 
 #define XBOX_PARTITION_COUNT (sizeof(xbox_partitions) / sizeof(xbox_partitions[0]))
 
+// The retail hard disk of the Xbox 360: the offsets and sizes (in bytes) of
+// its partitions that have XTAF, 0 for the size of the last one, which goes
+// to the end of the disk (from the Free60 wiki)
+struct xbox360_partition
+{
+    uint8_t number;      // XBOX360_
+    uint64_t offset;
+    uint64_t size;
+};
+
+static const struct xbox360_partition xbox360_partitions[] = {
+    { XBOX360_SYSEXT, 0x10C080000ULL, 0x0CE30000ULL },
+    { XBOX360_SYSEXT2, 0x118EB0000ULL, 0x08000000ULL },
+    { XBOX360_COMPATIBILITY, 0x120EB0000ULL, 0x10000000ULL },
+    { XBOX360_DATA, 0x130EB0000ULL, 0 },
+};
+
+#define XBOX360_PARTITION_COUNT (sizeof(xbox360_partitions) / sizeof(xbox360_partitions[0]))
+
 static uint8_t sector[BLOCK_SECTOR_SIZE];
 
 uint32_t partition_crc32(uint32_t crc, const uint8_t * data, uint32_t length)
@@ -391,6 +410,41 @@ static uint8_t read_xbox(uint8_t device, struct partition_table * table, uint64_
     return 1;
 }
 
+static uint8_t has_xtaf_superblock(uint8_t device, uint64_t lba)
+{
+    return block_read_sector(device, lba, sector) == BLOCK_OK && fs_equal(sector, "XTAF", 4);
+}
+
+// The fixed partitions of an Xbox 360 disk, if the Data partition is there
+static uint8_t read_xbox360(uint8_t device, struct partition_table * table, uint64_t disk_sectors)
+{
+    uint64_t data = xbox360_partitions[XBOX360_PARTITION_COUNT - 1].offset / BLOCK_SECTOR_SIZE;
+
+    if (data >= disk_sectors || !has_xtaf_superblock(device, data))
+    {
+        return 0;
+    }
+
+    table->scheme = PARTITION_SCHEME_XBOX360;
+
+    for (uint32_t i = 0; i < XBOX360_PARTITION_COUNT; i++)
+    {
+        const struct xbox360_partition * xbox = &xbox360_partitions[i];
+        uint64_t start = xbox->offset / BLOCK_SECTOR_SIZE;
+
+        if (!has_xtaf_superblock(device, start))
+        {
+            continue;
+        }
+
+        uint64_t count = (xbox->size == 0) ? disk_sectors - start : xbox->size / BLOCK_SECTOR_SIZE;
+
+        add_entry(table, disk_sectors, start, count, PARTITION_KIND_XBOX360, xbox->number, 0);
+    }
+
+    return 1;
+}
+
 uint8_t partition_scan(uint8_t device, struct partition_table * table)
 {
     table->scheme = PARTITION_SCHEME_NONE;
@@ -438,7 +492,7 @@ uint8_t partition_scan(uint8_t device, struct partition_table * table)
 
     if (sector[MBR_SIGNATURE_OFFSET] != 0x55 || sector[MBR_SIGNATURE_OFFSET + 1] != 0xAA)
     {
-        if (!read_xbox(device, table, disk_sectors))
+        if (!read_xbox(device, table, disk_sectors) && !read_xbox360(device, table, disk_sectors))
         {
             add_whole_disk(table, disk_sectors);
         }
@@ -591,6 +645,13 @@ void partition_describe(const struct partition * entry, char text[16])
             append_text(text, &length, "Xbox ");
             append_text(text, &length, letter);
             break;
+        case PARTITION_KIND_XBOX360:
+        {
+            static const char * const names[] = { "360 SysExt", "360 SysExt2", "360 Compat", "360 Data" };
+
+            append_text(text, &length, (entry->number < 4) ? names[entry->number] : "Xbox 360");
+            break;
+        }
         default:
             append_text(text, &length, "whole disk");
             break;

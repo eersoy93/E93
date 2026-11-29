@@ -39,6 +39,10 @@ void printl_at_color(char * message, int col, int row, char color);
 
 void printl_backspace(void);
 
+// Moves the cursor by a number of cells, back if negative, along the rows
+// and without changing the text. It stays on the screen.
+void screen_move_cursor(int cells);
+
 void set_cursor_column_and_row(int col, int row);
 
 // Changes the VGA mode (see vga.h) and keeps the text on the screen: the

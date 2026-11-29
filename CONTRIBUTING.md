@@ -42,8 +42,11 @@ Run these commands from the `src/` directory:
   `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
   `/docs/cc0.txt`.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
-  `test_font.c` for the font data, `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
-  `src/E93.iso`) and the QEMU boot test (`boot_test.py`).
+  `test_font.c` for the font data, `test_iso9660.c` for the ISO 9660 and
+  pci.ids code, which reads `src/E93.iso`, `test_fs.py` for the partition and
+  disk file system code, `test_cd.py` for the CD-ROM file systems) and the
+  QEMU boot test (`boot_test.py`). The file system tests need `dosfstools`,
+  `mtools`, `fdisk`, `exfatprogs` and `genisoimage`.
 - `.github/workflows/ci.yml` runs the same build and tests on every push and
   pull request.
 
@@ -132,12 +135,12 @@ Review every line you added or changed (`git diff` and any new files):
   code may be copied or adapted from os-tutorial.
 - Code from the [OSDev Wiki](https://wiki.osdev.org/), or from any other source
   released into the public domain or under CC0, may be used and adapted, but
-  the source must be listed in the References section of `README.md`.
+  the source must be listed in `REFERENCES.md`.
 - Using a reference for facts (port numbers, register layouts, PCI IDs,
   hardware sequences, ISO 9660 structures) is fine; the code that uses those
   facts must be written for E93.
 - If you took a non-trivial idea or algorithm from a source, list the source
-  in the References section of `README.md`.
+  in `REFERENCES.md`.
 
 ## Licensing
 

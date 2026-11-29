@@ -22,4 +22,8 @@ uint8_t cdrom_is_present(uint8_t drive);
 // Returns 0 on success, or an IDE error code.
 uint8_t cdrom_read_sectors(uint8_t drive, uint32_t lba, uint8_t count, void * buffer);
 
+// Sets *last_block to the number of the last block of the disc (READ
+// CAPACITY). Returns 0 on success, or an IDE error code.
+uint8_t cdrom_get_last_block(uint8_t drive, uint32_t * last_block);
+
 #endif

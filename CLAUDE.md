@@ -31,15 +31,16 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
   with `src/libc/switches.h`.
 - Storage drivers register their devices through the block device layer
   (`src/drivers/block.h`) and return error codes; they do not print. The
-  file systems (ISO 9660, FAT12/16/32, exFAT, FATX) are behind the VFS
-  (`src/fs/vfs.h`).
+  file systems (ISO 9660 with Rock Ridge and Joliet, UDF, FAT12/16/32,
+  exFAT, FATX and XTAF) are behind the VFS (`src/fs/vfs.h`). `fs/cd_volume.c`
+  chooses between UDF and ISO 9660 for the CD-ROM.
 - Drive letters: `A:` and `B:` are the floppy drives, the hard disk volumes
   get `C:` onward (disks by IDE slot, volumes in partition table order), and
   the CD-ROM gets the next letter and is the current drive at startup.
 - The decoding code that has no hardware access (`cpu_decode.c`,
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`,
-  `ata_identify.c`, `floppy_decode.c`, `src/fs/`) is tested on the host; keep
-  hardware access out of it.
+  `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `src/fs/`) is tested on
+  the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
   which must stay below 16 MB. E93 must still boot with 2 MB of RAM.
 - Some source files have CRLF line endings; keep the line endings of the
@@ -48,13 +49,14 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
   and the decoding code, `test_font.c` for the font data, `test_iso9660.c`
   for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
   `test_fs.py` with `fs_tool.c` for the partition and file system code on
-  disk images; `exfat_image.py` and `fatx_image.py` make and check exFAT and
-  FATX images) and the QEMU boot test (`boot_test.py`), which also boots
+  disk images; `exfat_image.py` and `fatx_image.py` make and check exFAT,
+  FATX and XTAF images; `test_cd.py` for the CD-ROM file systems, with
+  `udf_image.py` making UDF images) and the QEMU boot test (`boot_test.py`), which also boots
   with other CPUs, memory sizes, ISA devices, hard disks and floppy disks.
   `make -C tests sanitize` runs the host tests with ASan and UBSan.
-- The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`) and
-  `exfatprogs` on the host; the tests of a missing tool are skipped.
-  `make test` takes about 3.5 minutes.
+- The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
+  `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are
+  skipped. `make test` takes about 4 minutes.
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without
@@ -117,13 +119,13 @@ files) for copied code:
   on, no new code may be copied or adapted from os-tutorial.
 - Code from the OSDev Wiki, or from any other source released into the public
   domain or under CC0, may be used and adapted. It is not a plagiarism
-  finding, but the source must be listed in the References section of
-  `README.md`.
+  finding, but the source must be listed in
+  `REFERENCES.md`.
 - Using a reference for facts (port numbers, register layouts, PCI IDs,
   hardware sequences, ISO 9660 structures) is fine; the code that uses those
   facts must be written for E93.
 - If a non-trivial idea or algorithm was taken from a source, make sure the
-  source is listed in the References section of `README.md`.
+  source is listed in `REFERENCES.md`.
 - No code may be added under a license incompatible with E93's MIT license.
   The one exception is the GNU GPLv2 code taken from GNU GRUB 0.97
   (`bin/stage2_eltorito`, `src/shell/mb_header.h`, `src/shell/mb_info.h`).

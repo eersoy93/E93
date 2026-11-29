@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 FATX File System Source File
+/* DESCRIPTION: E93 FATX and XTAF File System Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -26,6 +26,16 @@
 //
 // Sector numbers are of 512-byte device sectors, relative to the start of
 // the volume.
+//
+// XTAF is the FATX of the Xbox 360. It differs from the above as follows:
+//
+// - The magic is "XTAF", and all numbers are big-endian.
+// - The superblock has the first cluster of the root directory (32 bits)
+//   after the sectors per cluster, instead of the number of FATs.
+// - The FAT has 16-bit entries if it has fewer than 65520 of them.
+// - A time stamp has the date before the time, and years from 1980.
+//
+// Names have at most 42 characters in both: neither has long names.
 
 #include "vfs.h"
 
@@ -42,6 +52,9 @@
 #define MAX_DIRECTORY_BYTES   (4096UL * ENTRY_SIZE)   // E93's limit
 #define FATX_DELETED          0xE5
 #define FATX_YEAR_BASE        2000
+#define XTAF_YEAR_BASE        1980
+#define FATX_SMALL_CLUSTERS   65525    // Fewer clusters: 16-bit entries
+#define XTAF_SMALL_ENTRIES    0xFFF0   // Fewer FAT entries: 16-bit ones
 
 static const struct vfs_operations fatx_operations;
 
@@ -54,6 +67,49 @@ static struct vfs_dir_entry scratch_entry;
 static struct fatx_state * state(struct vfs_volume * volume)
 {
     return &volume->fs.fatx;
+}
+
+// Numbers are little-endian in FATX and big-endian in XTAF
+
+static uint16_t get16(const struct fatx_state * fatx, const uint8_t * p)
+{
+    return fatx->big_endian ? (uint16_t) ((p[0] << 8) | p[1]) : fs_get16(p);
+}
+
+static uint32_t get32(const struct fatx_state * fatx, const uint8_t * p)
+{
+    return fatx->big_endian ? fs_get32_be(p) : fs_get32(p);
+}
+
+static void put16(const struct fatx_state * fatx, uint8_t * p, uint16_t value)
+{
+    if (fatx->big_endian)
+    {
+        p[0] = (uint8_t) (value >> 8);
+        p[1] = (uint8_t) value;
+    }
+    else
+    {
+        fs_put16(p, value);
+    }
+}
+
+static void put32(const struct fatx_state * fatx, uint8_t * p, uint32_t value)
+{
+    if (fatx->big_endian)
+    {
+        put16(fatx, p, (uint16_t) (value >> 16));
+        put16(fatx, p + 2, (uint16_t) value);
+    }
+    else
+    {
+        fs_put32(p, value);
+    }
+}
+
+static uint32_t year_base(const struct fatx_state * fatx)
+{
+    return fatx->big_endian ? XTAF_YEAR_BASE : FATX_YEAR_BASE;
 }
 
 static uint8_t damaged(struct vfs_volume * volume)
@@ -133,7 +189,7 @@ static uint8_t read_fat(struct vfs_volume * volume, uint32_t cluster, uint32_t *
     }
 
     data += offset & (BLOCK_SECTOR_SIZE - 1);
-    *value = (fatx->entry_bytes == 2) ? fs_get16(data) : fs_get32(data);
+    *value = (fatx->entry_bytes == 2) ? get16(fatx, data) : get32(fatx, data);
 
     return VFS_OK;
 }
@@ -152,11 +208,11 @@ static uint8_t write_fat(struct vfs_volume * volume, uint32_t cluster, uint32_t 
 
     if (fatx->entry_bytes == 2)
     {
-        fs_put16(work + (offset & (BLOCK_SECTOR_SIZE - 1)), (uint16_t) value);
+        put16(fatx, work + (offset & (BLOCK_SECTOR_SIZE - 1)), (uint16_t) value);
     }
     else
     {
-        fs_put32(work + (offset & (BLOCK_SECTOR_SIZE - 1)), value);
+        put32(fatx, work + (offset & (BLOCK_SECTOR_SIZE - 1)), value);
     }
 
     return write_sector(volume, number, work);
@@ -324,7 +380,7 @@ static uint8_t is_end(uint8_t length)
     return length == 0x00 || length == 0xFF;
 }
 
-static void decode_time(uint16_t date, uint16_t time, struct vfs_time * result)
+static void decode_time(uint32_t base, uint16_t date, uint16_t time, struct vfs_time * result)
 {
     if (date == 0)
     {
@@ -332,7 +388,7 @@ static void decode_time(uint16_t date, uint16_t time, struct vfs_time * result)
         return;
     }
 
-    result->year = (uint16_t) (FATX_YEAR_BASE + (date >> 9));
+    result->year = (uint16_t) (base + (date >> 9));
     result->month = (uint8_t) ((date >> 5) & 0x0F);
     result->day = (uint8_t) (date & 0x1F);
     result->hour = (uint8_t) (time >> 11);
@@ -389,10 +445,15 @@ static uint8_t next_entry(struct vfs_volume * volume, struct vfs_node * director
         }
 
         entry->attributes = data[1];
-        decode_time(fs_get16(data + 58), fs_get16(data + 56), &entry->modified);
+        // The modification stamp at 56: time then date, or date then time
+        struct fatx_state * fatx = state(volume);
+        uint32_t date_at = fatx->big_endian ? 56 : 58;
+
+        decode_time(year_base(fatx), get16(fatx, data + date_at), get16(fatx, data + 114 - date_at),
+                    &entry->modified);
         entry->node.is_directory = (data[1] & VFS_ATTRIBUTE_DIRECTORY) != 0;
-        entry->node.first = fs_get32(data + 44);
-        entry->node.size = entry->node.is_directory ? 0 : fs_get32(data + 48);
+        entry->node.first = get32(state(volume), data + 44);
+        entry->node.size = entry->node.is_directory ? 0 : get32(state(volume), data + 48);
         entry->node.valid_size = entry->node.size;
         entry->node.parent_first = directory->first;
         entry->node.parent_flags = directory->flags;
@@ -405,12 +466,10 @@ static uint8_t next_entry(struct vfs_volume * volume, struct vfs_node * director
 
 static uint8_t fatx_root(struct vfs_volume * volume, struct vfs_node * root)
 {
-    (void) volume;
-
     fs_fill(root, 0, sizeof(struct vfs_node));
     root->is_directory = 1;
     root->flags = VFS_NODE_ROOT;
-    root->first = 1;
+    root->first = state(volume)->root_cluster;
 
     return VFS_OK;
 }
@@ -782,9 +841,11 @@ static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node *
     struct vfs_time now;
     vfs_now(&now);
 
-    if (now.year < FATX_YEAR_BASE)
+    uint32_t base = year_base(fatx);
+
+    if (now.year < base)
     {
-        now.year = FATX_YEAR_BASE;
+        now.year = (uint16_t) base;
     }
 
     // The new clusters are written and marked as used before anything
@@ -819,20 +880,20 @@ static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node *
     }
 
     uint8_t entry[ENTRY_SIZE];
-    uint16_t date = (uint16_t) (((now.year - FATX_YEAR_BASE) << 9) | (now.month << 5) | now.day);
+    uint16_t date = (uint16_t) (((now.year - base) << 9) | (now.month << 5) | now.day);
     uint16_t time = (uint16_t) ((now.hour << 11) | (now.minute << 5) | (now.second / 2));
 
     fs_fill(entry, 0xFF, ENTRY_SIZE);
     entry[0] = (uint8_t) length;
     entry[1] = VFS_ATTRIBUTE_DIRECTORY;
     fs_copy(entry + 2, name, length);
-    fs_put32(entry + 44, directory_cluster);
-    fs_put32(entry + 48, 0);
+    put32(fatx, entry + 44, directory_cluster);
+    put32(fatx, entry + 48, 0);
 
     for (uint32_t i = 0; i < 3; i++)
     {
-        fs_put16(entry + 52 + i * 4, time);
-        fs_put16(entry + 54 + i * 4, date);
+        put16(fatx, entry + 52 + i * 4, fatx->big_endian ? date : time);
+        put16(fatx, entry + 54 + i * 4, fatx->big_endian ? time : date);
     }
 
     result = write_entry(volume, parent, position, entry);
@@ -945,22 +1006,29 @@ uint8_t fatx_mount(struct vfs_volume * volume, const uint8_t * superblock)
 
     sector_volume = NULL;
 
-    if (!fs_equal(superblock, "FATX", 4))
+    uint8_t big_endian = fs_equal(superblock, "XTAF", 4);
+
+    if (!big_endian && !fs_equal(superblock, "FATX", 4))
     {
         return VFS_ERROR_NO_FILE_SYSTEM;
     }
 
-    uint32_t sectors_per_cluster = fs_get32(superblock + 8);
+    fs_fill(fatx, 0, sizeof(struct fatx_state));
+    fatx->big_endian = big_endian;
+
+    uint32_t sectors_per_cluster = get32(fatx, superblock + 8);
     uint8_t cluster_shift = fs_log2(sectors_per_cluster);
 
-    if (cluster_shift > 10 || fs_get16(superblock + 12) != 1)
+    // FATX: the number of FATs, which is 1; XTAF: the root directory
+    if (cluster_shift > 10 || (!big_endian && fs_get16(superblock + 12) != 1))
     {
         return VFS_ERROR_CORRUPT;
     }
 
     uint64_t sectors = volume->partition.count;
     uint32_t clusters = (uint32_t) (sectors >> cluster_shift);
-    uint8_t entry_bytes = (clusters < 65525) ? 2 : 4;
+    uint8_t small = big_endian ? (clusters + 1 < XTAF_SMALL_ENTRIES) : (clusters < FATX_SMALL_CLUSTERS);
+    uint8_t entry_bytes = small ? 2 : 4;
     uint64_t fat_bytes = ((uint64_t) clusters + 1) * entry_bytes;
 
     fat_bytes = (fat_bytes + SUPERBLOCK_BYTES - 1) & ~((uint64_t) SUPERBLOCK_BYTES - 1);
@@ -972,18 +1040,23 @@ uint8_t fatx_mount(struct vfs_volume * volume, const uint8_t * superblock)
         return VFS_ERROR_CORRUPT;
     }
 
-    fs_fill(fatx, 0, sizeof(struct fatx_state));
     fatx->entry_bytes = entry_bytes;
     fatx->cluster_shift = cluster_shift;
-    fatx->volume_id = fs_get32(superblock + 4);
+    fatx->volume_id = get32(fatx, superblock + 4);
     fatx->fat_start = SUPERBLOCK_BYTES >> SECTOR_SHIFT;
     fatx->fat_sectors = (uint32_t) (fat_bytes >> SECTOR_SHIFT);
     fatx->data_start = (uint32_t) data_start;
     fatx->cluster_count = (uint32_t) ((sectors - data_start) >> cluster_shift);
+    fatx->root_cluster = big_endian ? get32(fatx, superblock + 12) : 1;
     fatx->free_count = FS_UNKNOWN_COUNT;
     fatx->next_free = 2;
 
-    volume->fs_type = (entry_bytes == 2) ? VFS_FS_FATX16 : VFS_FS_FATX32;
+    if (!is_cluster(fatx, fatx->root_cluster))
+    {
+        return VFS_ERROR_CORRUPT;
+    }
+
+    volume->fs_type = big_endian ? VFS_FS_XTAF : (entry_bytes == 2) ? VFS_FS_FATX16 : VFS_FS_FATX32;
     volume->operations = &fatx_operations;
 
     return VFS_OK;

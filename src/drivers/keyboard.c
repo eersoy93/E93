@@ -156,6 +156,14 @@ static void keyboard_callback(registers_struct_type * registers)
         {
             keyboard_buffer_put(KEY_CHAR_DOWN);
         }
+        else if (scancode == ARROW_LEFT)
+        {
+            keyboard_buffer_put(KEY_CHAR_LEFT);
+        }
+        else if (scancode == ARROW_RIGHT)
+        {
+            keyboard_buffer_put(KEY_CHAR_RIGHT);
+        }
 
         return;
     }

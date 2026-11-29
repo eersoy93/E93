@@ -9,8 +9,8 @@
 #include "../drivers/keyboard.h"
 #include "../drivers/screen.h"
 #include "boolean.h"
+#include "line_edit.h"
 #include "shell_history.h"
-#include "string.h"
 
 void print_char(char character, char attribute)
 {
@@ -49,32 +49,36 @@ char read_char(void)
 
 _Static_assert(SHELL_HISTORY_LINE_SIZE == INPUT_BUFFER_SIZE, "History lines must fit the input buffer");
 
-// Erases the line being typed from the screen and shows the new one instead
-static void replace_input_line(char key_buffer[], char * new_line)
+// Shows the line from the cursor to its end, then the cursor goes back
+static void show_rest(struct line_edit * line)
 {
-    for (uint16_t i = strlen(key_buffer); i > 0; i--)
+    print(line->text + line->cursor, OUTPUT_COLOR);
+    screen_move_cursor(-(int) (line->length - line->cursor));
+}
+
+// Erases the line being typed from the screen and shows the new one instead
+static void replace_input_line(struct line_edit * line, char * new_line)
+{
+    screen_move_cursor(line->length - line->cursor);
+
+    for (uint16_t i = line->length; i > 0; i--)
     {
         printl_backspace();
     }
 
-    key_buffer[0] = '\0';
-
-    for (uint16_t i = 0; new_line[i] != '\0' && i < INPUT_BUFFER_SIZE - 1; i++)
-    {
-        append(key_buffer, new_line[i]);
-    }
-
-    print(key_buffer, OUTPUT_COLOR);
+    line_edit_set(line, new_line);
+    print(line->text, OUTPUT_COLOR);
 }
 
-// Reads a line. The Up and Down arrow keys show the older and newer lines
-// of the history, and Enter adds the line to the history.
+// Reads a line. The Left and Right arrow keys move in the line, typing and
+// Backspace work at the cursor, the Up and Down arrow keys show the older
+// and newer lines of the history, and Enter adds the line to the history.
 char * input(void)
 {
     enable_cursor(15, 15);  // As '_' character shaped cursor
 
-    static char key_buffer[INPUT_BUFFER_SIZE];
-    key_buffer[0] = '\0';
+    static struct line_edit line;
+    line_edit_set(&line, "");
     shell_history_reset();
 
     while(TRUE)
@@ -82,35 +86,54 @@ char * input(void)
         char c = read_char();
         if (c >= ' ' && c <= '~')  // Printable characters only
         {
-            if (strlen(key_buffer) < INPUT_BUFFER_SIZE - 1)
+            if (line_edit_insert(&line, c))
             {
-                append(key_buffer, c);
                 print_char(c, OUTPUT_COLOR);
+                show_rest(&line);
             }
         }
         else if (c == KEY_CHAR_BACKSPACE)
         {
-            if (key_buffer[0] != '\0')
+            if (line_edit_backspace(&line))
             {
-                backspace(key_buffer);
-                printl_backspace();
+                // The rest moves back, and a space covers its old end
+                screen_move_cursor(-1);
+                print(line.text + line.cursor, OUTPUT_COLOR);
+                print_char(' ', OUTPUT_COLOR);
+                screen_move_cursor(-(int) (line.length - line.cursor + 1));
+            }
+        }
+        else if (c == KEY_CHAR_LEFT)
+        {
+            if (line_edit_left(&line))
+            {
+                screen_move_cursor(-1);
+            }
+        }
+        else if (c == KEY_CHAR_RIGHT)
+        {
+            if (line_edit_right(&line))
+            {
+                screen_move_cursor(1);
             }
         }
         else if (c == KEY_CHAR_UP || c == KEY_CHAR_DOWN)
         {
-            char * line = (c == KEY_CHAR_UP) ? shell_history_previous(key_buffer) : shell_history_next();
+            char * other = (c == KEY_CHAR_UP) ? shell_history_previous(line.text) : shell_history_next();
 
-            if (line != NULL)
+            if (other != NULL)
             {
-                replace_input_line(key_buffer, line);
+                replace_input_line(&line, other);
             }
         }
         else if (c == KEY_CHAR_ENTER)
         {
-            shell_history_add(key_buffer);
+            // The output starts after the whole line
+            screen_move_cursor(line.length - line.cursor);
+            shell_history_add(line.text);
             disable_cursor();
             print("\n", OUTPUT_COLOR);
-            return key_buffer;
+            return line.text;
         }
     }
 }

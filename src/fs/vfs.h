@@ -22,7 +22,8 @@
 // drive), and on each device its partitions in the order of the partition
 // table (MBR primary partitions 1-4, then the logical drives in the order of
 // their chain; GPT entries in the order of the entry array; the Xbox
-// partitions X, Y, Z, C, E, F; or the whole disk). Only volumes with a file
+// partitions X, Y, Z, C, E, F; the Xbox 360 partitions SysExt, SysExt2,
+// compatibility and Data; or the whole disk). Only volumes with a file
 // system that E93 knows get a letter. The CD-ROM drive gets the letter after
 // them. The letters are given once, at startup.
 //
@@ -65,8 +66,9 @@
 #define VFS_FS_FATX16    5
 #define VFS_FS_FATX32    6
 #define VFS_FS_ISO9660   7
-#define VFS_FS_XTAF      8    // Recognized, not supported
+#define VFS_FS_XTAF      8    // The FATX of the Xbox 360
 #define VFS_FS_NTFS      9    // Recognized, not supported
+#define VFS_FS_UDF       10
 
 // The states of a volume
 #define VFS_STATE_NOT_MOUNTED    0   // Not tried yet (removable media are mounted when they are used)
@@ -78,7 +80,7 @@
 
 // Why a volume is read-only (bits)
 #define VFS_READ_ONLY_DEVICE      0x01   // The device or its medium is read-only
-#define VFS_READ_ONLY_FILE_SYSTEM 0x02   // E93 does not write this file system (ISO 9660)
+#define VFS_READ_ONLY_FILE_SYSTEM 0x02   // E93 does not write this file system (ISO 9660, UDF)
 #define VFS_READ_ONLY_DIRTY       0x04   // Marked as not cleanly unmounted, or with I/O errors
 #define VFS_READ_ONLY_DAMAGED     0x08   // Damage was found
 #define VFS_READ_ONLY_FEATURE     0x10   // A feature that E93 cannot write (TexFAT, an up-case table it cannot keep, ...)
@@ -119,7 +121,8 @@ struct vfs_node
 {
     uint8_t is_directory;
     uint8_t flags;             // VFS_NODE_
-    uint32_t first;            // First cluster (FAT family) or extent (ISO 9660)
+    uint32_t first;            // First cluster (FAT family), extent (ISO 9660) or file entry block (UDF)
+    uint16_t partition;        // UDF: the partition of the file entry block
     uint64_t size;             // Bytes (0 for FAT and FATX directories)
     uint64_t valid_size;       // exFAT: the bytes written; size for the others
     // The directory that has the entry of the node
@@ -147,6 +150,7 @@ struct vfs_dir_entry
     char name[VFS_NAME_SIZE];              // UTF-8: the long name, or the short name
     char short_name[VFS_SHORT_NAME_SIZE];  // FAT: the 8.3 name, "README.TXT"; "" for the others
     uint8_t attributes;                    // VFS_ATTRIBUTE_
+    uint8_t is_link;                       // A symbolic link of Rock Ridge or UDF
     struct vfs_time modified;
     struct vfs_node node;
 };
@@ -274,7 +278,7 @@ uint8_t vfs_read_sector(struct vfs_volume * volume, uint32_t sector, void * buff
 uint8_t vfs_write_sector(struct vfs_volume * volume, uint32_t sector, const void * buffer);
 uint8_t vfs_read_sectors(struct vfs_volume * volume, uint32_t sector, uint32_t count, void * buffer);
 
-// The file system drivers (fs/fat.c, fs/exfat.c, fs/fatx.c). Each checks
+// The file system drivers (fs/fat.c, fs/exfat.c, fs/fatx.c for FATX and XTAF). Each checks
 // whether the volume has its file system: VFS_ERROR_NO_FILE_SYSTEM if not,
 // VFS_OK when it is mounted (perhaps read-only), or another error.
 uint8_t fat_mount(struct vfs_volume * volume, const uint8_t * boot_sector);

@@ -16,9 +16,12 @@
 //   -d image      Adds a hard disk (it is written by MKDIR and RMDIR)
 //   -r image      Adds a read-only hard disk
 //   -f image      Adds floppy drive A: with the image as its disk
+//   -c image      Adds a CD-ROM drive with the image (UDF or ISO 9660) as
+//                 its disc, in the next IDE slot; only one is mounted
 //
 // Commands:
 //   drives                 Lists the volumes
+//   cdinfo                 Prints the extensions or the revision of the CD
 //   partitions N           Lists the partition table of block device N
 //   dir PATH               Lists a directory
 //   tree PATH              Lists a directory and all directories in it
@@ -41,8 +44,12 @@
 #include <string.h>
 
 #include "../src/drivers/block.h"
+#include "../src/drivers/cdrom.h"
+#include "../src/fs/cd_volume.h"
 #include "../src/fs/fs_name.h"
+#include "../src/fs/iso9660.h"
 #include "../src/fs/partition.h"
+#include "../src/fs/udf.h"
 #include "../src/fs/vfs.h"
 
 #define MAX_IMAGES 8
@@ -56,6 +63,36 @@ struct image
 
 static struct image images[MAX_IMAGES];
 static uint32_t image_count = 0;
+
+static FILE * cd_images[CDROM_DRIVE_SLOTS];
+static uint8_t cd_count = 0;
+
+uint8_t cdrom_is_present(uint8_t drive)
+{
+    return drive < cd_count;
+}
+
+uint8_t cdrom_read_sectors(uint8_t drive, uint32_t lba, uint8_t count, void * buffer)
+{
+    if (drive >= cd_count || count == 0 || fseek(cd_images[drive], (long) lba * CDROM_SECTOR_SIZE, SEEK_SET) != 0 ||
+        fread(buffer, CDROM_SECTOR_SIZE, count, cd_images[drive]) != count)
+    {
+        return 1;
+    }
+
+    return 0;
+}
+
+uint8_t cdrom_get_last_block(uint8_t drive, uint32_t * last_block)
+{
+    if (drive >= cd_count || fseek(cd_images[drive], 0, SEEK_END) != 0)
+    {
+        return 1;
+    }
+
+    *last_block = (uint32_t) (ftell(cd_images[drive]) / CDROM_SECTOR_SIZE) - 1;
+    return 0;
+}
 
 static uint8_t image_read(struct block_device * device, uint64_t lba, uint32_t count, void * buffer)
 {
@@ -233,7 +270,7 @@ static uint8_t list_node(struct vfs_volume * volume, struct vfs_node * directory
 
     while ((result = volume->operations->read_directory(volume, directory, &position, &child)) == VFS_OK)
     {
-        printf("%c\t%llu\t", child.node.is_directory ? 'D' : 'F', (unsigned long long) child.node.size);
+        printf("%c\t%llu\t", child.is_link ? 'L' : child.node.is_directory ? 'D' : 'F', (unsigned long long) child.node.size);
         print_time(&child.modified);
         printf("\t%s\t%s%s%s\n", child.short_name[0] ? child.short_name : "-", path,
                (path[0] != '\0' && path[strlen(path) - 1] != '/') ? "/" : "", child.name);
@@ -367,14 +404,38 @@ int main(int argc, char * argv[])
 
     while (index + 1 < argc && argv[index][0] == '-' && strlen(argv[index]) == 2)
     {
-        if (!add_image(argv[index + 1], argv[index][1]))
+        if (argv[index][1] == 'c')
+        {
+            if (cd_count >= CDROM_DRIVE_SLOTS || (cd_images[cd_count] = fopen(argv[index + 1], "rb")) == NULL)
+            {
+                perror(argv[index + 1]);
+                return 2;
+            }
+            cd_count++;
+        }
+        else if (!add_image(argv[index + 1], argv[index][1]))
         {
             return 2;
         }
         index += 2;
     }
 
+    if (cd_count > 0)
+    {
+        uint8_t mounted = cd_mount();
+
+        if (mounted != ISO9660_OK)
+        {
+            printf("CD: %s\n", iso9660_error_string(mounted));
+        }
+    }
+
     vfs_init();
+
+    if (cd_count > 0)
+    {
+        cd_volume_add();
+    }
 
     while (index < argc)
     {
@@ -387,7 +448,7 @@ int main(int argc, char * argv[])
 
         if (strcmp(command, "drives") == 0 || strcmp(command, "pwd") == 0 || strcmp(command, "change") == 0 ||
             strcmp(command, "eject") == 0 || strcmp(command, "insert") == 0 || strcmp(command, "cp437") == 0 ||
-            strcmp(command, "upcase") == 0)
+            strcmp(command, "upcase") == 0 || strcmp(command, "cdinfo") == 0)
         {
             takes_argument = 0;
             printf("\n");
@@ -401,6 +462,19 @@ int main(int argc, char * argv[])
         if (strcmp(command, "drives") == 0)
         {
             list_drives();
+        }
+        else if (strcmp(command, "cdinfo") == 0)
+        {
+            static const char * const names[] = { "plain", "rockridge", "joliet" };
+
+            if (udf_is_mounted())
+            {
+                printf("udf=%04X iso=%s\n", udf_get_revision(), iso9660_is_mounted() ? "yes" : "no");
+            }
+            else if (iso9660_is_mounted())
+            {
+                printf("iso=%s\n", names[iso9660_get_names()]);
+            }
         }
         else if (strcmp(command, "partitions") == 0)
         {
