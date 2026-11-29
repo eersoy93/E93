@@ -28,9 +28,6 @@
 // Room for a line with a path or a long name, and a message
 #define LINE_SIZE (PATH_SIZE + 128)
 
-// Room for "IDE 0, MBR 1"
-#define PLACE_SIZE 80
-
 static uint8_t file_buffer[CDROM_SECTOR_SIZE];
 static struct vfs_dir_entry entry;
 static struct vfs_dir_entry listed;
@@ -731,7 +728,7 @@ void list_drives(void)
         struct vfs_volume * volume = vfs_volume_at(i);
         char letter[3] = { volume->letter ? volume->letter : '-', volume->letter ? ':' : ' ', '\0' };
         char size_text[16];
-        char where[PLACE_SIZE];
+        static char where[LINE_SIZE];  // append_text() needs LINE_SIZE bytes
         char label[13];
         uint64_t total = 0;
         uint64_t free = 0;
