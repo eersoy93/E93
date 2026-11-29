@@ -808,8 +808,10 @@ def read_info_pci(monitor):
                              line)
         if match:
             base, last = int(match.group(5), 16), int(match.group(6), 16)
-            device["bars"][int(match.group(1))] = (match.group(2) == "I/O", match.group(3), match.group(4) is not None,
-                                                   base, last - base + 1)
+            # Before QEMU says "(not mapped)", it shows such a BAR with an
+            # address of all ones
+            device["bars"][int(match.group(1))] = None if base == 0xFFFFFFFFFFFFFFFF else (
+                match.group(2) == "I/O", match.group(3), match.group(4) is not None, base, last - base + 1)
         match = re.fullmatch(r"BAR([0-6]): .*\(not mapped\)", line)
         if match:
             device["bars"][int(match.group(1))] = None
