@@ -15,3 +15,4 @@ src/gen/
 tests/test_font
 tests/fs_tool
 tests/*_sanitized
+__pycache__/
