@@ -30,15 +30,11 @@ The tests also use dosfstools, mtools, fdisk (sfdisk) and exfatprogs to make and
 
 The build uses Python 3 to make the font data from `src/data/fonts`.
 
-After that, move to the src directory:
+After that, move to the `src/` directory:
 
 `cd src`
 
-After that, build the OS:
-
-`make iso`
-
-After building, you can run:
+After moving the `src/` directory, you can run:
 
 `make run`
 
