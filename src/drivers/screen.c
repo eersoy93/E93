@@ -422,3 +422,13 @@ int screen_get_mode(void)
 {
     return screen_mode_index;
 }
+
+int screen_get_cols(void)
+{
+    return screen_cols;
+}
+
+int screen_get_rows(void)
+{
+    return screen_rows;
+}

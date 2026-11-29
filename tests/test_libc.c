@@ -4,13 +4,23 @@
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
  */
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 
+#include "../src/cpu/cpu_decode.h"
+#include "../src/drivers/ata_identify.h"
+#include "../src/drivers/block.h"
+#include "../src/drivers/floppy_decode.h"
+#include "../src/drivers/isa_decode.h"
+#include "../src/drivers/isapnp.h"
+#include "../src/drivers/pci_decode.h"
 #include "../src/fs/path.h"
 #include "../src/libc/shell_history.h"
 #include "../src/libc/memory.h"
+#include "../src/libc/memory_map.h"
 #include "../src/libc/string.h"
+#include "../src/libc/switches.h"
 #include "../src/libc/utf8.h"
 
 // Compiling this header checks its on-disk structure sizes (_Static_assert)
@@ -167,10 +177,18 @@ static void test_memory_copy(void)
 
 static void test_kmalloc(void)
 {
-    uint32_t physical_address = 0;
+    uint32_t physical_address = 1;
+
+    // No memory is given before the end of the heap is known
+    memory_heap_end = 0;
+    free_memory_address = 0x200000;
+    CHECK(kmalloc(16, 0, &physical_address) == 0);
+    CHECK(physical_address == 0);
+    CHECK(free_memory_address == 0x200000);
+
+    memory_heap_end = 0x300000;
 
     // Already aligned addresses stay where they are
-    free_memory_address = 0x200000;
     CHECK(kmalloc(16, 1, &physical_address) == 0x200000);
     CHECK(physical_address == 0x200000);
 
@@ -181,6 +199,407 @@ static void test_kmalloc(void)
     // Unaligned allocations follow each other
     CHECK(kmalloc(8, 0, NULL) == 0x201010);
     CHECK(free_memory_address == 0x201018);
+}
+
+static void test_kmalloc_limit(void)
+{
+    uint32_t physical_address = 1;
+
+    // The heap can be given up to its last byte, but not past it
+    memory_heap_end = 0x203000;
+    free_memory_address = 0x200000;
+    CHECK(kmalloc(0x2000, 0, NULL) == 0x200000);
+    CHECK(kmalloc(0x1001, 0, &physical_address) == 0);
+    CHECK(physical_address == 0);
+    CHECK(free_memory_address == 0x202000);
+    CHECK(kmalloc(0x1000, 0, NULL) == 0x202000);
+    CHECK(free_memory_address == 0x203000);
+    CHECK(kmalloc(1, 0, NULL) == 0);
+    CHECK(kmalloc(0, 0, NULL) == 0x203000);
+
+    // Aligning can take the address past the end
+    free_memory_address = 0x202001;
+    CHECK(kmalloc(1, 1, NULL) == 0);
+    CHECK(kmalloc(0xFFF, 0, NULL) == 0x202001);
+
+    // Sizes that would wrap around the address space
+    free_memory_address = 0x200000;
+    CHECK(kmalloc(0xFFFFFFFF, 0, NULL) == 0);
+    CHECK(free_memory_address == 0x200000);
+
+    // The aligned address wraps around to 0 at the top
+    memory_heap_end = 0xFFFFFFFF;
+    free_memory_address = 0xFFFFF001;
+    CHECK(kmalloc(1, 1, NULL) == 0);
+    CHECK(kmalloc(1, 0, NULL) == 0xFFFFF001);
+
+    free_memory_address = 0;
+    memory_heap_end = 0;
+}
+
+// Writes an entry of the BIOS memory map, with its size (20 or more)
+// before it, at the offset of the buffer; returns the offset after it
+static uint32_t put_entry(uint8_t * buffer, uint32_t offset, uint32_t size, uint64_t base, uint64_t length,
+                          uint32_t type)
+{
+    uint8_t * entry = buffer + offset;
+
+    for (uint32_t i = 0; i < 4 + size; i++)
+    {
+        entry[i] = 0;
+    }
+
+    for (int i = 0; i < 8; i++)
+    {
+        if (i < 4)
+        {
+            entry[i] = (uint8_t) (size >> (8 * i));
+            entry[20 + i] = (uint8_t) (type >> (8 * i));
+        }
+
+        entry[4 + i] = (uint8_t) (base >> (8 * i));
+        entry[12 + i] = (uint8_t) (length >> (8 * i));
+    }
+
+    return offset + 4 + size;
+}
+
+static int has_range(struct memory_map * map, uint32_t index, uint64_t base, uint64_t length, uint32_t type)
+{
+    return index < map->count && map->ranges[index].base == base && map->ranges[index].length == length
+           && map->ranges[index].type == type;
+}
+
+// The map of SeaBIOS in QEMU with 128 MB, in the order that it gives
+static uint32_t put_qemu_map(uint8_t * buffer, uint32_t offset)
+{
+    offset = put_entry(buffer, offset, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    offset = put_entry(buffer, offset, 20, 0x9FC00, 0x400, MEMORY_TYPE_RESERVED);
+    offset = put_entry(buffer, offset, 20, 0xF0000, 0x10000, MEMORY_TYPE_RESERVED);
+    offset = put_entry(buffer, offset, 20, 0x100000, 0x7EE0000, MEMORY_TYPE_AVAILABLE);
+    offset = put_entry(buffer, offset, 20, 0x7FE0000, 0x20000, MEMORY_TYPE_RESERVED);
+    return put_entry(buffer, offset, 20, 0xFFFC0000, 0x40000, MEMORY_TYPE_RESERVED);
+}
+
+static void check_qemu_ranges(struct memory_map * map)
+{
+    CHECK(map->count == 6);
+    CHECK(has_range(map, 0, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE));
+    CHECK(has_range(map, 1, 0x9FC00, 0x400, MEMORY_TYPE_RESERVED));
+    CHECK(has_range(map, 2, 0xF0000, 0x10000, MEMORY_TYPE_RESERVED));
+    CHECK(has_range(map, 3, 0x100000, 0x7EE0000, MEMORY_TYPE_AVAILABLE));
+    CHECK(has_range(map, 4, 0x7FE0000, 0x20000, MEMORY_TYPE_RESERVED));
+    CHECK(has_range(map, 5, 0xFFFC0000, 0x40000, MEMORY_TYPE_RESERVED));
+}
+
+static struct memory_map map;
+static uint8_t map_buffer[64 * 28];
+
+static void test_memory_map_read(void)
+{
+    uint32_t length = put_qemu_map(map_buffer, 0);
+
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.source == MEMORY_SOURCE_BIOS_MAP);
+    CHECK(map.problems == 0);
+    CHECK(map.entry_count == 6);
+    check_qemu_ranges(&map);
+    CHECK(memory_map_find(&map, 0x9FBFF) == 0);
+    CHECK(memory_map_find(&map, 0x100000) == 3);
+    CHECK(memory_map_find(&map, 0x7FDFFFF) == 3);
+    CHECK(memory_map_find(&map, 0xA0000) == -1);
+    CHECK(memory_map_find(&map, 0xFFFFFFFF) == 5);
+    CHECK(memory_map_find(&map, 0x100000000ULL) == -1);
+    CHECK(memory_map_available(&map, 0, MEMORY_4_GB) == 0x9FC00 + 0x7EE0000);
+    CHECK(memory_map_available(&map, 0, MEMORY_1_MB) == 0x9FC00);
+    CHECK(memory_map_available(&map, 0x80000, 0x200000) == 0x1FC00 + 0x100000);
+
+    // Entries of 24 bytes, with the ACPI 3.0 attributes, are read too
+    length = 0;
+    length = put_entry(map_buffer, length, 24, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 24, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == 0 && map.count == 2);
+    CHECK(has_range(&map, 1, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE));
+
+    // An empty map
+    memory_map_read(&map, map_buffer, 0);
+    CHECK(map.count == 0 && map.problems == 0 && map.entry_count == 0);
+    CHECK(memory_map_available(&map, 0, MEMORY_4_GB) == 0);
+}
+
+static void test_memory_map_fixes(void)
+{
+    uint32_t length = 0;
+
+    // Out of order: sorted, and the same as in order
+    length = put_entry(map_buffer, length, 20, 0xFFFC0000, 0x40000, MEMORY_TYPE_RESERVED);
+    length = put_entry(map_buffer, length, 20, 0x100000, 0x7EE0000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x9FC00, 0x400, MEMORY_TYPE_RESERVED);
+    length = put_entry(map_buffer, length, 20, 0x7FE0000, 0x20000, MEMORY_TYPE_RESERVED);
+    length = put_entry(map_buffer, length, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0xF0000, 0x10000, MEMORY_TYPE_RESERVED);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_UNSORTED);
+    check_qemu_ranges(&map);
+
+    // Ranges next to each other of the same type are joined
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x0, 0x80000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x80000, 0x1FC00, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x9FC00, 0x400, MEMORY_TYPE_RESERVED);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == 0 && map.count == 2 && map.entry_count == 3);
+    CHECK(has_range(&map, 0, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE));
+
+    // Overlaps: the type that is not RAM wins, and splits the RAM
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x100000, 0xF00000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x400000, 0x1000, MEMORY_TYPE_BAD);
+    length = put_entry(map_buffer, length, 20, 0xE00000, 0x300000, MEMORY_TYPE_RESERVED);
+    length = put_entry(map_buffer, length, 20, 0x1000000, 0x100000, MEMORY_TYPE_ACPI);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_OVERLAP);
+    CHECK(map.count == 4);
+    CHECK(has_range(&map, 0, 0x100000, 0x300000, MEMORY_TYPE_AVAILABLE));
+    CHECK(has_range(&map, 1, 0x400000, 0x1000, MEMORY_TYPE_BAD));
+    CHECK(has_range(&map, 2, 0x401000, 0x9FF000, MEMORY_TYPE_AVAILABLE));
+    CHECK(has_range(&map, 3, 0xE00000, 0x300000, MEMORY_TYPE_RESERVED));
+    CHECK(memory_map_available(&map, 0, MEMORY_4_GB) == 0x300000 + 0x9FF000);
+
+    // The same entry twice is an overlap too, but changes nothing
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_OVERLAP && map.count == 1);
+    CHECK(has_range(&map, 0, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE));
+
+    // ACPI NVS wins over ACPI reclaimable, an unknown type over RAM
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x0, 0x2000, MEMORY_TYPE_ACPI);
+    length = put_entry(map_buffer, length, 20, 0x1000, 0x2000, MEMORY_TYPE_ACPI_NVS);
+    length = put_entry(map_buffer, length, 20, 0x3000, 0x2000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x4000, 0x1000, 12);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.count == 4);
+    CHECK(has_range(&map, 0, 0x0, 0x1000, MEMORY_TYPE_ACPI));
+    CHECK(has_range(&map, 1, 0x1000, 0x2000, MEMORY_TYPE_ACPI_NVS));
+    CHECK(has_range(&map, 2, 0x3000, 0x1000, MEMORY_TYPE_AVAILABLE));
+    CHECK(has_range(&map, 3, 0x4000, 0x1000, 12));
+}
+
+static void test_memory_map_malformed(void)
+{
+    uint32_t length = 0;
+
+    // Empty entries are left out
+    length = put_entry(map_buffer, length, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x9FC00, 0, MEMORY_TYPE_RESERVED);
+    length = put_entry(map_buffer, length, 20, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_EMPTY && map.count == 2 && map.entry_count == 3);
+
+    // A size below 20 bytes stops the reading; the entries before it stay
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    put_entry(map_buffer, length, 20, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    map_buffer[length] = 12;
+    length += 24;
+    length = put_entry(map_buffer, length, 20, 0x200000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_BAD_SIZE && map.count == 1 && map.entry_count == 1);
+    CHECK(has_range(&map, 0, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE));
+
+    // A size of 0 too
+    map_buffer[0] = 0;
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_BAD_SIZE && map.count == 0);
+
+    // An entry cut at the end of the map, and a size field cut there
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length - 1);
+    CHECK(map.problems == MEMORY_PROBLEM_CUT_ENTRY && map.count == 1 && map.entry_count == 1);
+    memory_map_read(&map, map_buffer, 24 + 3);
+    CHECK(map.problems == MEMORY_PROBLEM_CUT_ENTRY && map.count == 1);
+
+    // A huge size, which would wrap the offset around
+    length = put_entry(map_buffer, 0, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    put_entry(map_buffer, length, 20, 0x100000, 0x100000, MEMORY_TYPE_AVAILABLE);
+    for (int i = 0; i < 4; i++)
+    {
+        map_buffer[length + i] = 0xFF;
+    }
+    memory_map_read(&map, map_buffer, length + 24);
+    CHECK(map.problems == MEMORY_PROBLEM_CUT_ENTRY && map.count == 1);
+
+    // Entries past the end of the 64-bit address space are cut there
+    length = put_entry(map_buffer, 0, 20, 0xFFFFFFFFFFFFF000ULL, 0x2000, MEMORY_TYPE_RESERVED);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_WRAPS);
+    CHECK(has_range(&map, 0, 0xFFFFFFFFFFFFF000ULL, 0xFFF, MEMORY_TYPE_RESERVED));
+    CHECK(memory_range_end(&map.ranges[0]) == 0xFFFFFFFFFFFFFFFFULL);
+
+    // More entries than the map can keep
+    length = 0;
+    for (uint32_t i = 0; i < 40; i++)
+    {
+        length = put_entry(map_buffer, length, 20, (uint64_t) i * 0x2000, 0x1000, MEMORY_TYPE_AVAILABLE);
+    }
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_TOO_MANY);
+    CHECK(map.count == MEMORY_MAP_MAX_ENTRIES);
+    CHECK(has_range(&map, 31, 31 * 0x2000, 0x1000, MEMORY_TYPE_AVAILABLE));
+
+    // As many overlapping entries as it keeps: every piece fits
+    length = 0;
+    for (uint32_t i = 0; i < MEMORY_MAP_MAX_ENTRIES; i++)
+    {
+        length = put_entry(map_buffer, length, 20, (uint64_t) i * 0x1000, 0x1800,
+                           (i % 2) ? MEMORY_TYPE_RESERVED : MEMORY_TYPE_AVAILABLE);
+    }
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.problems == MEMORY_PROBLEM_OVERLAP);
+    CHECK(map.count <= MEMORY_MAP_MAX_RANGES);
+    CHECK(memory_map_find(&map, 0x0) == 0 && memory_map_find(&map, 32 * 0x1000 + 0x7FF) >= 0);
+    for (uint32_t i = 1; i < map.count; i++)
+    {
+        CHECK(memory_range_end(&map.ranges[i - 1]) <= map.ranges[i].base);
+    }
+}
+
+static void test_memory_map_from_sizes(void)
+{
+    memory_map_from_sizes(&map, 639, 15360);
+    CHECK(map.source == MEMORY_SOURCE_SIZES && map.problems == 0 && map.count == 2);
+    CHECK(has_range(&map, 0, 0x0, 639 * 1024, MEMORY_TYPE_AVAILABLE));
+    CHECK(has_range(&map, 1, 0x100000, 15 * 1024 * 1024, MEMORY_TYPE_AVAILABLE));
+
+    // At most 640 KB below 1 MB
+    memory_map_from_sizes(&map, 1024, 0);
+    CHECK(map.problems == MEMORY_PROBLEM_LOWER_SIZE && map.count == 1);
+    CHECK(has_range(&map, 0, 0x0, 0xA0000, MEMORY_TYPE_AVAILABLE));
+
+    // 4 GB - 1 MB from 1 MB up
+    memory_map_from_sizes(&map, 0, 0x3FFC00);
+    CHECK(map.count == 1 && memory_range_end(&map.ranges[0]) == MEMORY_4_GB);
+
+    memory_map_from_sizes(&map, 0, 0);
+    CHECK(map.count == 0);
+}
+
+static void test_memory_heap_limit(void)
+{
+    uint32_t length = put_qemu_map(map_buffer, 0);
+
+    memory_map_read(&map, map_buffer, length);
+    CHECK(memory_heap_limit(&map, 0x100000, 0x14B000) == 0x7FE0000);
+
+    // A kernel that is not all in RAM gets no heap
+    CHECK(memory_heap_limit(&map, 0x100000, 0x8000000) == 0x8000000);
+    CHECK(memory_heap_limit(&map, 0xF0000, 0x100000) == 0x100000);
+    CHECK(memory_heap_limit(&map, 0xA0000, 0x100000) == 0x100000);
+
+    // The heap stays below 4 GB
+    length = put_entry(map_buffer, 0, 20, 0x100000, 0x1FFF00000ULL, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(memory_heap_limit(&map, 0x100000, 0x14B000) == 0xFFFFF000);
+}
+
+static void test_memory_usage(void)
+{
+    struct memory_usage usage;
+    uint32_t length = put_qemu_map(map_buffer, 0);
+
+    memory_map_read(&map, map_buffer, length);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x7FE0000, &usage);
+    CHECK(usage.total == 0x9FC00 + 0x7EE0000 && usage.above_4gb == 0);
+    CHECK(usage.total_kb == 130559 && usage.low_kb == 639);
+    CHECK(usage.kernel_kb == 300 && usage.heap_kb == 0 && usage.used_kb == 300);
+    CHECK(usage.free_kb == 130259);
+    CHECK(usage.heap_free_kb == (0x7FE0000 - 0x14B000) / 1024);
+
+    // What is used is rounded up, the rest down
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000 + 1000, 0x7FE0000, &usage);
+    CHECK(usage.heap_kb == 1 && usage.used_kb == 301 && usage.free_kb == 130258);
+    CHECK(usage.heap_free_kb == (0x7FE0000 - 0x14B000 - 1000) / 1024);
+
+    // RAM above 4 GB is not in the total; a range across 4 GB is split
+    length = 0;
+    length = put_entry(map_buffer, length, 20, 0x0, 0x9FC00, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x100000, 0xBFF00000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0xE0000000, 0x40000000, MEMORY_TYPE_AVAILABLE);
+    length = put_entry(map_buffer, length, 20, 0x120000000ULL, 0x140000000ULL, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    CHECK(map.count == 3);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0xFFFFF000, &usage);
+    CHECK(usage.total == 0x9FC00 + 0xBFF00000ULL + 0x20000000);
+    CHECK(usage.above_4gb == 0x20000000 + 0x140000000ULL);
+    CHECK(usage.total_kb == 639 + 3 * 1024 * 1024 - 1024 + 512 * 1024);
+
+    // All 4 GB is still counted in 32 bits of KB
+    length = put_entry(map_buffer, 0, 20, 0x0, MEMORY_4_GB, MEMORY_TYPE_AVAILABLE);
+    memory_map_read(&map, map_buffer, length);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0xFFFFF000, &usage);
+    CHECK(usage.total_kb == 4 * 1024 * 1024 && usage.free_kb == 4 * 1024 * 1024 - 300);
+
+    // The smallest machine: 1 MB, less than the kernel needs
+    memory_map_from_sizes(&map, 640, 0);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000, &usage);
+    CHECK(usage.total_kb == 640 && usage.used_kb == 300 && usage.free_kb == 340);
+    CHECK(usage.heap_free_kb == 0);
+}
+
+static int size_is(uint64_t bytes, const char * expected)
+{
+    char text[16];
+
+    memory_format_size(bytes, text);
+    return same(text, expected);
+}
+
+static int hex_is(uint64_t value, uint8_t digits, const char * expected)
+{
+    char text[19];
+
+    memory_format_hex(value, digits, text);
+    return same(text, expected);
+}
+
+static void test_memory_format(void)
+{
+    CHECK(size_is(0, "0 bytes"));
+    CHECK(size_is(1, "1 byte"));
+    CHECK(size_is(1000, "1000 bytes"));
+    CHECK(size_is(1023, "1023 bytes"));
+    CHECK(size_is(1024, "1 KB"));
+    CHECK(size_is(1536, "1.5 KB"));
+    CHECK(size_is(1075, "1 KB"));          // 1.0498 KB
+    CHECK(size_is(1076, "1.1 KB"));        // 1.0508 KB
+    CHECK(size_is(0x9FC00, "639 KB"));
+    CHECK(size_is(1048575, "1 MB"));       // 1023.999 KB
+    CHECK(size_is(0x100000, "1 MB"));
+    CHECK(size_is(0x7EE0000, "126.9 MB"));
+    CHECK(size_is((uint64_t) 130559 * 1024, "127.5 MB"));
+    CHECK(size_is(0xBFF00000ULL, "3 GB"));
+    CHECK(size_is(MEMORY_4_GB, "4 GB"));
+    CHECK(size_is(0x60000000ULL, "1.5 GB"));
+    CHECK(size_is(0x10000000000ULL, "1 TB"));
+    CHECK(size_is(0xFFFFFFFFFFFFFFFFULL, "16 EB"));
+
+    CHECK(hex_is(0x9FBFF, 8, "0x0009FBFF"));
+    CHECK(hex_is(0xFFFFFFFF, 8, "0xFFFFFFFF"));
+    CHECK(hex_is(0x15FFFFFFFULL, 16, "0x000000015FFFFFFF"));
+    CHECK(hex_is(0, 16, "0x0000000000000000"));
+
+    CHECK(same(memory_type_name(MEMORY_TYPE_AVAILABLE), "Available"));
+    CHECK(same(memory_type_name(MEMORY_TYPE_RESERVED), "Reserved"));
+    CHECK(same(memory_type_name(MEMORY_TYPE_ACPI), "ACPI reclaimable"));
+    CHECK(same(memory_type_name(MEMORY_TYPE_ACPI_NVS), "ACPI NVS"));
+    CHECK(same(memory_type_name(MEMORY_TYPE_BAD), "Bad memory"));
+    CHECK(memory_type_name(0) == NULL && memory_type_name(12) == NULL);
 }
 
 static int resolves_to(const char * current, const char * path, const char * expected)
@@ -340,6 +759,2739 @@ static void test_shell_history(void)
     shell_history_reset();
 }
 
+// Parses a copy of the arguments; returns the unknown argument (in the
+// copy) or NULL, like switches_parse()
+static char * parse_switches(const char * arguments, char * allowed, uint32_t * given, char * copy)
+{
+    int i = 0;
+
+    do
+    {
+        copy[i] = arguments[i];
+    } while (arguments[i++] != '\0');
+
+    return switches_parse(copy, allowed, given);
+}
+
+static void test_switches_parse(void)
+{
+    char copy[64];
+    uint32_t given = 0xFFFFFFFF;
+
+    // No arguments, or only spaces
+    CHECK(parse_switches("", "V", &given, copy) == NULL && given == 0);
+    given = 0xFFFFFFFF;
+    CHECK(parse_switches("   ", "V", &given, copy) == NULL && given == 0);
+
+    // In any case, with spaces around them, given more than once
+    CHECK(parse_switches("/V", "V", &given, copy) == NULL && given == 1);
+    CHECK(parse_switches("/v ", "V", &given, copy) == NULL && given == 1);
+    CHECK(parse_switches(" /V  /v", "V", &given, copy) == NULL && given == 1);
+
+    // Each letter has the bit of its index in allowed
+    CHECK(parse_switches("/a", "VA", &given, copy) == NULL && given == 2);
+    CHECK(parse_switches("/A /v", "VA", &given, copy) == NULL && given == 3);
+    CHECK(parse_switches("/z", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", &given, copy) == NULL && given == 1u << 25);
+
+    // Anything else is an unknown argument, returned without what follows it
+    CHECK(same(parse_switches("/X", "V", &given, copy), "/X"));
+    CHECK(same(parse_switches("/v /x /y", "V", &given, copy), "/x"));
+    CHECK(same(parse_switches("V", "V", &given, copy), "V"));
+    CHECK(same(parse_switches("/", "V", &given, copy), "/"));
+    CHECK(same(parse_switches("/VV", "V", &given, copy), "/VV"));
+    CHECK(same(parse_switches("/V/V", "V", &given, copy), "/V/V"));
+    CHECK(same(parse_switches("-V", "V", &given, copy), "-V"));
+    CHECK(same(parse_switches("/1", "V", &given, copy), "/1"));
+    CHECK(same(parse_switches("/v", "", &given, copy), "/v"));
+    CHECK(same(parse_switches("file.txt", "V", &given, copy), "file.txt"));
+}
+
+// Packs four characters into a register, as CPUID returns them
+static uint32_t pack(const char * text)
+{
+    return (uint32_t) (uint8_t) text[0] | (uint32_t) (uint8_t) text[1] << 8
+           | (uint32_t) (uint8_t) text[2] << 16 | (uint32_t) (uint8_t) text[3] << 24;
+}
+
+static void test_cpu_decode_signature(void)
+{
+    struct cpu_signature signature;
+
+    cpu_decode_signature(0x480, &signature);    // 486DX4
+    CHECK(signature.family == 4 && signature.model == 8 && signature.stepping == 0 && signature.type == 0);
+
+    cpu_decode_signature(0x543, &signature);    // Pentium MMX
+    CHECK(signature.family == 5 && signature.model == 4 && signature.stepping == 3);
+
+    cpu_decode_signature(0x1532, &signature);   // Pentium OverDrive for 486
+    CHECK(signature.family == 5 && signature.model == 3 && signature.stepping == 2 && signature.type == 1);
+
+    // The extended model is only for families 6 and 15
+    cpu_decode_signature(0x000306C3, &signature);   // Haswell
+    CHECK(signature.family == 6 && signature.model == 0x3C && signature.stepping == 3);
+    cpu_decode_signature(0x00010543, &signature);
+    CHECK(signature.family == 5 && signature.model == 4);
+
+    // The extended family is only for family 15
+    cpu_decode_signature(0x00000F29, &signature);   // Pentium 4 (Northwood)
+    CHECK(signature.family == 15 && signature.model == 2 && signature.stepping == 9);
+    cpu_decode_signature(0x00020FB1, &signature);   // Athlon 64 X2
+    CHECK(signature.family == 15 && signature.model == 0x2B && signature.stepping == 1);
+    cpu_decode_signature(0x00100F22, &signature);   // Phenom
+    CHECK(signature.family == 0x10 && signature.model == 2 && signature.stepping == 2);
+    cpu_decode_signature(0x00800F11, &signature);   // Zen
+    CHECK(signature.family == 0x17 && signature.model == 1);
+    cpu_decode_signature(0x00100543, &signature);
+    CHECK(signature.family == 5);
+}
+
+static void test_cpu_vendor(void)
+{
+    char string[13];
+
+    // Leaf 0 gives the vendor string in EBX, EDX and ECX
+    cpu_vendor_string(pack("Genu"), pack("ineI"), pack("ntel"), string);
+    CHECK(same(string, "GenuineIntel"));
+    CHECK(cpu_vendor_from_string(string) == CPU_VENDOR_INTEL);
+
+    cpu_vendor_string(pack("Cyri"), pack("xIns"), pack("tead"), string);
+    CHECK(cpu_vendor_from_string(string) == CPU_VENDOR_CYRIX);
+
+    CHECK(cpu_vendor_from_string("AuthenticAMD") == CPU_VENDOR_AMD);
+    CHECK(cpu_vendor_from_string("AMDisbetter!") == CPU_VENDOR_AMD);
+    CHECK(cpu_vendor_from_string("CentaurHauls") == CPU_VENDOR_CENTAUR);
+    CHECK(cpu_vendor_from_string("UMC UMC UMC ") == CPU_VENDOR_UMC);
+    CHECK(cpu_vendor_from_string("Geode by NSC") == CPU_VENDOR_NSC);
+    CHECK(cpu_vendor_from_string("  Shanghai  ") == CPU_VENDOR_ZHAOXIN);
+    CHECK(cpu_vendor_from_string("GenuineTMx86") == CPU_VENDOR_TRANSMETA);
+    CHECK(cpu_vendor_from_string("GenuineIntel ") == CPU_VENDOR_UNKNOWN);
+    CHECK(cpu_vendor_from_string("Genuineintel") == CPU_VENDOR_UNKNOWN);
+    CHECK(cpu_vendor_from_string("") == CPU_VENDOR_UNKNOWN);
+
+    // The string ends at a NUL byte; other bytes that are not printable are '?'
+    cpu_vendor_string(pack("KVMK"), pack("VMKV"), pack("M\0\0\0"), string);
+    CHECK(same(string, "KVMKVMKVM"));
+    cpu_vendor_string(pack("AB\x01" "C"), pack("\x80" "DEF"), pack("GHIJ"), string);
+    CHECK(same(string, "AB?C?DEFGHIJ"));
+
+    CHECK(same(cpu_vendor_name(CPU_VENDOR_INTEL, 6), "Intel"));
+    CHECK(same(cpu_vendor_name(CPU_VENDOR_NSC, 5), "National Semiconductor"));
+    CHECK(same(cpu_vendor_name(CPU_VENDOR_ZHAOXIN, 7), "Zhaoxin"));
+    CHECK(same(cpu_vendor_name(CPU_VENDOR_CENTAUR, 5), "IDT (Centaur)"));
+    CHECK(same(cpu_vendor_name(CPU_VENDOR_CENTAUR, 6), "VIA (Centaur)"));
+    CHECK(same(cpu_vendor_name(CPU_VENDOR_UNKNOWN, 4), "Unknown"));
+    CHECK(same(cpu_vendor_name(200, 4), "Unknown"));
+}
+
+static void test_cpu_hypervisor_name(void)
+{
+    char string[13];
+
+    // Leaf 0x40000000 gives the string in EBX, ECX and EDX
+    cpu_vendor_string(pack("TCGT"), pack("CGTC"), pack("GTCG"), string);
+    CHECK(same(cpu_hypervisor_name(string), "QEMU TCG"));
+    cpu_vendor_string(pack("KVMK"), pack("VMKV"), pack("M\0\0\0"), string);
+    CHECK(same(cpu_hypervisor_name(string), "KVM"));
+    CHECK(same(cpu_hypervisor_name("Microsoft Hv"), "Microsoft Hyper-V"));
+    CHECK(same(cpu_hypervisor_name("VMwareVMware"), "VMware"));
+    CHECK(cpu_hypervisor_name("SomethingNew") == NULL);
+    CHECK(cpu_hypervisor_name("") == NULL);
+}
+
+static void test_cpu_model_name(void)
+{
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 4, 8), "486DX4"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 4, 2), "486SX"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 5, 4), "Pentium MMX (P55C)"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 6, 1), "Pentium Pro"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 6, 8), "Pentium III (Coppermine)"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_AMD, 5, 8), "K6-2"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_AMD, 4, 14), "Am5x86"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_CYRIX, 5, 2), "6x86"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_CENTAUR, 5, 4), "WinChip C6"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_CENTAUR, 6, 9), "C3 (Nehemiah)"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_UMC, 4, 2), "U5S"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_NEXGEN, 5, 0), "Nx586"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_RISE, 5, 2), "mP6"));
+
+    // Unknown models of a family with a name get the name of the family
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 4, 6), "486"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 5, 15), "Pentium"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_INTEL, 15, 6), "Pentium 4"));
+    CHECK(same(cpu_model_name(CPU_VENDOR_TRANSMETA, 5, 7), "Crusoe"));
+
+    CHECK(cpu_model_name(CPU_VENDOR_INTEL, 6, 200) == NULL);
+    CHECK(cpu_model_name(CPU_VENDOR_UNKNOWN, 4, 0) == NULL);
+    CHECK(cpu_model_name(CPU_VENDOR_HYGON, 0x18, 0) == NULL);
+
+    // The brand index of Pentium III family CPUs
+    CHECK(same(cpu_intel_brand_index_name(1, 0x686), "Celeron"));
+    CHECK(same(cpu_intel_brand_index_name(2, 0x686), "Pentium III"));
+    CHECK(same(cpu_intel_brand_index_name(3, 0x6A0), "Pentium III Xeon"));
+    CHECK(same(cpu_intel_brand_index_name(3, 0x6B1), "Celeron"));
+    CHECK(same(cpu_intel_brand_index_name(7, 0x6B4), "Mobile Celeron"));
+    CHECK(cpu_intel_brand_index_name(0, 0x686) == NULL);
+    CHECK(cpu_intel_brand_index_name(8, 0xF29) == NULL);
+    CHECK(cpu_intel_brand_index_name(1, 0x543) == NULL);
+}
+
+// Fills the registers of leaves 0x80000002-0x80000004 with 48 bytes
+static void brand_registers(const char text[48], struct cpuid_registers registers[3])
+{
+    for (int i = 0; i < 3; i++)
+    {
+        registers[i].eax = pack(text + i * 16);
+        registers[i].ebx = pack(text + i * 16 + 4);
+        registers[i].ecx = pack(text + i * 16 + 8);
+        registers[i].edx = pack(text + i * 16 + 12);
+    }
+}
+
+static void test_cpu_brand_string(void)
+{
+    struct cpuid_registers registers[3];
+    char text[48];
+    char string[49];
+
+    // Intel puts spaces before the name of the Pentium 4, and NUL bytes after it
+    const char * pentium_4 = "              Intel(R) Pentium(R) 4 CPU 2.80GHz";
+    for (int i = 0; i < 48; i++)
+    {
+        text[i] = (i < 47) ? pentium_4[i] : '\0';
+    }
+    brand_registers(text, registers);
+    cpu_brand_string(registers, string);
+    CHECK(same(string, "Intel(R) Pentium(R) 4 CPU 2.80GHz"));
+
+    // Runs of spaces become one space, and spaces at the end are dropped
+    const char * core_2 = "Intel(R) Core(TM)2 Duo CPU     T7700  @ 2.40GHz ";
+    for (int i = 0; i < 48; i++)
+    {
+        text[i] = core_2[i];
+    }
+    brand_registers(text, registers);
+    cpu_brand_string(registers, string);
+    CHECK(same(string, "Intel(R) Core(TM)2 Duo CPU T7700 @ 2.40GHz"));
+
+    // All 48 bytes can be used, without a NUL byte
+    for (int i = 0; i < 48; i++)
+    {
+        text[i] = (char) ('A' + i % 26);
+    }
+    text[5] = '\x01';
+    brand_registers(text, registers);
+    cpu_brand_string(registers, string);
+    CHECK(string[48] == '\0' && string[5] == '?' && string[47] == 'V' && string[0] == 'A');
+
+    for (int i = 0; i < 48; i++)
+    {
+        text[i] = (i < 10) ? ' ' : '\0';
+    }
+    brand_registers(text, registers);
+    cpu_brand_string(registers, string);
+    CHECK(same(string, ""));
+}
+
+static void test_cpu_feature_name(void)
+{
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_EDX, 0), "FPU"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_EDX, 4), "TSC"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_EDX, 23), "MMX"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_EDX, 26), "SSE2"));
+    CHECK(cpu_feature_name(CPU_FEATURES_1_EDX, 10) == NULL);
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_ECX, 0), "SSE3"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_ECX, 28), "AVX"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_1_ECX, 31), "HYPERVISOR"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_7_EBX, 5), "AVX2"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_EXT_EDX, 29), "LM"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_EXT_EDX, 31), "3DNOW"));
+    CHECK(same(cpu_feature_name(CPU_FEATURES_EXT_ECX, 2), "SVM"));
+
+    // The copies of leaf 1 EDX in leaf 0x80000001 EDX are not named twice
+    CHECK(cpu_feature_name(CPU_FEATURES_EXT_EDX, 0) == NULL);
+    CHECK(cpu_feature_name(CPU_FEATURES_EXT_EDX, 23) == NULL);
+
+    CHECK(cpu_feature_name(CPU_FEATURES_WORDS, 0) == NULL);
+    CHECK(cpu_feature_name(CPU_FEATURES_1_EDX, 32) == NULL);
+
+    CHECK(same(cpu_cr0_bit_name(0), "PE"));
+    CHECK(same(cpu_cr0_bit_name(2), "EM"));
+    CHECK(same(cpu_cr0_bit_name(31), "PG"));
+    CHECK(cpu_cr0_bit_name(6) == NULL);
+}
+
+static int cache_is(struct cpu_cache * cache, int level, int type, uint32_t size_kb, int ways, int line_size)
+{
+    return cache->level == level && cache->type == type && cache->size_kb == size_kb
+           && cache->ways == ways && cache->line_size == line_size;
+}
+
+static void test_cpu_caches(void)
+{
+    struct cpu_cache cache;
+    struct cpuid_registers registers;
+
+    // Leaf 2 descriptors
+    CHECK(cpu_cache_from_descriptor(0x2C, &cache) && cache_is(&cache, 1, CPU_CACHE_DATA, 32, 8, 64));
+    CHECK(cpu_cache_from_descriptor(0x06, &cache) && cache_is(&cache, 1, CPU_CACHE_INSTRUCTION, 8, 4, 32));
+    CHECK(cpu_cache_from_descriptor(0x43, &cache) && cache_is(&cache, 2, CPU_CACHE_UNIFIED, 512, 4, 32));
+    CHECK(cpu_cache_from_descriptor(0x47, &cache) && cache_is(&cache, 3, CPU_CACHE_UNIFIED, 8192, 8, 64));
+    CHECK(!cpu_cache_from_descriptor(0x00, &cache));
+    CHECK(!cpu_cache_from_descriptor(0x01, &cache));   // A TLB
+    CHECK(!cpu_cache_from_descriptor(0x40, &cache));   // No L2 or L3 cache
+    CHECK(!cpu_cache_from_descriptor(0xFF, &cache));   // See leaf 4
+
+    // Leaf 4: 32 KB L1 data cache, 8 ways, 64 sets of 64 bytes
+    registers.eax = 0x21;
+    registers.ebx = (7 << 22) | 63;
+    registers.ecx = 63;
+    registers.edx = 0;
+    CHECK(cpu_cache_from_leaf_4(&registers, &cache) && cache_is(&cache, 1, CPU_CACHE_DATA, 32, 8, 64));
+
+    // 12 MB L3 cache with 16 ways, 2 partitions, 6144 sets of 64 bytes
+    registers.eax = 0x63;
+    registers.ebx = (15 << 22) | (1 << 12) | 63;
+    registers.ecx = 6143;
+    CHECK(cpu_cache_from_leaf_4(&registers, &cache) && cache_is(&cache, 3, CPU_CACHE_UNIFIED, 12288, 16, 64));
+
+    registers.eax |= 1 << 9;   // Fully associative
+    CHECK(cpu_cache_from_leaf_4(&registers, &cache) && cache.ways == CPU_CACHE_FULLY_ASSOCIATIVE);
+
+    registers.eax = 0x20;      // No more caches
+    CHECK(!cpu_cache_from_leaf_4(&registers, &cache));
+    registers.eax = 0x24;      // Not a known type
+    CHECK(!cpu_cache_from_leaf_4(&registers, &cache));
+
+    // Leaf 0x80000005: 64 KB, 2-way, 64-byte lines (Athlon)
+    CHECK(cpu_cache_from_l1_register(0x40020140, CPU_CACHE_DATA, &cache)
+          && cache_is(&cache, 1, CPU_CACHE_DATA, 64, 2, 64));
+    CHECK(cpu_cache_from_l1_register(0x20FF0120, CPU_CACHE_INSTRUCTION, &cache)
+          && cache_is(&cache, 1, CPU_CACHE_INSTRUCTION, 32, CPU_CACHE_FULLY_ASSOCIATIVE, 32));
+    CHECK(!cpu_cache_from_l1_register(0, CPU_CACHE_DATA, &cache));
+
+    // Leaf 0x80000006: L2 in ECX, L3 in EDX (AMD)
+    CHECK(cpu_cache_from_l2_register(0x02006140, &cache) && cache_is(&cache, 2, CPU_CACHE_UNIFIED, 512, 8, 64));
+    CHECK(cpu_cache_from_l2_register(0x01008140, &cache) && cache_is(&cache, 2, CPU_CACHE_UNIFIED, 256, 16, 64));
+    CHECK(cpu_cache_from_l2_register(0x0100F040, &cache) && cache.ways == CPU_CACHE_FULLY_ASSOCIATIVE);
+    CHECK(cpu_cache_from_l2_register(0x01009040, &cache) && cache.ways == 0);   // Ways told elsewhere
+    CHECK(!cpu_cache_from_l2_register(0x01000040, &cache));   // Off
+    CHECK(!cpu_cache_from_l2_register(0x00006040, &cache));
+    CHECK(cpu_cache_from_l3_register((32u << 18) | (0x8 << 12) | 64, &cache)
+          && cache_is(&cache, 3, CPU_CACHE_UNIFIED, 16384, 16, 64));
+    CHECK(!cpu_cache_from_l3_register(0, &cache));
+}
+
+static void test_isa_format(void)
+{
+    char text[16];
+
+    isa_format_hex(0x3F8, 3, text);
+    CHECK(same(text, "3F8"));
+    isa_format_hex(0x61, 3, text);
+    CHECK(same(text, "061"));
+    isa_format_hex(0, 1, text);
+    CHECK(same(text, "0"));
+    isa_format_hex(0x1234ABCD, 8, text);
+    CHECK(same(text, "1234ABCD"));
+    isa_format_hex(0xABCDE, 2, text);     // More digits when the value needs them
+    CHECK(same(text, "ABCDE"));
+    isa_format_hex(5, 12, text);          // At most 8
+    CHECK(same(text, "00000005"));
+
+    isa_format_range(0x3F8, 0x3FF, text);
+    CHECK(same(text, "3F8-3FF"));
+    isa_format_range(0x61, 0x61, text);
+    CHECK(same(text, "061"));
+    isa_format_range(0x000, 0x00F, text);
+    CHECK(same(text, "000-00F"));
+    isa_format_range(0x778, 0xF40, text);
+    CHECK(same(text, "778-F40"));
+}
+
+static void test_isa_ranges(void)
+{
+    struct isa_port_range ranges[2] = { { 0x220, 0x22F }, { 0x3F6, 0x3F6 } };
+
+    CHECK(isa_ranges_overlap(0x220, 0x22F, 0x22F, 0x230));
+    CHECK(isa_ranges_overlap(0x220, 0x22F, 0x200, 0x2FF));
+    CHECK(isa_ranges_overlap(0x225, 0x225, 0x220, 0x22F));
+    CHECK(!isa_ranges_overlap(0x220, 0x22F, 0x230, 0x23F));
+    CHECK(!isa_ranges_overlap(0x230, 0x23F, 0x220, 0x22F));
+
+    CHECK(isa_range_in_list(0x3F4, 0x3F7, ranges, 2));
+    CHECK(isa_range_in_list(0x210, 0x220, ranges, 2));
+    CHECK(!isa_range_in_list(0x3F7, 0x3FF, ranges, 2));
+    CHECK(!isa_range_in_list(0x220, 0x22F, ranges, 0));
+}
+
+static void test_isa_decode(void)
+{
+    CHECK(same(isa_floppy_drive_name(4), "1.44 MB 3.5\""));
+    CHECK(same(isa_floppy_drive_name(2), "1.2 MB 5.25\""));
+    CHECK(same(isa_floppy_drive_name(5), "2.88 MB 3.5\""));
+    CHECK(same(isa_floppy_drive_name(6), "2.88 MB 3.5\""));
+    CHECK(isa_floppy_drive_name(0) == NULL);
+    CHECK(isa_floppy_drive_name(7) == NULL);
+    CHECK(isa_floppy_drive_name(15) == NULL);
+    CHECK(same(isa_floppy_controller_name(0x90), "82077AA"));
+    CHECK(same(isa_floppy_controller_name(0x80), "NEC 765"));
+    CHECK(isa_floppy_controller_name(0x81) == NULL);
+
+    CHECK(same(isa_sound_blaster_name(1, 5), "Sound Blaster 1.x"));
+    CHECK(same(isa_sound_blaster_name(2, 0), "Sound Blaster 2.0"));
+    CHECK(same(isa_sound_blaster_name(2, 1), "Sound Blaster 2.01"));
+    CHECK(same(isa_sound_blaster_name(3, 0), "Sound Blaster Pro"));
+    CHECK(same(isa_sound_blaster_name(3, 2), "Sound Blaster Pro 2"));
+    CHECK(same(isa_sound_blaster_name(4, 5), "Sound Blaster 16"));
+    CHECK(same(isa_sound_blaster_name(0, 0), "Sound Blaster compatible"));
+
+    struct isa_equipment equipment;
+
+    // QEMU's: 1 floppy drive, FPU, PS/2 mouse, 80x25 color, 1 serial and 1
+    // parallel port
+    isa_decode_equipment(0x4227, &equipment);
+    CHECK(equipment.floppy_drives == 1 && equipment.fpu && equipment.ps2_mouse && equipment.video == 2);
+    CHECK(equipment.serial_ports == 1 && equipment.parallel_ports == 1);
+    // Bits 7-6 count the drives only when bit 0 is set
+    isa_decode_equipment(0x00C0, &equipment);
+    CHECK(equipment.floppy_drives == 0 && !equipment.fpu && !equipment.ps2_mouse);
+    isa_decode_equipment(0xCE71, &equipment);
+    CHECK(equipment.floppy_drives == 2 && equipment.video == 3);
+    CHECK(equipment.serial_ports == 7 && equipment.parallel_ports == 3);
+}
+
+// The initiation key of the Plug and Play ISA Specification
+static const uint8_t isa_spec_key[ISAPNP_KEY_LENGTH] = {
+    0x6A, 0xB5, 0xDA, 0xED, 0xF6, 0xFB, 0x7D, 0xBE, 0xDF, 0x6F, 0x37, 0x1B, 0x0D, 0x86, 0xC3, 0x61,
+    0xB0, 0x58, 0x2C, 0x16, 0x8B, 0x45, 0xA2, 0xD1, 0xE8, 0x74, 0x3A, 0x9D, 0xCE, 0xE7, 0x73, 0x39
+};
+
+static void test_isapnp_lfsr(void)
+{
+    uint8_t key[ISAPNP_KEY_LENGTH];
+    int matches = 1;
+
+    isapnp_initiation_key(key);
+
+    for (int i = 0; i < ISAPNP_KEY_LENGTH; i++)
+    {
+        matches = matches && key[i] == isa_spec_key[i];
+    }
+
+    CHECK(matches);
+
+    CHECK(isapnp_lfsr_step(0x6A, 0) == 0xB5);
+    CHECK(isapnp_lfsr_step(0x6A, 1) == 0x35);
+    CHECK(isapnp_lfsr_step(0x01, 0) == 0x80);
+    CHECK(isapnp_lfsr_step(0x03, 0) == 0x01);
+
+    // CTL0045, serial number 0x12345678
+    static const uint8_t creative[8] = { 0x0E, 0x8C, 0x00, 0x45, 0x78, 0x56, 0x34, 0x12 };
+    static const uint8_t zero[8] = { 0 };
+    static const uint8_t pnp0a03[8] = { 0x41, 0xD0, 0x0A, 0x03, 0xFF, 0xFF, 0xFF, 0xFF };
+
+    CHECK(isapnp_checksum(creative) == 0x4E);
+    CHECK(isapnp_checksum(zero) == 0xB5);
+    CHECK(isapnp_checksum(pnp0a03) == 0x23);
+}
+
+static void test_isapnp_decode_id(void)
+{
+    static const uint8_t pnp0a03[4] = { 0x41, 0xD0, 0x0A, 0x03 };
+    static const uint8_t ctl0045[4] = { 0x0E, 0x8C, 0x00, 0x45 };
+    static const uint8_t zero[4] = { 0, 0, 0, 0 };
+    static const uint8_t last[4] = { 0x6B, 0x5A, 0xFF, 0xEE };     // "ZZZ", the last letters
+    char text[ISAPNP_ID_SIZE];
+
+    isapnp_decode_id(pnp0a03, text);
+    CHECK(same(text, "PNP0A03"));
+    isapnp_decode_id(ctl0045, text);
+    CHECK(same(text, "CTL0045"));
+    isapnp_decode_id(zero, text);
+    CHECK(same(text, "???0000"));
+    isapnp_decode_id(last, text);
+    CHECK(same(text, "ZZZFFEE"));
+}
+
+// The resource data of a made-up card: the card's name, then two logical
+// devices, the first with a name, a compatible ID and its possible
+// resources, and the end tag with its checksum
+static const uint8_t isa_test_resources[] = {
+    0x0A, 0x10, 0x01,                                   // PnP version 1.0, vendor version 1
+    0x82, 0x14, 0x00,                                   // ANSI name, 20 bytes
+    'C', 'r', 'e', 'a', 't', 'i', 'v', 'e', ' ', 'S', 'B', '1', '6', ' ', 'P', 'n', 'P', ' ', ' ', ' ',
+    0x15, 0x0E, 0x8C, 0x00, 0x31, 0x00,                 // Logical device CTL0031, flags
+    0x82, 0x05, 0x00, 'A', 'u', 'd', 'i', 'o',          // Its name
+    0x1C, 0x41, 0xD0, 0xB0, 0x03,                       // Compatible ID PNPB003
+    0x1C, 0x41, 0xD0, 0xB0, 0x04,                       // A second one, not kept
+    0x31, 0x00,                                         // Start dependent function
+    0x22, 0x20, 0x00,                                   // IRQ 5
+    0x2A, 0x02, 0x08,                                   // DMA 1
+    0x47, 0x01, 0x20, 0x02, 0x80, 0x02, 0x20, 0x10,     // I/O 0x220-0x280
+    0x38,                                               // End dependent functions
+    0x15, 0x0E, 0x8C, 0x70, 0x01, 0x00,                 // Logical device CTL7001
+    0x1C, 0x41, 0xD0, 0xB0, 0x2F,                       // Compatible ID PNPB02F
+    0x4B, 0x00, 0x02, 0x08,                             // Fixed I/O 0x200, 8 ports
+    0x82, 0x04, 0x00, 'G', 'a', 'm', 'e',               // Its name
+    0x79, 0x00                                          // End tag, checksum set below
+};
+
+// Makes the checksum of the end tag of a copy of the data right
+static void set_resource_checksum(uint8_t * data, uint32_t length)
+{
+    uint8_t sum = 0;
+
+    for (uint32_t i = 0; i + 1 < length; i++)
+    {
+        sum = (uint8_t) (sum + data[i]);
+    }
+
+    data[length - 1] = (uint8_t) (0x100 - sum);
+}
+
+static void parse_test_resources(const uint8_t * data, uint32_t length, struct isapnp_card * card)
+{
+    card->resource_problems = 0;
+    isapnp_parse_resources(data, length, card);
+}
+
+static void test_isapnp_parse(void)
+{
+    static struct isapnp_card card;
+    uint8_t data[sizeof(isa_test_resources)];
+    uint32_t length = sizeof(isa_test_resources);
+
+    for (uint32_t i = 0; i < length; i++)
+    {
+        data[i] = isa_test_resources[i];
+    }
+
+    set_resource_checksum(data, length);
+    parse_test_resources(data, length, &card);
+    CHECK(card.resource_problems == 0);
+    CHECK(card.pnp_version == 0x10);
+    CHECK(same(card.name, "Creative SB16 PnP"));   // Without the spaces at the end
+    CHECK(card.device_count == 2);
+    CHECK(same(card.devices[0].id, "CTL0031"));
+    CHECK(same(card.devices[0].name, "Audio"));
+    CHECK(same(card.devices[0].compatible_id, "PNPB003"));
+    CHECK(same(card.devices[1].id, "CTL7001"));
+    CHECK(same(card.devices[1].name, "Game"));
+    CHECK(same(card.devices[1].compatible_id, "PNPB02F"));
+    CHECK(!card.devices[0].active && card.devices[0].dma[0] == ISAPNP_NO_DMA && card.devices[0].io[0] == 0);
+
+    // A checksum of 0 means that there is none
+    data[length - 1] = 0;
+    parse_test_resources(data, length, &card);
+    CHECK(card.resource_problems == 0);
+    data[length - 1] = 0x55;
+    parse_test_resources(data, length, &card);
+    CHECK(card.resource_problems == ISAPNP_RESOURCE_BAD_CHECKSUM && card.device_count == 2);
+    set_resource_checksum(data, length);
+
+    // Cut before the end tag: what was read is kept
+    parse_test_resources(data, length - 2, &card);
+    CHECK(card.resource_problems == ISAPNP_RESOURCE_NO_END && card.device_count == 2);
+    CHECK(same(card.devices[1].name, "Game"));
+    // Cut in the middle of a tag
+    parse_test_resources(data, 36, &card);
+    CHECK(card.resource_problems == ISAPNP_RESOURCE_BAD_LENGTH && card.device_count == 1);
+    CHECK(same(card.devices[0].id, "CTL0031") && card.devices[0].name[0] == '\0');
+    // Cut in the header of a large tag
+    parse_test_resources(data, 5, &card);
+    CHECK(card.resource_problems == ISAPNP_RESOURCE_BAD_LENGTH && card.name[0] == '\0');
+    parse_test_resources(data, 0, &card);
+    CHECK(card.resource_problems == ISAPNP_RESOURCE_NO_END && card.device_count == 0);
+
+    // A name with a character that cannot be printed, a NUL and more
+    static const uint8_t odd_name[] = { 0x82, 0x07, 0x00, 'A', 0x01, 'B', '\0', 'C', 'D', 'E', 0x78 };
+    parse_test_resources(odd_name, sizeof(odd_name), &card);
+    CHECK(same(card.name, "A?B") && card.resource_problems == 0);
+
+    // A name longer than the field is cut
+    uint8_t long_name[3 + 100 + 1];
+    long_name[0] = 0x82;
+    long_name[1] = 100;
+    long_name[2] = 0;
+    for (int i = 0; i < 100; i++)
+    {
+        long_name[3 + i] = (uint8_t) ('a' + i % 26);
+    }
+    long_name[103] = 0x78;
+    parse_test_resources(long_name, sizeof(long_name), &card);
+    CHECK(strlen(card.name) == ISAPNP_NAME_SIZE - 1 && card.name[0] == 'a' && card.name[26] == 'a');
+
+    // More logical devices than are kept; the names of the others are not
+    // given to the last kept one
+    uint8_t many[10 * 6 + 8 + 2];
+    uint32_t position = 0;
+    for (int i = 0; i < 10; i++)
+    {
+        many[position++] = 0x15;
+        many[position++] = 0x41;
+        many[position++] = 0xD0;
+        many[position++] = 0x00;
+        many[position++] = (uint8_t) i;
+        many[position++] = 0x00;
+    }
+    many[position++] = 0x82;
+    many[position++] = 0x05;
+    many[position++] = 0x00;
+    many[position++] = 'L';
+    many[position++] = 'a';
+    many[position++] = 's';
+    many[position++] = 't';
+    many[position++] = '!';
+    many[position++] = 0x79;
+    many[position++] = 0x00;
+    parse_test_resources(many, position, &card);
+    CHECK(card.device_count == ISAPNP_MAX_DEVICES && card.resource_problems == ISAPNP_RESOURCE_TOO_MANY);
+    CHECK(same(card.devices[7].id, "PNP0007") && card.devices[7].name[0] == '\0');
+
+    // A name after the first logical device is that device's, not the card's
+    static const uint8_t device_name[] = { 0x15, 0x41, 0xD0, 0x05, 0x01, 0x00, 0x82, 0x02, 0x00, 'X', 'Y', 0x78 };
+    parse_test_resources(device_name, sizeof(device_name), &card);
+    CHECK(card.name[0] == '\0' && same(card.devices[0].name, "XY") && same(card.devices[0].id, "PNP0501"));
+}
+
+static void test_isapnp_read_ports(void)
+{
+    uint16_t ports[ISAPNP_MAX_READ_PORTS];
+    struct isa_port_range game_port[1] = { { 0x200, 0x207 } };
+    struct isa_port_range everything[1] = { { 0x200, 0x3FF } };
+    struct isa_port_range single[1] = { { 0x200, 0x200 } };
+
+    CHECK(isapnp_choose_read_ports(NULL, 0, ports, ISAPNP_MAX_READ_PORTS) == 4);
+    CHECK(ports[0] == 0x203 && ports[1] == 0x243 && ports[2] == 0x283 && ports[3] == 0x2C3);
+
+    CHECK(isapnp_choose_read_ports(game_port, 1, ports, 2) == 2);
+    CHECK(ports[0] == 0x20B && ports[1] == 0x24B);
+
+    // The cards answer at the whole block of 4 ports, 0x200-0x203
+    CHECK(isapnp_choose_read_ports(single, 1, ports, 1) == 1 && ports[0] == 0x207);
+    CHECK(isapnp_choose_read_ports(everything, 1, ports, ISAPNP_MAX_READ_PORTS) == 0);
+
+    // Every read port has bits 1-0 set and is in the range
+    struct isa_port_range many[3] = { { 0x200, 0x2F0 }, { 0x300, 0x3EF }, { 0x3F8, 0x3FB } };
+    uint8_t count = isapnp_choose_read_ports(many, 3, ports, ISAPNP_MAX_READ_PORTS);
+    CHECK(count == 2 && ports[0] == 0x2F7 && ports[1] == 0x3F3);
+}
+
+// A simulated ISA bus with Plug and Play cards that follow the states of
+// the specification, for isapnp_scan()
+
+#define SIM_WAIT_FOR_KEY  0
+#define SIM_SLEEP         1
+#define SIM_ISOLATION     2
+#define SIM_CONFIG        3
+
+#define SIM_MAX_CARDS     10
+
+struct sim_card
+{
+    uint8_t serial_id[ISAPNP_SERIAL_ID_LENGTH];
+    const uint8_t * resources;
+    uint32_t resource_length;
+    uint8_t registers[ISAPNP_MAX_DEVICES][256];     // The registers of the logical devices
+    int state;
+    uint8_t csn;
+    int key_position;
+    int bit;                // The bit of the serial identifier in the isolation
+    uint32_t pointer;       // Into the serial identifier and the resource data
+    uint8_t logical_device;
+    int slowness;           // Status reads that say "not ready" before each byte
+    int waited;
+    int never_ready;
+};
+
+struct sim_bus
+{
+    struct sim_card cards[SIM_MAX_CARDS];
+    int card_count;
+    uint8_t address;
+    uint16_t read_port;
+    int pair_second;        // The next isolation read is the second of a pair
+    int driven;             // A card drove the first read of the pair
+    uint16_t conflict_port; // A device that always answers conflict_value
+    uint8_t conflict_value;
+    uint16_t noise_port;    // A device that answers 0 after noise_after reads
+    int noise_after;
+    int noise_reads;
+    int forbidden_writes;   // Writes that would change a configuration
+    int keys;
+    uint32_t delay;
+};
+
+static uint8_t sim_checksum(const uint8_t id[8])
+{
+    uint8_t value = 0x6A;
+
+    for (int i = 0; i < 64; i++)
+    {
+        int bit = (id[i >> 3] >> (i & 7)) & 1;
+        int feedback = (value & 1) ^ ((value >> 1) & 1) ^ bit;
+
+        value = (uint8_t) ((value >> 1) | (feedback << 7));
+    }
+
+    return value;
+}
+
+static void sim_init(struct sim_bus * bus)
+{
+    uint8_t * bytes = (uint8_t *) bus;
+
+    for (size_t i = 0; i < sizeof(*bus); i++)
+    {
+        bytes[i] = 0;
+    }
+}
+
+static struct sim_card * sim_add_card(struct sim_bus * bus, const uint8_t vendor[4], uint32_t serial,
+                                      const uint8_t * resources, uint32_t length)
+{
+    struct sim_card * card = &bus->cards[bus->card_count++];
+
+    for (int i = 0; i < 4; i++)
+    {
+        card->serial_id[i] = vendor[i];
+        card->serial_id[4 + i] = (uint8_t) (serial >> (8 * i));
+    }
+
+    card->serial_id[8] = sim_checksum(card->serial_id);
+    card->resources = resources;
+    card->resource_length = length;
+    card->state = SIM_WAIT_FOR_KEY;
+
+    for (int device = 0; device < ISAPNP_MAX_DEVICES; device++)
+    {
+        card->registers[device][0x74] = 4;
+        card->registers[device][0x75] = 4;
+    }
+
+    return card;
+}
+
+static int sim_card_bit(struct sim_card * card)
+{
+    return (card->serial_id[card->bit / 8] >> (card->bit % 8)) & 1;
+}
+
+static void sim_write_data(struct sim_bus * bus, uint8_t value)
+{
+    uint8_t reg = bus->address;
+
+    if (reg >= 0x30 || (reg == ISAPNP_REG_CONFIG_CONTROL && (value & ISAPNP_CONTROL_RESET)))
+    {
+        bus->forbidden_writes++;
+        return;
+    }
+
+    for (int i = 0; i < bus->card_count; i++)
+    {
+        struct sim_card * card = &bus->cards[i];
+
+        if (card->state == SIM_WAIT_FOR_KEY)
+        {
+            continue;
+        }
+
+        switch (reg)
+        {
+            case ISAPNP_REG_SET_READ_PORT:
+                if (card->state == SIM_ISOLATION)
+                {
+                    bus->read_port = (uint16_t) ((value << 2) | 3);
+                }
+                break;
+            case ISAPNP_REG_CONFIG_CONTROL:
+                if (value & ISAPNP_CONTROL_RESET_CSN)
+                {
+                    card->csn = 0;
+                }
+                if (value & ISAPNP_CONTROL_WAIT_FOR_KEY)
+                {
+                    card->state = SIM_WAIT_FOR_KEY;
+                }
+                break;
+            case ISAPNP_REG_WAKE:
+                if (value == card->csn)
+                {
+                    card->state = (card->csn == 0) ? SIM_ISOLATION : SIM_CONFIG;
+                    card->bit = 0;
+                    card->pointer = 0;
+                }
+                else
+                {
+                    card->state = SIM_SLEEP;
+                }
+                break;
+            case ISAPNP_REG_CSN:
+                if (card->state == SIM_ISOLATION && card->bit == 72)
+                {
+                    card->csn = value;
+                    card->state = SIM_CONFIG;
+                }
+                break;
+            case ISAPNP_REG_LOGICAL_DEVICE:
+                if (card->state == SIM_CONFIG)
+                {
+                    card->logical_device = value;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+static void sim_out(void * context, uint16_t port, uint8_t value)
+{
+    struct sim_bus * bus = context;
+
+    if (port == ISAPNP_ADDRESS_PORT)
+    {
+        bus->address = value;
+
+        if (value == ISAPNP_REG_ISOLATION)
+        {
+            bus->pair_second = 0;
+        }
+
+        // The cards in Wait for Key look for the initiation key
+        for (int i = 0; i < bus->card_count; i++)
+        {
+            struct sim_card * card = &bus->cards[i];
+
+            if (card->state != SIM_WAIT_FOR_KEY)
+            {
+                continue;
+            }
+
+            if (value == isa_spec_key[card->key_position])
+            {
+                card->key_position++;
+            }
+            else
+            {
+                card->key_position = (value == isa_spec_key[0]) ? 1 : 0;
+            }
+
+            if (card->key_position == ISAPNP_KEY_LENGTH)
+            {
+                card->key_position = 0;
+                card->state = SIM_SLEEP;
+                bus->keys++;
+            }
+        }
+    }
+    else if (port == ISAPNP_WRITE_DATA_PORT)
+    {
+        sim_write_data(bus, value);
+    }
+}
+
+static uint8_t sim_isolation_read(struct sim_bus * bus)
+{
+    if (!bus->pair_second)
+    {
+        bus->pair_second = 1;
+        bus->driven = 0;
+
+        for (int i = 0; i < bus->card_count; i++)
+        {
+            struct sim_card * card = &bus->cards[i];
+
+            if (card->state == SIM_ISOLATION && card->bit < 72 && sim_card_bit(card))
+            {
+                bus->driven = 1;
+            }
+        }
+
+        return bus->driven ? 0x55 : 0xFF;
+    }
+
+    bus->pair_second = 0;
+
+    // The cards with a 0 that saw another card drive the bus go to Sleep
+    for (int i = 0; i < bus->card_count; i++)
+    {
+        struct sim_card * card = &bus->cards[i];
+
+        if (card->state == SIM_ISOLATION && card->bit < 72)
+        {
+            if (bus->driven && !sim_card_bit(card))
+            {
+                card->state = SIM_SLEEP;
+            }
+            else
+            {
+                card->bit++;
+            }
+        }
+    }
+
+    return bus->driven ? 0xAA : 0xFF;
+}
+
+static uint8_t sim_in(void * context, uint16_t port)
+{
+    struct sim_bus * bus = context;
+
+    if (port == bus->conflict_port && port != 0)
+    {
+        return bus->conflict_value;
+    }
+
+    if (port == bus->noise_port && port != 0)
+    {
+        return (bus->noise_reads++ < bus->noise_after) ? 0xFF : 0x00;
+    }
+
+    if (port != bus->read_port || port == 0)
+    {
+        return 0xFF;
+    }
+
+    if (bus->address == ISAPNP_REG_ISOLATION)
+    {
+        return sim_isolation_read(bus);
+    }
+
+    for (int i = 0; i < bus->card_count; i++)
+    {
+        struct sim_card * card = &bus->cards[i];
+
+        if (card->state != SIM_CONFIG)
+        {
+            continue;
+        }
+
+        switch (bus->address)
+        {
+            case ISAPNP_REG_STATUS:
+                if (card->never_ready || card->waited < card->slowness)
+                {
+                    card->waited++;
+                    return 0x00;
+                }
+                return 0x01;
+            case ISAPNP_REG_RESOURCE_DATA:
+            {
+                uint32_t pointer = card->pointer++;
+
+                card->waited = 0;
+
+                if (pointer < ISAPNP_SERIAL_ID_LENGTH)
+                {
+                    return card->serial_id[pointer];
+                }
+
+                pointer -= ISAPNP_SERIAL_ID_LENGTH;
+                return (pointer < card->resource_length) ? card->resources[pointer] : 0x00;
+            }
+            case ISAPNP_REG_CSN:
+                return card->csn;
+            case ISAPNP_REG_LOGICAL_DEVICE:
+                return card->logical_device;
+            default:
+                if (bus->address >= 0x30 && card->logical_device < ISAPNP_MAX_DEVICES)
+                {
+                    return card->registers[card->logical_device][bus->address];
+                }
+                return 0xFF;
+        }
+    }
+
+    return 0xFF;
+}
+
+static void sim_delay(void * context, uint32_t microseconds)
+{
+    struct sim_bus * bus = context;
+
+    bus->delay += microseconds;
+}
+
+static int sim_all_waiting_for_key(struct sim_bus * bus)
+{
+    for (int i = 0; i < bus->card_count; i++)
+    {
+        if (bus->cards[i].state != SIM_WAIT_FOR_KEY)
+        {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+// The scan result is large, so it is kept out of the stack
+static struct isapnp_result sim_result;
+static uint8_t sim_buffer[ISAPNP_RESOURCE_MAX];
+
+static void sim_scan(struct sim_bus * bus, const struct isa_port_range * used, uint32_t used_count, uint32_t size)
+{
+    struct isapnp_bus pnp_bus = { sim_out, sim_in, sim_delay, bus };
+
+    isapnp_scan(&pnp_bus, used, used_count, sim_buffer, size, &sim_result);
+}
+
+// Returns the card of the result with the serial number, or NULL
+static struct isapnp_card * sim_find(uint32_t serial)
+{
+    for (int i = 0; i < sim_result.card_count; i++)
+    {
+        if (sim_result.cards[i].serial_number == serial)
+        {
+            return &sim_result.cards[i];
+        }
+    }
+
+    return NULL;
+}
+
+static const uint8_t sim_creative[4] = { 0x0E, 0x8C, 0x00, 0x45 };     // CTL0045
+static const uint8_t sim_pnp0600[4] = { 0x41, 0xD0, 0x06, 0x00 };      // PNP0600
+static const uint8_t sim_other[4] = { 0x11, 0x22, 0x33, 0x44 };
+
+static void test_isapnp_scan_no_cards(void)
+{
+    static struct sim_bus bus;
+    struct isa_port_range game_port[1] = { { 0x200, 0x207 } };
+
+    sim_init(&bus);
+    sim_scan(&bus, game_port, 1, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_NO_CARDS);
+    CHECK(sim_result.card_count == 0 && sim_result.read_port == 0x20B);
+    CHECK(sim_result.ports_tried == 1 && sim_result.ports_skipped == 0 && sim_result.checksum_errors == 0);
+    // One isolation: 1 ms, then 72 pairs 250 us apart
+    CHECK(bus.delay == 1000 + 72 * 250);
+    CHECK(bus.forbidden_writes == 0);
+
+    // No free read port: the key is not even sent
+    struct isa_port_range everything[1] = { { 0x000, 0xFFFF } };
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 1, isa_test_resources, sizeof(isa_test_resources));
+    sim_scan(&bus, everything, 1, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_NO_READ_PORT && sim_result.ports_tried == 0);
+    CHECK(bus.keys == 0 && bus.delay == 0 && sim_all_waiting_for_key(&bus));
+
+    // Something answers at every read port
+    sim_init(&bus);
+    bus.conflict_port = 0x203;
+    bus.conflict_value = 0x00;
+    struct isa_port_range most[1] = { { 0x204, 0x3FF } };
+    sim_scan(&bus, most, 1, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_NO_READ_PORT && sim_result.ports_skipped == 1);
+}
+
+static void test_isapnp_scan_one_card(void)
+{
+    static struct sim_bus bus;
+    uint8_t resources[sizeof(isa_test_resources)];
+
+    for (uint32_t i = 0; i < sizeof(resources); i++)
+    {
+        resources[i] = isa_test_resources[i];
+    }
+
+    set_resource_checksum(resources, sizeof(resources));
+    sim_init(&bus);
+
+    struct sim_card * sim_card = sim_add_card(&bus, sim_creative, 0x12345678, resources, sizeof(resources));
+
+    // The BIOS gave it CSN 5 and set up both logical devices; the second
+    // is not active
+    sim_card->csn = 5;
+    sim_card->registers[0][0x30] = 0x01;
+    sim_card->registers[0][0x60] = 0x02;
+    sim_card->registers[0][0x61] = 0x20;
+    sim_card->registers[0][0x62] = 0x03;
+    sim_card->registers[0][0x63] = 0x30;
+    sim_card->registers[0][0x64] = 0x03;
+    sim_card->registers[0][0x65] = 0x88;
+    sim_card->registers[0][0x70] = 0x05;
+    sim_card->registers[0][0x71] = 0x02;
+    sim_card->registers[0][0x74] = 0x01;
+    sim_card->registers[0][0x75] = 0x05;
+    sim_card->registers[1][0x60] = 0x02;
+    sim_card->registers[1][0x61] = 0x00;
+
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_CARDS && sim_result.card_count == 1);
+    CHECK(sim_result.read_port == 0x203 && sim_result.ports_tried == 1 && sim_result.checksum_errors == 0);
+    CHECK(!sim_result.more_cards);
+
+    struct isapnp_card * card = &sim_result.cards[0];
+
+    CHECK(card->csn == 1 && sim_card->csn == 1);    // Numbered again from 1
+    CHECK(same(card->vendor_id, "CTL0045") && card->serial_number == 0x12345678);
+    CHECK(card->serial_id[8] == 0x4E);
+    CHECK(card->resource_problems == 0 && card->resource_length == sizeof(resources));
+    CHECK(same(card->name, "Creative SB16 PnP") && card->pnp_version == 0x10);
+    CHECK(card->device_count == 2);
+
+    struct isapnp_device * audio = &card->devices[0];
+    struct isapnp_device * game = &card->devices[1];
+
+    CHECK(same(audio->id, "CTL0031") && same(audio->name, "Audio") && audio->active);
+    CHECK(audio->io[0] == 0x220 && audio->io[1] == 0x330 && audio->io[2] == 0x388 && audio->io[3] == 0);
+    CHECK(audio->irq[0] == 5 && audio->irq[1] == 0);
+    CHECK(audio->dma[0] == 1 && audio->dma[1] == 5);
+    CHECK(same(game->id, "CTL7001") && !game->active && game->io[0] == 0x200);
+    CHECK(game->dma[0] == ISAPNP_NO_DMA && game->irq[0] == 0);
+
+    // Only read, and the cards are back in Wait for Key
+    CHECK(bus.forbidden_writes == 0 && bus.keys == 1 && sim_all_waiting_for_key(&bus));
+    CHECK(sim_card->registers[0][0x30] == 0x01 && sim_card->registers[1][0x30] == 0x00);
+}
+
+static void test_isapnp_scan_cards(void)
+{
+    static struct sim_bus bus;
+    static const uint8_t short_resources[] = { 0x15, 0x41, 0xD0, 0x06, 0x00, 0x00, 0x79, 0x00 };
+
+    // Three cards; two of the same kind differ only in the serial number
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 0x00000001, isa_test_resources, sizeof(isa_test_resources));
+    sim_add_card(&bus, sim_creative, 0x80000000, isa_test_resources, sizeof(isa_test_resources));
+    sim_add_card(&bus, sim_pnp0600, 0xFFFFFFFF, short_resources, sizeof(short_resources));
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_CARDS && sim_result.card_count == 3);
+    CHECK(sim_result.checksum_errors == 0 && bus.forbidden_writes == 0 && sim_all_waiting_for_key(&bus));
+
+    int csns_seen = 0;
+
+    for (int i = 0; i < 3; i++)
+    {
+        struct isapnp_card * card = &sim_result.cards[i];
+
+        CHECK(card->csn == i + 1);
+        csns_seen |= 1 << card->csn;
+    }
+
+    CHECK(csns_seen == 0x0E);
+
+    struct isapnp_card * first = sim_find(0x00000001);
+    struct isapnp_card * second = sim_find(0x80000000);
+    struct isapnp_card * third = sim_find(0xFFFFFFFF);
+
+    CHECK(first != NULL && second != NULL && third != NULL);
+
+    if (first != NULL && second != NULL && third != NULL)
+    {
+        CHECK(same(first->vendor_id, "CTL0045") && same(second->vendor_id, "CTL0045"));
+        CHECK(same(third->vendor_id, "PNP0600") && third->device_count == 1);
+        CHECK(same(third->devices[0].id, "PNP0600") && third->name[0] == '\0');
+        // The checksum of the resource data of the test is 0: no checksum
+        CHECK(first->resource_problems == 0 && third->resource_problems == 0);
+        CHECK(first->device_count == 2 && second->device_count == 2);
+
+        // Each card has the CSN of its result
+        for (int i = 0; i < 3; i++)
+        {
+            struct isapnp_card * card = sim_find((uint32_t) bus.cards[i].serial_id[4]
+                                                 | ((uint32_t) bus.cards[i].serial_id[7] << 24)
+                                                 | ((uint32_t) bus.cards[i].serial_id[5] << 8)
+                                                 | ((uint32_t) bus.cards[i].serial_id[6] << 16));
+
+            CHECK(card != NULL && card->csn == bus.cards[i].csn);
+        }
+    }
+
+    // More cards than are kept
+    sim_init(&bus);
+    for (uint32_t i = 0; i < ISAPNP_MAX_CARDS + 1; i++)
+    {
+        sim_add_card(&bus, sim_other, 100 + i, short_resources, sizeof(short_resources));
+    }
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.card_count == ISAPNP_MAX_CARDS && sim_result.more_cards);
+    CHECK(sim_result.status == ISAPNP_STATUS_CARDS && sim_all_waiting_for_key(&bus));
+}
+
+static void test_isapnp_scan_problems(void)
+{
+    static struct sim_bus bus;
+    static const uint8_t short_resources[] = { 0x15, 0x41, 0xD0, 0x06, 0x00, 0x00, 0x79, 0x00 };
+
+    // A card with a bad checksum, alone: every read port is tried
+    sim_init(&bus);
+    sim_add_card(&bus, sim_other, 7, short_resources, sizeof(short_resources))->serial_id[8] ^= 0x01;
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_BAD_CHECKSUM && sim_result.card_count == 0);
+    CHECK(sim_result.ports_tried == ISAPNP_MAX_READ_PORTS && sim_result.checksum_errors == ISAPNP_MAX_READ_PORTS);
+    CHECK(bus.keys == ISAPNP_MAX_READ_PORTS && sim_all_waiting_for_key(&bus) && bus.forbidden_writes == 0);
+
+    // A good card that wins the first isolation (bit 0 is 1 only in its
+    // ID), and one with a bad checksum after it: the good one is kept
+    sim_init(&bus);
+    static const uint8_t wins[4] = { 0x01, 0x00, 0x00, 0x00 };
+    static const uint8_t loses[4] = { 0x00, 0x00, 0x00, 0x00 };
+    sim_add_card(&bus, loses, 2, short_resources, sizeof(short_resources))->serial_id[8] ^= 0x80;
+    sim_add_card(&bus, wins, 1, short_resources, sizeof(short_resources));
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_CARDS && sim_result.card_count == 1);
+    CHECK(sim_result.checksum_errors == 1 && sim_result.ports_tried == 1);
+    CHECK(sim_result.cards[0].serial_number == 1 && sim_all_waiting_for_key(&bus));
+
+    // Something answers at the first read port before the isolation: it is
+    // skipped
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 3, short_resources, sizeof(short_resources));
+    bus.conflict_port = 0x203;
+    bus.conflict_value = 0x00;
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_CARDS && sim_result.card_count == 1);
+    CHECK(sim_result.ports_skipped == 1 && sim_result.read_port == 0x243 && sim_result.ports_tried == 1);
+
+    // Something that answers only once the isolation runs: the noise is a
+    // bad checksum, and the next read port is used
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 4, short_resources, sizeof(short_resources));
+    bus.noise_port = 0x203;
+    bus.noise_after = 4;
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.status == ISAPNP_STATUS_CARDS && sim_result.card_count == 1);
+    CHECK(sim_result.ports_tried == 2 && sim_result.checksum_errors == 1 && sim_result.read_port == 0x243);
+    CHECK(sim_result.cards[0].serial_number == 4 && sim_all_waiting_for_key(&bus));
+
+    // A slow card is waited for; one that is never ready is given up
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 5, short_resources, sizeof(short_resources))->slowness = 3;
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.card_count == 1 && sim_result.cards[0].resource_problems == 0);
+    CHECK(sim_result.cards[0].device_count == 1);
+
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 6, short_resources, sizeof(short_resources))->never_ready = 1;
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.card_count == 1 && sim_result.cards[0].resource_problems & ISAPNP_RESOURCE_TIMEOUT);
+    CHECK(sim_result.cards[0].device_count == 0 && sim_all_waiting_for_key(&bus));
+    CHECK(bus.delay < 1000000);     // The wait is bounded
+
+    // Resource data longer than the buffer
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 7, isa_test_resources, sizeof(isa_test_resources));
+    sim_scan(&bus, NULL, 0, 16);
+    CHECK(sim_result.card_count == 1 && sim_result.cards[0].resource_length == 16);
+    CHECK(sim_result.cards[0].resource_problems == (ISAPNP_RESOURCE_TOO_LONG | ISAPNP_RESOURCE_BAD_LENGTH));
+    CHECK(same(sim_result.cards[0].name, "") && sim_all_waiting_for_key(&bus));
+
+    // Resource data without an end tag: reading stops at the buffer's end
+    static const uint8_t endless[4] = { 0x0A, 0x10, 0x00, 0x00 };
+    sim_init(&bus);
+    sim_add_card(&bus, sim_creative, 8, endless, sizeof(endless));
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.card_count == 1 && sim_result.cards[0].resource_length == sizeof(sim_buffer));
+    CHECK(sim_result.cards[0].resource_problems & ISAPNP_RESOURCE_TOO_LONG);
+}
+
+static void test_cpu_speed(void)
+{
+    CHECK(cpu_divide_64(0, 7) == 0);
+    CHECK(cpu_divide_64(100, 7) == 14);
+    CHECK(cpu_divide_64((uint64_t) 1 << 40, 3) == ((uint64_t) 1 << 40) / 3);
+    CHECK(cpu_divide_64(0xFFFFFFFFFFFFFFFFULL, 1) == 0xFFFFFFFFFFFFFFFFULL);
+    CHECK(cpu_divide_64(0xFFFFFFFFFFFFFFFFULL, 0xFFFFFFFF) == 0x100000001ULL);
+    CHECK(cpu_divide_64(1000000007ULL * 123456789ULL + 5, 123456789) == 1000000007ULL);
+
+    // 1193182 cycles in a second of PIT clocks: 1193 kHz
+    CHECK(cpu_speed_khz(1193182, 1193182) == 1193);
+    // A 33 MHz CPU during 0x2000 PIT clocks
+    uint32_t khz = cpu_speed_khz(226563, 0x2000);
+    CHECK(khz >= 32999 && khz <= 33001);
+    // A 2.6 GHz CPU during 0x8000 PIT clocks
+    khz = cpu_speed_khz(71403000, 0x8000);
+    CHECK(khz >= 2599000 && khz <= 2601000);
+    CHECK(cpu_speed_khz(1000, 0) == 0);
+    CHECK(cpu_speed_khz((uint64_t) 1 << 40, 1) == 0xFFFFFFFF);
+
+    CHECK(cpu_timing_loop(3) == CPU_LOOP_DIVIDE);
+    CHECK(cpu_timing_loop(4) == CPU_LOOP_ADD);
+    CHECK(cpu_timing_loop(6) == CPU_LOOP_ADD);
+    CHECK(cpu_timing_loop_cycles(CPU_LOOP_DIVIDE, 3) == 16 * 38 + 11);
+    CHECK(cpu_timing_loop_cycles(CPU_LOOP_ADD, 4) == 64 + 4);
+    CHECK(cpu_timing_loop_cycles(CPU_LOOP_ADD, 5) == 64 + 1);
+    CHECK(cpu_timing_loop_cycles(CPU_LOOP_ADD, 15) == 64 + 1);
+}
+
+static int bar_is(struct pci_bar * bar, uint8_t kind, uint64_t base, uint64_t size, boolean prefetchable,
+                  boolean sized)
+{
+    return bar->kind == kind && bar->base == base && bar->size == size && bar->prefetchable == prefetchable
+           && bar->sized == sized;
+}
+
+static void test_pci_bars(void)
+{
+    struct pci_bar bar;
+
+    // An I/O BAR of 16 ports at C040h
+    CHECK(pci_decode_bar(0xC041, 0xFFFFFFF1, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_IO, 0xC040, 16, FALSE, TRUE));
+    // A device that decodes only 16 bits of I/O addresses: the upper half
+    // of the mask reads 0
+    CHECK(pci_decode_bar(0xD001, 0x0000FFE1, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_IO, 0xD000, 32, FALSE, TRUE));
+    // Bit 1 of an I/O BAR is reserved
+    CHECK(pci_decode_bar(0xFFFFFFFF, 0xFFFFFFFF, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar.kind == PCI_BAR_BAD && !bar.sized);
+    // An I/O BAR without address bits is not implemented
+    CHECK(pci_decode_bar(0x0001, 0x00000001, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar.kind == PCI_BAR_NONE);
+
+    // 16 MB of prefetchable 32-bit memory
+    CHECK(pci_decode_bar(0xFD000008, 0xFF000008, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_32, 0xFD000000, 0x1000000, TRUE, TRUE));
+    // 4 KB, not prefetchable
+    CHECK(pci_decode_bar(0xFEBF0000, 0xFFFFF000, TRUE, FALSE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_32, 0xFEBF0000, 4096, FALSE, TRUE));
+    // Below 1 MB (type 01b)
+    CHECK(pci_decode_bar(0x000C0002, 0xFFFF0002, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_1MB, 0xC0000, 0x10000, FALSE, TRUE));
+    // The reserved type 11b
+    CHECK(pci_decode_bar(0xFE000006, 0xFFF00006, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar.kind == PCI_BAR_BAD);
+
+    // A 64-bit BAR above 4 GB takes two BARs
+    CHECK(pci_decode_bar(0xFE00000C, 0xFFF0000C, TRUE, TRUE, 0x00000001, 0xFFFFFFFF, &bar) == 2);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_64, 0x1FE000000ULL, 0x100000, TRUE, TRUE));
+    // Of 8 GB: the lower half has no address bits
+    CHECK(pci_decode_bar(0x0000000C, 0x0000000C, TRUE, TRUE, 0x00000004, 0xFFFFFFFE, &bar) == 2);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_64, 0x400000000ULL, 0x200000000ULL, TRUE, TRUE));
+    // A 64-bit BAR whose upper half decodes nothing
+    CHECK(pci_decode_bar(0xFEA71004, 0xFFFFFF04, TRUE, TRUE, 0, 0, &bar) == 2);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_64, 0xFEA71000, 256, FALSE, TRUE));
+    // A 64-bit BAR as the last BAR has no upper half
+    CHECK(pci_decode_bar(0xFE000004, 0xFFF00004, TRUE, FALSE, 0, 0, &bar) == 1);
+    CHECK(bar.kind == PCI_BAR_BAD);
+    // Type bits but no address bits: not implemented, but both BARs used
+    CHECK(pci_decode_bar(0x00000004, 0x00000004, TRUE, TRUE, 0, 0, &bar) == 2);
+    CHECK(bar.kind == PCI_BAR_NONE && !bar.sized);
+
+    // Not implemented: reads 0 after all ones
+    CHECK(pci_decode_bar(0, 0, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar.kind == PCI_BAR_NONE);
+    // Implemented, but without an address yet
+    CHECK(pci_decode_bar(0, 0xFFFE0000, TRUE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_32, 0, 0x20000, FALSE, TRUE));
+
+    // Not sized: the base only, and a BAR that reads 0 is left out
+    CHECK(pci_decode_bar(0xFEBF0008, 0, FALSE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_32, 0xFEBF0000, 0, TRUE, FALSE));
+    CHECK(pci_decode_bar(0, 0, FALSE, TRUE, 0, 0, &bar) == 1);
+    CHECK(bar.kind == PCI_BAR_NONE);
+    CHECK(pci_decode_bar(0xE0000004, 0, FALSE, TRUE, 0x2, 0, &bar) == 2);
+    CHECK(bar_is(&bar, PCI_BAR_MEMORY_64, 0x2E0000000ULL, 0, FALSE, FALSE));
+}
+
+static void test_pci_rom(void)
+{
+    struct pci_rom rom;
+
+    pci_decode_rom(0xFEB80000, 0xFFFC0000, TRUE, &rom);
+    CHECK(rom.present && !rom.enabled && rom.sized && rom.base == 0xFEB80000 && rom.size == 0x40000);
+    pci_decode_rom(0x000C0001, 0xFFFF0000, TRUE, &rom);
+    CHECK(rom.present && rom.enabled && rom.base == 0xC0000 && rom.size == 0x10000);
+    // The reserved bits 10-1 do not count
+    pci_decode_rom(0, 0xFFFF07FE, TRUE, &rom);
+    CHECK(rom.present && rom.base == 0 && rom.size == 0x10000);
+    pci_decode_rom(0, 0x000007FE, TRUE, &rom);
+    CHECK(!rom.present && !rom.sized);
+    pci_decode_rom(0xFEB80000, 0, FALSE, &rom);
+    CHECK(rom.present && !rom.sized && rom.size == 0 && rom.base == 0xFEB80000);
+    pci_decode_rom(0, 0, FALSE, &rom);
+    CHECK(!rom.present);
+}
+
+static int window_is(struct pci_window * window, uint64_t first, uint64_t last, boolean wide)
+{
+    return window->enabled && window->first == first && window->last == last && window->wide == wide;
+}
+
+static void test_pci_windows(void)
+{
+    struct pci_window window;
+
+    pci_decode_io_window(0xC0, 0xC0, 0, 0, &window);
+    CHECK(window_is(&window, 0xC000, 0xCFFF, FALSE));
+    // The upper 16 bits are used only by a 32-bit window
+    pci_decode_io_window(0x11, 0x21, 0x0001, 0x0001, &window);
+    CHECK(window_is(&window, 0x11000, 0x12FFF, TRUE));
+    pci_decode_io_window(0x10, 0x20, 0x0001, 0x0001, &window);
+    CHECK(window_is(&window, 0x1000, 0x2FFF, FALSE));
+    // The base above the limit turns the window off
+    pci_decode_io_window(0xF0, 0x00, 0, 0, &window);
+    CHECK(!window.enabled);
+    // Registers that read 0: no I/O window
+    pci_decode_io_window(0x00, 0x00, 0, 0, &window);
+    CHECK(!window.enabled);
+    pci_decode_io_window(0x01, 0x01, 0, 0, &window);
+    CHECK(!window.enabled);
+
+    pci_decode_memory_window(0xFE80, 0xFE90, &window);
+    CHECK(window_is(&window, 0xFE800000, 0xFE9FFFFF, FALSE));
+    // The low four bits are not address bits
+    pci_decode_memory_window(0xFE8F, 0xFE8F, &window);
+    CHECK(window_is(&window, 0xFE800000, 0xFE8FFFFF, FALSE));
+    pci_decode_memory_window(0xFFF0, 0x0000, &window);
+    CHECK(!window.enabled);
+    pci_decode_memory_window(0, 0, &window);
+    CHECK(!window.enabled);
+
+    pci_decode_prefetchable_window(0xFE00, 0xFE10, 0x5, 0x5, &window);
+    CHECK(window_is(&window, 0xFE000000, 0xFE1FFFFF, FALSE));
+    pci_decode_prefetchable_window(0xFE01, 0xFE11, 0x1, 0x1, &window);
+    CHECK(window_is(&window, 0x1FE000000ULL, 0x1FE1FFFFFULL, TRUE));
+    // A 64-bit window that crosses 4 GB
+    pci_decode_prefetchable_window(0xC001, 0x3FF1, 0x0, 0x1, &window);
+    CHECK(window_is(&window, 0xC0000000, 0x13FFFFFFFULL, TRUE));
+    pci_decode_prefetchable_window(0xFFF1, 0x0001, 0, 0, &window);
+    CHECK(!window.enabled);
+    pci_decode_prefetchable_window(0x0001, 0x0001, 0, 0, &window);
+    CHECK(!window.enabled);
+    // The upper base above the upper limit
+    pci_decode_prefetchable_window(0x0001, 0xFFF1, 0x2, 0x1, &window);
+    CHECK(!window.enabled);
+
+    pci_decode_cardbus_window(0x10000000, 0x10FFF000, FALSE, &window);
+    CHECK(window_is(&window, 0x10000000, 0x10FFFFFF, FALSE));
+    pci_decode_cardbus_window(0x00011001, 0x000110FC, TRUE, &window);
+    CHECK(window_is(&window, 0x11000, 0x110FF, TRUE));
+    // Only 16 bits of a 16-bit I/O window are used
+    pci_decode_cardbus_window(0x00011000, 0x000110FC, TRUE, &window);
+    CHECK(window_is(&window, 0x1000, 0x10FF, FALSE));
+    pci_decode_cardbus_window(0, 0, TRUE, &window);
+    CHECK(!window.enabled);
+    pci_decode_cardbus_window(0, 0, FALSE, &window);
+    CHECK(!window.enabled);
+    pci_decode_cardbus_window(0x20000000, 0x10000000, FALSE, &window);
+    CHECK(!window.enabled);
+}
+
+static void test_pci_names(void)
+{
+    char text[PCI_TEXT_SIZE];
+    char * reason = NULL;
+
+    pci_format_command(0x0107, text);
+    CHECK(same(text, "I/O, memory, bus master, SERR#"));
+    pci_format_command(0x0400, text);
+    CHECK(same(text, "interrupts disabled"));
+    pci_format_command(0, text);
+    CHECK(same(text, "none"));
+    pci_format_command(0xF800, text);     // Reserved bits only
+    CHECK(same(text, "none"));
+    pci_format_command(0x07FF, text);
+    CHECK(same(text, "I/O, memory, bus master, special cycles, memory write and invalidate, "
+                     "VGA palette snoop, parity error response, stepping, SERR#, fast back-to-back, "
+                     "interrupts disabled"));
+
+    pci_format_status(0x0280, text);
+    CHECK(same(text, "fast back-to-back, DEVSEL medium"));
+    pci_format_status(0x0000, text);
+    CHECK(same(text, "DEVSEL fast"));
+    pci_format_status(0x0430, text);
+    CHECK(same(text, "capabilities, 66 MHz, DEVSEL slow"));
+    pci_format_status(0xFFFF, text);
+    CHECK(same(text, "interrupt pending, capabilities, 66 MHz, UDF, fast back-to-back, master data parity "
+                     "error, signaled target abort, received target abort, received master abort, "
+                     "signaled system error, detected parity error, DEVSEL reserved"));
+    pci_format_status(0x2000, text);
+    CHECK(same(text, "received master abort, DEVSEL fast"));
+
+    pci_format_bridge_control(0x000C, text);
+    CHECK(same(text, "ISA, VGA"));
+    pci_format_bridge_control(0x0002, text);
+    CHECK(same(text, "SERR#"));
+    pci_format_bridge_control(0xF000, text);
+    CHECK(same(text, "none"));
+
+    CHECK(same(pci_header_type_name(0x00), "device"));
+    CHECK(same(pci_header_type_name(0x81), "PCI-to-PCI bridge"));
+    CHECK(same(pci_header_type_name(0x02), "CardBus bridge"));
+    CHECK(pci_header_type_name(0x03) == NULL);
+    CHECK(pci_header_type_name(0xFF) == NULL);
+    CHECK(pci_bar_count(0x80) == 6 && pci_bar_count(0x01) == 2 && pci_bar_count(0x02) == 1);
+    CHECK(pci_bar_count(0x7F) == 0);
+    CHECK(pci_rom_offset(0x80) == 0x30 && pci_rom_offset(0x01) == 0x38 && pci_rom_offset(0x02) == 0);
+    CHECK(pci_rom_offset(0x05) == 0);
+
+    CHECK(!pci_bar_sizing_allowed(0x06, 0x00, &reason) && same(reason, "host bridge"));
+    reason = NULL;
+    CHECK(!pci_bar_sizing_allowed(0x0C, 0x03, &reason) && reason != NULL);
+    CHECK(pci_bar_sizing_allowed(0x06, 0x04, &reason));
+    CHECK(pci_bar_sizing_allowed(0x03, 0x00, &reason));
+    CHECK(pci_bar_sizing_allowed(0x01, 0x01, &reason));
+    CHECK(pci_bar_sizing_allowed(0x0C, 0x05, &reason));
+
+    CHECK(pci_interrupt_pin_name(0) == NULL);
+    CHECK(same(pci_interrupt_pin_name(1), "INTA#"));
+    CHECK(same(pci_interrupt_pin_name(4), "INTD#"));
+    CHECK(same(pci_interrupt_pin_name(5), "an invalid pin"));
+    CHECK(same(pci_interrupt_pin_name(0xFF), "an invalid pin"));
+
+    CHECK(same(pci_capability_name(0x01), "Power Management"));
+    CHECK(same(pci_capability_name(0x05), "MSI"));
+    CHECK(same(pci_capability_name(0x10), "PCI Express"));
+    CHECK(same(pci_capability_name(0x11), "MSI-X"));
+    CHECK(same(pci_capability_name(0x15), "Flattening Portal Bridge"));
+    CHECK(pci_capability_name(0x00) == NULL);
+    CHECK(pci_capability_name(0x16) == NULL);
+    CHECK(pci_capability_name(0xFF) == NULL);
+}
+
+// A made-up configuration space for the capability tests, which counts the
+// reads of each byte
+struct test_config
+{
+    uint8_t bytes[PCI_CONFIG_SIZE];
+    uint8_t reads[PCI_CONFIG_SIZE];
+};
+
+static uint8_t test_config_read(void * context, uint8_t offset)
+{
+    struct test_config * config = context;
+
+    config->reads[offset]++;
+    return config->bytes[offset];
+}
+
+// A device header with the status bits and the first capability pointer
+static void test_config_start(struct test_config * config, uint8_t header_type, uint16_t status, uint8_t pointer)
+{
+    for (int i = 0; i < PCI_CONFIG_SIZE; i++)
+    {
+        config->bytes[i] = 0;
+        config->reads[i] = 0;
+    }
+
+    config->bytes[PCI_REGISTER_STATUS] = (uint8_t) status;
+    config->bytes[PCI_REGISTER_STATUS + 1] = (uint8_t) (status >> 8);
+    config->bytes[PCI_REGISTER_HEADER_TYPE] = header_type;
+    config->bytes[((header_type & 0x7F) == 2) ? 0x14 : 0x34] = pointer;
+}
+
+static void test_config_capability(struct test_config * config, uint8_t offset, uint8_t id, uint8_t next)
+{
+    config->bytes[offset] = id;
+    config->bytes[offset + 1] = next;
+}
+
+static void test_config_word(struct test_config * config, uint8_t offset, uint16_t value)
+{
+    config->bytes[offset] = (uint8_t) value;
+    config->bytes[offset + 1] = (uint8_t) (value >> 8);
+}
+
+static void test_pci_capability_walk(void)
+{
+    struct test_config config;
+    struct pci_capability_list list;
+
+    // Without bit 4 of the status register the pointer is not read
+    test_config_start(&config, 0x00, 0x0000, 0x50);
+    test_config_capability(&config, 0x50, 0x01, 0x00);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 0 && list.problems == 0 && config.reads[0x34] == 0);
+
+    // Two capabilities; the low two bits of the pointers are masked off
+    test_config_start(&config, 0x80, PCI_STATUS_CAPABILITIES, 0x53);
+    test_config_capability(&config, 0x50, 0x01, 0x72);
+    test_config_capability(&config, 0x70, 0x05, 0x00);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 2 && list.problems == 0);
+    CHECK(list.items[0].offset == 0x50 && list.items[0].id == 0x01);
+    CHECK(list.items[1].offset == 0x70 && list.items[1].id == 0x05);
+    // Only the header registers and the two capabilities were read
+    int other_reads = 0;
+    for (int i = 0; i < PCI_CONFIG_SIZE; i++)
+    {
+        if (i != 0x06 && i != 0x07 && i != 0x0E && i != 0x34 && i != 0x50 && i != 0x51 && i != 0x70 && i != 0x71)
+        {
+            other_reads += config.reads[i];
+        }
+    }
+    CHECK(other_reads == 0);
+
+    // The status bit, but a 0 pointer: an empty list
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x00);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 0 && list.problems == 0);
+
+    // A loop of two capabilities
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x50);
+    test_config_capability(&config, 0x50, 0x01, 0x60);
+    test_config_capability(&config, 0x60, 0x05, 0x50);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 2 && list.problems == PCI_CAPABILITY_LOOP && list.bad_pointer == 0x50);
+
+    // A capability that points to itself, with other low bits
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x50);
+    test_config_capability(&config, 0x50, 0x10, 0x53);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 1 && list.problems == PCI_CAPABILITY_LOOP && list.bad_pointer == 0x53);
+
+    // Pointers into the header
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x50);
+    test_config_capability(&config, 0x50, 0x01, 0x10);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 1 && list.problems == PCI_CAPABILITY_BAD_POINTER && list.bad_pointer == 0x10);
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x3C);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 0 && list.problems == PCI_CAPABILITY_BAD_POINTER && list.bad_pointer == 0x3C);
+    // Not 0, but 0 once masked
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x02);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 0 && list.problems == PCI_CAPABILITY_BAD_POINTER);
+
+    // A capability in every dword after the header, from 0x40 to 0xFC
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x40);
+    for (int offset = 0x40; offset < 0xFC; offset += 4)
+    {
+        test_config_capability(&config, (uint8_t) offset, 0x09, (uint8_t) (offset + 4));
+    }
+    test_config_capability(&config, 0xFC, 0x09, 0x00);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == PCI_CAPABILITIES_MAX && list.problems == 0);
+    CHECK(list.items[PCI_CAPABILITIES_MAX - 1].offset == 0xFC);
+    // And the last one back to the first
+    test_config_capability(&config, 0xFC, 0x09, 0x40);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == PCI_CAPABILITIES_MAX && list.problems == PCI_CAPABILITY_LOOP);
+
+    // A device that is gone reads all ones
+    for (int i = 0; i < PCI_CONFIG_SIZE; i++)
+    {
+        config.bytes[i] = 0xFF;
+    }
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 0);   // Header type 7Fh has no capability pointer
+    config.bytes[PCI_REGISTER_HEADER_TYPE] = 0x00;
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 1 && list.items[0].offset == 0xFC && list.problems == PCI_CAPABILITY_LOOP);
+
+    // A CardBus bridge has its pointer at 0x14
+    test_config_start(&config, 0x02, PCI_STATUS_CAPABILITIES, 0x80);
+    test_config_capability(&config, 0x80, 0x01, 0x00);
+    config.bytes[0x34] = 0x90;
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 1 && list.items[0].offset == 0x80);
+
+    // Other header types have no list
+    test_config_start(&config, 0x03, PCI_STATUS_CAPABILITIES, 0x00);
+    config.bytes[0x34] = 0x50;
+    test_config_capability(&config, 0x50, 0x01, 0x00);
+    pci_walk_capabilities(test_config_read, &config, &list);
+    CHECK(list.count == 0 && list.problems == 0);
+}
+
+static void test_pci_capability_details(void)
+{
+    struct test_config config;
+    char text[PCI_TEXT_SIZE];
+
+    test_config_start(&config, 0x00, PCI_STATUS_CAPABILITIES, 0x50);
+
+    // Power Management 1.2 with D1 and D2, in D3hot
+    test_config_word(&config, 0x52, 0x0603);
+    test_config_word(&config, 0x54, 0x0003);
+    pci_capability_details(test_config_read, &config, 0x50, 0x01, text);
+    CHECK(same(text, "version 1.2, D1, D2, now D3"));
+    test_config_word(&config, 0x52, 0x0002);
+    test_config_word(&config, 0x54, 0x0000);
+    pci_capability_details(test_config_read, &config, 0x50, 0x01, text);
+    CHECK(same(text, "version 1.1, now D0"));
+    test_config_word(&config, 0x52, 0x0007);
+    pci_capability_details(test_config_read, &config, 0x50, 0x01, text);
+    CHECK(same(text, "version 7, now D0"));
+
+    // AGP 2.0 with 1x, 2x and 4x; AGP 3.0 mode with 4x and 8x
+    test_config_word(&config, 0x52, 0x0020);
+    test_config_word(&config, 0x54, 0x0207);
+    pci_capability_details(test_config_read, &config, 0x50, 0x02, text);
+    CHECK(same(text, "version 2.0, rates 1x 2x 4x"));
+    test_config_word(&config, 0x52, 0x0030);
+    test_config_word(&config, 0x54, 0x000B);
+    pci_capability_details(test_config_read, &config, 0x50, 0x02, text);
+    CHECK(same(text, "version 3.0, rates 4x 8x"));
+
+    // MSI
+    test_config_word(&config, 0x52, 0x0086);
+    pci_capability_details(test_config_read, &config, 0x50, 0x05, text);
+    CHECK(same(text, "8 vectors, 64-bit, disabled"));
+    test_config_word(&config, 0x52, 0x0181);
+    pci_capability_details(test_config_read, &config, 0x50, 0x05, text);
+    CHECK(same(text, "1 vector, 64-bit, maskable, enabled"));
+    test_config_word(&config, 0x52, 0x000E);
+    pci_capability_details(test_config_read, &config, 0x50, 0x05, text);
+    CHECK(same(text, "reserved vector count, 32-bit, disabled"));
+
+    // MSI-X with 5 vectors and the table in BAR 3
+    test_config_word(&config, 0x52, 0x8004);
+    test_config_word(&config, 0x54, 0x2003);
+    pci_capability_details(test_config_read, &config, 0x50, 0x11, text);
+    CHECK(same(text, "5 vectors, table in BAR 3, enabled"));
+    test_config_word(&config, 0x52, 0x07FF);
+    pci_capability_details(test_config_read, &config, 0x50, 0x11, text);
+    CHECK(same(text, "2048 vectors, table in BAR 3, disabled"));
+
+    // PCI Express: a root port of version 2 with a x4 link at 5 GT/s
+    test_config_word(&config, 0x52, 0x0042);
+    test_config_word(&config, 0x62, 0x0042);
+    pci_capability_details(test_config_read, &config, 0x50, 0x10, text);
+    CHECK(same(text, "root port, version 2, link x4 5 GT/s"));
+    // An endpoint whose link is down
+    test_config_word(&config, 0x52, 0x0001);
+    test_config_word(&config, 0x62, 0x0000);
+    pci_capability_details(test_config_read, &config, 0x50, 0x10, text);
+    CHECK(same(text, "endpoint, version 1"));
+    // An unknown speed, and a reserved device type
+    test_config_word(&config, 0x52, 0x00B2);
+    test_config_word(&config, 0x62, 0x001F);
+    pci_capability_details(test_config_read, &config, 0x50, 0x10, text);
+    CHECK(same(text, "type 11, version 2, link x1"));
+    // A root complex integrated endpoint has no link
+    test_config_word(&config, 0x52, 0x0092);
+    test_config_word(&config, 0x62, 0x0011);
+    pci_capability_details(test_config_read, &config, 0x50, 0x10, text);
+    CHECK(same(text, "root complex integrated endpoint, version 2"));
+    // At the end of the space, the link status is past it and not read
+    test_config_word(&config, 0xF2, 0x0002);
+    pci_capability_details(test_config_read, &config, 0xF0, 0x10, text);
+    CHECK(same(text, "endpoint, version 2"));
+
+    // PCI-X, vendor specific and the subsystem of a bridge
+    test_config_word(&config, 0x56, 0x0003);
+    pci_capability_details(test_config_read, &config, 0x50, 0x07, text);
+    CHECK(same(text, "64-bit, 133 MHz"));
+    test_config_word(&config, 0x52, 0x0014);
+    pci_capability_details(test_config_read, &config, 0x50, 0x09, text);
+    CHECK(same(text, "20 bytes"));
+    test_config_word(&config, 0x54, 0x1AF4);
+    test_config_word(&config, 0x56, 0x1100);
+    pci_capability_details(test_config_read, &config, 0x50, 0x0D, text);
+    CHECK(same(text, "subsystem 1AF4:1100"));
+
+    // No details for the others
+    pci_capability_details(test_config_read, &config, 0x50, 0x03, text);
+    CHECK(same(text, ""));
+    pci_capability_details(test_config_read, &config, 0x50, 0x2A, text);
+    CHECK(same(text, ""));
+}
+
+// ATA IDENTIFY data: made-up blocks of the words that the tests set
+
+static uint16_t identify_words[ATA_IDENTIFY_WORDS];
+
+// The lines that ata_identify_describe() writes
+#define TEST_ATA_MAX_LINES 64
+static char test_ata_lines[TEST_ATA_MAX_LINES][ATA_LINE_SIZE];
+static int test_ata_line_count;
+static int test_ata_stop_after;
+
+static boolean test_ata_writer(void * context, char * line)
+{
+    int * calls = (int *) context;
+
+    (*calls)++;
+
+    if (test_ata_line_count < TEST_ATA_MAX_LINES)
+    {
+        uint16_t i = 0;
+
+        while (line[i] != '\0' && i < ATA_LINE_SIZE - 1)
+        {
+            test_ata_lines[test_ata_line_count][i] = line[i];
+            i++;
+        }
+
+        test_ata_lines[test_ata_line_count][i] = '\0';
+        test_ata_line_count++;
+    }
+
+    return test_ata_stop_after == 0 || *calls < test_ata_stop_after;
+}
+
+// Describes the identity and checks that each line fits in the width
+static void test_ata_describe(struct ata_identity * identity)
+{
+    int calls = 0;
+
+    test_ata_line_count = 0;
+    test_ata_stop_after = 0;
+    CHECK(ata_identify_describe(identity, test_ata_writer, &calls));
+
+    for (int i = 0; i < test_ata_line_count; i++)
+    {
+        CHECK(strlen(test_ata_lines[i]) <= ATA_LINE_WIDTH);
+    }
+}
+
+// Returns whether a line of the last description is the text
+static int test_ata_has_line(const char * text)
+{
+    for (int i = 0; i < test_ata_line_count; i++)
+    {
+        if (same(test_ata_lines[i], text))
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+// Returns whether a line of the last description starts with the text
+static int test_ata_has_prefix(const char * text)
+{
+    for (int i = 0; i < test_ata_line_count; i++)
+    {
+        const char * line = test_ata_lines[i];
+        const char * prefix = text;
+
+        while (*prefix != '\0' && *line == *prefix)
+        {
+            line++;
+            prefix++;
+        }
+
+        if (*prefix == '\0')
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+static void identify_clear(void)
+{
+    for (int i = 0; i < ATA_IDENTIFY_WORDS; i++)
+    {
+        identify_words[i] = 0;
+    }
+}
+
+// Puts an ATA string at words[first]: the first character of a pair in
+// the high byte, padded with spaces
+static void identify_set_string(int first, int count, const char * text)
+{
+    int length = (int) strlen((char *) text);
+
+    for (int i = 0; i < count; i++)
+    {
+        uint8_t high = (2 * i < length) ? (uint8_t) text[2 * i] : ' ';
+        uint8_t low = (2 * i + 1 < length) ? (uint8_t) text[2 * i + 1] : ' ';
+
+        identify_words[first + i] = (uint16_t) ((high << 8) | low);
+    }
+}
+
+static void identify_set_32(int first, uint32_t value)
+{
+    identify_words[first] = (uint16_t) value;
+    identify_words[first + 1] = (uint16_t) (value >> 16);
+}
+
+// Word 255: the signature A5h and the checksum that makes the sum 0
+static void identify_set_checksum(void)
+{
+    uint8_t sum = 0xA5;
+
+    for (int i = 0; i < 255; i++)
+    {
+        sum = (uint8_t) (sum + (identify_words[i] & 0xFF) + (identify_words[i] >> 8));
+    }
+
+    identify_words[255] = (uint16_t) (((uint8_t) (0x100 - sum) << 8) | 0xA5);
+}
+
+// The words of an ATA disk with LBA, as ATA/ATAPI-6 has them
+static void identify_lba_disk(uint32_t sectors)
+{
+    identify_clear();
+    identify_words[0] = 0x0040;
+    identify_words[1] = 16383;
+    identify_words[3] = 16;
+    identify_words[6] = 63;
+    identify_set_string(10, 10, "SN-12345");
+    identify_set_string(23, 4, "FW1.0");
+    identify_set_string(27, 20, "E93 MADE-UP DISK");
+    identify_words[47] = 0x8010;
+    identify_words[49] = 0x0F00;
+    identify_words[51] = 0x0200;
+    identify_words[53] = 0x0007;
+    identify_words[54] = 16383;
+    identify_words[55] = 16;
+    identify_words[56] = 63;
+    identify_set_32(57, 16383 * 16 * 63);
+    identify_words[59] = 0x0108;
+    identify_set_32(60, sectors);
+    identify_words[63] = 0x0407;
+    identify_words[64] = 0x0003;
+    identify_words[65] = 120;
+    identify_words[66] = 120;
+    identify_words[67] = 120;
+    identify_words[68] = 120;
+    identify_words[80] = 0x007E;
+    identify_words[82] = 0x4469;
+    identify_words[83] = 0x5008;
+    identify_words[84] = 0x4000;
+    identify_words[85] = 0x4049;
+    identify_words[86] = 0x1000;
+    identify_words[87] = 0x4000;
+    identify_words[88] = 0x203F;
+}
+
+static void test_ata_strings_and_numbers(void)
+{
+    char text[41];
+
+    identify_clear();
+    // "  AB" "C\0" "\x01D" and spaces: trimmed, NUL as a space, others '?'
+    identify_words[27] = 0x2020;
+    identify_words[28] = 0x4142;
+    identify_words[29] = 0x4300;
+    identify_words[30] = 0x0144;
+    identify_words[31] = 0x2020;
+    ata_identify_string(identify_words, 27, 5, text);
+    CHECK(same(text, "ABC ?D"));
+
+    identify_set_string(27, 20, "");
+    ata_identify_string(identify_words, 27, 20, text);
+    CHECK(same(text, ""));
+
+    for (int i = 27; i < 47; i++)
+    {
+        identify_words[i] = 0xFFFF;
+    }
+    ata_identify_string(identify_words, 27, 20, text);
+    CHECK(same(text, ""));
+
+    identify_set_string(27, 20, "WDC WD800JB-00JJC0");
+    ata_identify_string(identify_words, 27, 20, text);
+    CHECK(same(text, "WDC WD800JB-00JJC0"));
+
+    char number[21];
+
+    ata_format_number(0, number);
+    CHECK(same(number, "0"));
+    ata_format_number(4294967296ULL, number);
+    CHECK(same(number, "4294967296"));
+    ata_format_number(5860533168ULL, number);
+    CHECK(same(number, "5860533168"));
+    ata_format_number(18446744073709551615ULL, number);
+    CHECK(same(number, "18446744073709551615"));
+
+    CHECK(same(ata_major_version_name(1), "ATA-1"));
+    CHECK(same(ata_major_version_name(7), "ATA/ATAPI-7"));
+    CHECK(same(ata_major_version_name(10), "ACS-3"));
+    CHECK(ata_major_version_name(0) == NULL);
+    CHECK(ata_major_version_name(14) == NULL);
+    CHECK(same(ata_packet_type_name(ATA_PACKET_CD_ROM), "CD-ROM drive"));
+    CHECK(same(ata_packet_type_name(ATA_PACKET_SEQUENTIAL), "tape drive"));
+}
+
+static void test_ata_wrap(void)
+{
+    int calls = 0;
+
+    test_ata_line_count = 0;
+    test_ata_stop_after = 0;
+    CHECK(ata_write_wrapped("Model: short", test_ata_writer, &calls));
+    CHECK(test_ata_line_count == 1 && same(test_ata_lines[0], "  Model: short"));
+
+    // Words go to the next line, indented by four spaces
+    char text[300] = "Features:";
+
+    for (int i = 0; i < 20; i++)
+    {
+        strcat(text, " feature,");
+    }
+
+    test_ata_line_count = 0;
+    CHECK(ata_write_wrapped(text, test_ata_writer, &calls));
+    CHECK(test_ata_line_count == 3);
+    CHECK(same(test_ata_lines[0], "  Features: feature, feature, feature, feature, feature, feature, feature,"));
+    CHECK(same(test_ata_lines[1], "    feature, feature, feature, feature, feature, feature, feature, feature,"));
+    CHECK(same(test_ata_lines[2], "    feature, feature, feature, feature, feature,"));
+
+    // A word longer than a line is broken
+    char word[120] = "X: ";
+
+    for (int i = 0; i < 100; i++)
+    {
+        append(word, 'a');
+    }
+
+    test_ata_line_count = 0;
+    CHECK(ata_write_wrapped(word, test_ata_writer, &calls));
+    CHECK(test_ata_line_count == 2);
+    CHECK(strlen(test_ata_lines[0]) == ATA_LINE_WIDTH);
+    CHECK(test_ata_lines[1][3] == ' ' && test_ata_lines[1][4] == 'a');
+
+    // The writer can stop the output
+    calls = 0;
+    test_ata_line_count = 0;
+    test_ata_stop_after = 1;
+    CHECK(!ata_write_wrapped(text, test_ata_writer, &calls));
+    CHECK(test_ata_line_count == 1);
+    test_ata_stop_after = 0;
+}
+
+static void test_ata_old_chs_disk(void)
+{
+    struct ata_identity identity;
+
+    // An ATA-1 era disk: 615 cylinders, 4 heads, 17 sectors, no LBA or DMA
+    identify_clear();
+    identify_words[0] = 0x0040;
+    identify_words[1] = 615;
+    identify_words[3] = 4;
+    identify_words[6] = 17;
+    identify_set_string(27, 20, "OLD DISK 20MB");
+    identify_words[51] = 0x0200;
+    ata_identify_decode(identify_words, FALSE, &identity);
+
+    CHECK(identity.status == ATA_IDENTIFY_OK);
+    CHECK(identity.chs && identity.cylinders == 615 && identity.heads == 4 && identity.sectors_per_track == 17);
+    CHECK(!identity.current_chs && !identity.lba && !identity.lba48 && !identity.dma);
+    CHECK(identity.sectors == 41820 && identity.bytes == 41820ULL * 512);
+    CHECK(identity.pio_max == 2 && identity.major_version == 0);
+    CHECK(same(ata_identify_kind(&identity), "ATA disk"));
+    CHECK(same(identity.serial, "") && same(identity.firmware, ""));
+
+    char capacity[48];
+
+    ata_format_capacity(&identity, capacity);
+    CHECK(same(capacity, "41820 sectors, 20.4 MB"));
+
+    test_ata_describe(&identity);
+    CHECK(same(test_ata_lines[0], "  Model: OLD DISK 20MB"));
+    CHECK(test_ata_has_line("  Serial number: not reported"));
+    CHECK(test_ata_has_line("  Capacity: 41820 sectors, 20.4 MB"));
+    CHECK(test_ata_has_line("  LBA: not supported"));
+    CHECK(test_ata_has_line("  CHS: 615/4/17 (default)"));
+    CHECK(test_ata_has_line("  Sector size: 512 bytes logical, 512 bytes physical"));
+    CHECK(test_ata_has_line("  Standards: not reported"));
+    CHECK(test_ata_has_line("  PIO: modes 0-2"));
+    CHECK(test_ata_has_line("  Multiword DMA: not supported"));
+    CHECK(test_ata_has_line("  Ultra DMA: not reported"));
+    CHECK(test_ata_has_line("  Multiple sectors: not supported"));
+    CHECK(test_ata_has_line("  Features: not reported"));
+    CHECK(!test_ata_has_prefix("  Not enabled:"));
+    CHECK(!test_ata_has_prefix("  Rotation:") && !test_ata_has_prefix("  TRIM:") && !test_ata_has_prefix("  SATA:"));
+    CHECK(test_ata_has_line("  IDENTIFY data: no checksum"));
+
+    // A geometry out of the limits of the standard is not shown
+    identify_words[3] = 200;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(!identity.chs && identity.sectors == 0);
+    ata_format_capacity(&identity, capacity);
+    CHECK(same(capacity, "unknown"));
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  CHS: not reported"));
+}
+
+static void test_ata_lba28_disk(void)
+{
+    struct ata_identity identity;
+
+    identify_lba_disk(8388608);
+    identify_words[82] |= 0x0002;
+    identify_words[128] = 0x0009;
+    identify_set_checksum();
+    ata_identify_decode(identify_words, FALSE, &identity);
+
+    CHECK(identity.status == ATA_IDENTIFY_OK && identity.checksum);
+    CHECK(identity.lba && identity.lba28_sectors == 8388608 && !identity.lba48);
+    CHECK(identity.sectors == 8388608 && identity.bytes == 4294967296ULL);
+    CHECK(identity.current_chs && identity.current_chs_sectors == 16514064);
+    CHECK(identity.dma && identity.iordy && identity.iordy_can_disable);
+    CHECK(identity.pio_max == 4 && identity.pio_cycle_iordy == 120);
+    CHECK(identity.mwdma_supported == 0x07 && identity.mwdma_selected == 0x04);
+    CHECK(identity.udma_valid && identity.udma_supported == 0x3F && identity.udma_selected == 0x20);
+    CHECK(identity.multiple_max == 16 && identity.multiple_valid && identity.multiple_current == 8);
+    CHECK(identity.major_version == 0x007E);
+    CHECK(identity.queue_depth == 0 && identity.security == 0x0009);
+
+    test_ata_describe(&identity);
+    CHECK(same(test_ata_lines[0], "  Model: E93 MADE-UP DISK"));
+    CHECK(test_ata_has_line("  Serial number: SN-12345"));
+    CHECK(test_ata_has_line("  Firmware revision: FW1.0"));
+    CHECK(test_ata_has_line("  Capacity: 8388608 sectors, 4 GB"));
+    CHECK(test_ata_has_line("  LBA: 28-bit, 8388608 sectors"));
+    CHECK(test_ata_has_line("  CHS: 16383/16/63 (default), 16383/16/63 (current, 16514064 sectors)"));
+    CHECK(test_ata_has_line("  Standards: ATA-1 to ATA/ATAPI-6"));
+    CHECK(test_ata_has_line("  PIO: modes 0-4, IORDY (can be turned off), 120 ns cycle with IORDY"));
+    CHECK(test_ata_has_line("  Multiword DMA: modes 0-2, mode 2 selected"));
+    CHECK(test_ata_has_line("  Ultra DMA: modes 0-5, mode 5 selected"));
+    CHECK(test_ata_has_line("  Multiple sectors: up to 16 a block, set to 8"));
+    CHECK(test_ata_has_line("  Security: not enabled, frozen"));
+    CHECK(test_ata_has_line("  Features: SMART, Security, Power Management, Write cache, Look-ahead, Host"));
+    CHECK(test_ata_has_line("    Protected Area, NOP, Advanced Power Management, FLUSH CACHE"));
+    CHECK(test_ata_has_line("  Not enabled: Security, Write cache, Advanced Power Management"));
+    CHECK(test_ata_has_line("  IDENTIFY data: checksum correct"));
+    // The last line
+    CHECK(same(test_ata_lines[test_ata_line_count - 1], "  IDENTIFY data: checksum correct"));
+
+    // A count that 28 bits cannot have is not used
+    identify_set_32(60, 0xFFFFFFFF);
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.status == ATA_IDENTIFY_BAD_CHECKSUM);
+    identify_words[255] = 0;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.status == ATA_IDENTIFY_OK && !identity.checksum);
+    CHECK(identity.lba28_sectors == 0 && identity.sectors == 16514064);
+
+    // Two selected modes are not valid; neither are modes without DMA
+    identify_words[63] = 0x0607;
+    identify_words[49] = 0x0200;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Multiword DMA: not supported"));
+    CHECK(test_ata_has_line("  Ultra DMA: not supported"));
+    CHECK(test_ata_has_line("  PIO: modes 0-4"));
+
+    identify_words[49] = 0x0300;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Multiword DMA: modes 0-2"));
+}
+
+static void test_ata_lba48_disk(void)
+{
+    struct ata_identity identity;
+
+    // 200 GiB: more than 28 bits can address
+    identify_lba_disk(0x0FFFFFFF);
+    identify_words[83] |= 0x0400;
+    identify_words[86] |= 0x0400;
+    identify_set_32(100, 419430400);
+    ata_identify_decode(identify_words, FALSE, &identity);
+
+    CHECK(identity.lba48 && identity.lba48_enabled && identity.lba48_sectors == 419430400);
+    CHECK(identity.lba28_sectors == 0x0FFFFFFF && identity.sectors == 419430400);
+    CHECK(identity.bytes == 200ULL << 30);
+
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Capacity: 419430400 sectors, 200 GB"));
+    CHECK(test_ata_has_line("  LBA: 48-bit, 419430400 sectors; 28-bit, 268435455 sectors"));
+    CHECK(test_ata_has_prefix("  Features: SMART,"));
+    CHECK(test_ata_has_line("    Area, NOP, Advanced Power Management, 48-bit LBA, FLUSH CACHE"));
+
+    // 3 TB: more than 32 bits of sectors
+    identify_words[100] = 0xA3B0;
+    identify_words[101] = 0x5D50;
+    identify_words[102] = 0x0001;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.sectors == 5860533168ULL);
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Capacity: 5860533168 sectors, 2.7 TB"));
+
+    // Without the signature of word 83, its bits do not count
+    identify_words[83] = 0x0400;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(!identity.lba48 && identity.lba48_sectors == 0 && identity.sectors == 0x0FFFFFFF);
+    CHECK(!identity.supported_valid[1] && !identity.enabled_valid[1]);
+
+    // More than 48 bits is not a sector count
+    identify_words[83] = 0x4400;
+    identify_words[103] = 0x0001;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.lba48 && identity.lba48_sectors == 0 && identity.sectors == 0x0FFFFFFF);
+}
+
+static void test_ata_sector_sizes(void)
+{
+    struct ata_identity identity;
+
+    // 512-byte logical sectors, 8 of them in a 4096-byte physical sector,
+    // and logical sector 0 at the second place of the first one
+    identify_lba_disk(2097152);
+    identify_words[106] = 0x6003;
+    identify_words[209] = 0x4001;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.logical_sector_size == 512 && identity.physical_sector_size == 4096);
+    CHECK(identity.alignment_valid && identity.alignment == 1);
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Sector size: 512 bytes logical, 4096 bytes physical; logical sector 0 is at"));
+    CHECK(test_ata_has_line("    1 in the first physical sector"));
+
+    // 4096-byte logical sectors (words 117-118 in words)
+    identify_words[106] = 0x5000;
+    identify_set_32(117, 2048);
+    identify_words[209] = 0x4000;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.logical_sector_size == 4096 && identity.physical_sector_size == 4096);
+    CHECK(identity.bytes == 2097152ULL * 4096);
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Sector size: 4096 bytes logical, 4096 bytes physical"));
+    CHECK(test_ata_has_line("  Capacity: 2097152 sectors, 8 GB"));
+
+    // Without the signature of word 106, the sizes are 512 bytes
+    identify_words[106] = 0x1003;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.logical_sector_size == 512 && identity.physical_sector_size == 512);
+    CHECK(!identity.alignment_valid);
+
+    // A logical sector size that is too small is not used
+    identify_words[106] = 0x5000;
+    identify_set_32(117, 100);
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.logical_sector_size == 512);
+}
+
+static void test_ata_ssd(void)
+{
+    struct ata_identity identity;
+
+    // A SATA SSD in legacy emulation, with NCQ, TRIM and a world wide name
+    identify_lba_disk(0x0FFFFFFF);
+    identify_words[75] = 31;
+    identify_words[76] = 0x010E;
+    identify_words[77] = 0x0006;
+    identify_words[80] = 0x07F0;
+    identify_words[83] |= 0x0400;
+    identify_words[84] = 0x4163;
+    identify_words[86] |= 0x0400;
+    identify_words[87] = 0x4163;
+    identify_set_32(100, 500118192);
+    identify_words[108] = 0x5000;
+    identify_words[109] = 0xC500;
+    identify_words[110] = 0x1234;
+    identify_words[111] = 0x5678;
+    identify_words[169] = 0x0001;
+    identify_words[217] = 0x0001;
+    ata_identify_decode(identify_words, FALSE, &identity);
+
+    CHECK(identity.rotation_rate == 1 && identity.trim);
+    CHECK(identity.sata_capabilities == 0x010E && identity.sata_speed == 3 && identity.queue_depth == 32);
+    CHECK(identity.wwn_valid && identity.wwn == 0x5000C50012345678ULL);
+
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Standards: ATA/ATAPI-4 to ACS-3"));
+    CHECK(test_ata_has_line("  Queue depth: 32"));
+    CHECK(test_ata_has_line("  Rotation: none (solid state)"));
+    CHECK(test_ata_has_line("  TRIM: supported"));
+    CHECK(test_ata_has_line("  SATA: 1.5 Gb/s, 3.0 Gb/s, 6.0 Gb/s, NCQ, now 6.0 Gb/s"));
+    CHECK(test_ata_has_line("  World wide name: 5000C50012345678"));
+    CHECK(test_ata_has_line("    log, SMART self-test, General Purpose Logging, WRITE DMA FUA EXT, World"));
+    CHECK(test_ata_has_line("  Not enabled: Write cache, Advanced Power Management"));
+
+    // A rotating disk, and values that the standard does not define
+    identify_words[217] = 7200;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Rotation: 7200 rpm"));
+    identify_words[217] = 0x0200;
+    identify_words[76] = 0xFFFF;
+    identify_words[169] = 0xFFFF;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.rotation_rate == 0 && identity.sata_capabilities == 0 && !identity.trim);
+    CHECK(identity.queue_depth == 0);
+    test_ata_describe(&identity);
+    CHECK(!test_ata_has_prefix("  Rotation:") && !test_ata_has_prefix("  SATA:") && !test_ata_has_prefix("  TRIM:"));
+}
+
+static void test_ata_atapi(void)
+{
+    struct ata_identity identity;
+
+    // A CD-ROM drive: removable, 12-byte packets, DRQ within 50 us
+    identify_clear();
+    identify_words[0] = 0x85C0;
+    identify_set_string(10, 10, "CD0001");
+    identify_set_string(23, 4, "1.00");
+    identify_set_string(27, 20, "E93 CD-ROM");
+    identify_words[49] = 0x0300;
+    identify_words[53] = 0x0006;
+    identify_words[63] = 0x0007;
+    identify_words[64] = 0x0003;
+    identify_words[80] = 0x001E;
+    identify_words[88] = 0x0407;
+    ata_identify_decode(identify_words, TRUE, &identity);
+
+    CHECK(identity.status == ATA_IDENTIFY_OK && identity.packet && identity.packet_valid);
+    CHECK(identity.packet_type == ATA_PACKET_CD_ROM && identity.packet_size == 12 && identity.drq_timing == 2);
+    CHECK(identity.removable && identity.sectors == 0);
+    CHECK(same(ata_identify_kind(&identity), "ATAPI CD-ROM drive"));
+
+    char capacity[48];
+
+    ata_format_capacity(&identity, capacity);
+    CHECK(same(capacity, "unknown"));
+
+    test_ata_describe(&identity);
+    CHECK(same(test_ata_lines[0], "  Model: E93 CD-ROM"));
+    CHECK(test_ata_has_line("  Packet device: CD-ROM drive, 12-byte packets, removable media"));
+    CHECK(test_ata_has_line("  After PACKET: DRQ within 50 us"));
+    CHECK(test_ata_has_line("  Standards: ATA-1 to ATA/ATAPI-4"));
+    CHECK(test_ata_has_line("  Ultra DMA: modes 0-2, mode 2 selected"));
+    CHECK(!test_ata_has_prefix("  Capacity:") && !test_ata_has_prefix("  LBA:"));
+    CHECK(!test_ata_has_prefix("  Multiple sectors:"));
+
+    // A tape drive with 16-byte packets
+    identify_words[0] = 0x8101;
+    ata_identify_decode(identify_words, TRUE, &identity);
+    CHECK(identity.packet_type == ATA_PACKET_SEQUENTIAL && identity.packet_size == 16 && !identity.removable);
+    CHECK(same(ata_identify_kind(&identity), "ATAPI tape drive"));
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Packet device: tape drive, 16-byte packets"));
+    CHECK(test_ata_has_line("  After PACKET: DRQ within 3 ms"));
+
+    // A word 0 that is not an ATAPI one
+    identify_words[0] = 0x0040;
+    ata_identify_decode(identify_words, TRUE, &identity);
+    CHECK(!identity.packet_valid);
+    CHECK(same(ata_identify_kind(&identity), "ATAPI device"));
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Packet device: word 0 does not describe it"));
+}
+
+static void test_ata_compact_flash(void)
+{
+    struct ata_identity identity;
+
+    identify_clear();
+    identify_words[0] = ATA_COMPACT_FLASH_SIGNATURE;
+    identify_words[1] = 980;
+    identify_words[3] = 16;
+    identify_words[6] = 32;
+    identify_set_string(27, 20, "E93 CF CARD");
+    identify_words[49] = 0x0200;
+    identify_set_32(60, 501760);
+    identify_words[83] = 0x4004;
+    ata_identify_decode(identify_words, FALSE, &identity);
+
+    CHECK(identity.compact_flash && identity.removable && identity.sectors == 501760);
+    CHECK(same(ata_identify_kind(&identity), "CompactFlash card"));
+    test_ata_describe(&identity);
+    CHECK(test_ata_has_line("  Capacity: 501760 sectors, 245 MB (removable media)"));
+    CHECK(test_ata_has_line("  CHS: 980/16/32 (default)"));
+    CHECK(test_ata_has_line("  Features: CFA"));
+
+    // A removable ATA device that is not CompactFlash
+    identify_words[0] = 0x0080;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(!identity.compact_flash && identity.removable);
+    CHECK(same(ata_identify_kind(&identity), "ATA removable media device"));
+}
+
+static void test_ata_bad_data(void)
+{
+    struct ata_identity identity;
+
+    identify_clear();
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.status == ATA_IDENTIFY_ALL_ZERO && identity.sectors == 0 && identity.model[0] == '\0');
+    CHECK(same(ata_identify_kind(&identity), "ATA device"));
+    test_ata_describe(&identity);
+    CHECK(test_ata_line_count == 1 && same(test_ata_lines[0], "  IDENTIFY data: none (all words are 0)"));
+
+    for (int i = 0; i < ATA_IDENTIFY_WORDS; i++)
+    {
+        identify_words[i] = 0xFFFF;
+    }
+    ata_identify_decode(identify_words, TRUE, &identity);
+    CHECK(identity.status == ATA_IDENTIFY_ALL_ONES && !identity.packet_valid);
+    CHECK(same(ata_identify_kind(&identity), "ATAPI device"));
+    test_ata_describe(&identity);
+    CHECK(test_ata_line_count == 1 && same(test_ata_lines[0], "  IDENTIFY data: none (all words are FFFFh)"));
+
+    // A checksum that does not match: nothing of the data is used
+    identify_lba_disk(8388608);
+    identify_set_checksum();
+    identify_words[60] ^= 0x0100;
+    ata_identify_decode(identify_words, FALSE, &identity);
+    CHECK(identity.status == ATA_IDENTIFY_BAD_CHECKSUM);
+    CHECK(identity.sectors == 0 && identity.model[0] == '\0' && !identity.lba);
+    test_ata_describe(&identity);
+    CHECK(test_ata_line_count == 1 && same(test_ata_lines[0], "  IDENTIFY data: bad checksum, not used"));
+
+    char capacity[48];
+
+    ata_format_capacity(&identity, capacity);
+    CHECK(same(capacity, "unknown"));
+
+    // The writer can stop the description
+    identify_lba_disk(8388608);
+    ata_identify_decode(identify_words, FALSE, &identity);
+
+    int calls = 0;
+
+    test_ata_line_count = 0;
+    test_ata_stop_after = 3;
+    CHECK(!ata_identify_describe(&identity, test_ata_writer, &calls));
+    CHECK(test_ata_line_count == 3);
+    test_ata_stop_after = 0;
+}
+
+static void test_isa_dma(void)
+{
+    CHECK(isa_dma_buffer_ok(0x10000, 0x10000));
+    CHECK(!isa_dma_buffer_ok(0x10000, 0x10001));
+    CHECK(!isa_dma_buffer_ok(0xFFFF, 2));
+    CHECK(isa_dma_buffer_ok(0xFFFF, 1));
+    CHECK(isa_dma_buffer_ok(0xFFFFFF, 1));
+    CHECK(!isa_dma_buffer_ok(0x1000000, 1));
+    CHECK(isa_dma_buffer_ok(0xFFF000, 0x1000));
+    CHECK(!isa_dma_buffer_ok(0x12345, 0));
+    CHECK(isa_dma_buffer_ok(0x12345, 0x4800));
+    CHECK(!isa_dma_buffer_ok(0xFFFFFFFF, 2));
+
+    // A track buffer of 18 KB in an area of 36 KB
+    CHECK(isa_dma_place(0x108000, 0x9000, 0x4800) == 0);
+    CHECK(isa_dma_place(0x10F000, 0x9000, 0x4800) == 0x1000);
+    CHECK(isa_dma_place(0x10C000, 0x9000, 0x4800) == 0x4000);
+    CHECK(isa_dma_place(0x10B900, 0x9000, 0x4800) == 0x4700);
+    CHECK(isa_dma_place(0x10B7FF, 0x9000, 0x4800) == 0);
+    // Too small an area, past 16 MB, a size of 0
+    CHECK(isa_dma_place(0x10C000, 0x4800, 0x4800) == ISA_DMA_NO_PLACE);
+    CHECK(isa_dma_place(0x10C000, 0x4000, 0x4800) == ISA_DMA_NO_PLACE);
+    CHECK(isa_dma_place(0xFFF000, 0x9000, 0x4800) == ISA_DMA_NO_PLACE);
+    CHECK(isa_dma_place(0x1000000, 0x9000, 0x4800) == ISA_DMA_NO_PLACE);
+    CHECK(isa_dma_place(0xFFFF8000, 0x9000, 0x4800) == ISA_DMA_NO_PLACE);
+    CHECK(isa_dma_place(0x100000, 0x9000, 0) == ISA_DMA_NO_PLACE);
+
+    // An area of twice the size has a place wherever it is below 16 MB
+    int all = 1;
+
+    for (uint32_t address = 0x100000; address < 0x140000; address += 0x80)
+    {
+        uint32_t offset = isa_dma_place(address, 0x9000, 0x4800);
+
+        all = all && offset != ISA_DMA_NO_PLACE && offset + 0x4800 <= 0x9000 &&
+              isa_dma_buffer_ok(address + offset, 0x4800);
+    }
+    CHECK(all);
+}
+
+static void test_floppy_types(void)
+{
+    const struct floppy_drive_type * type = floppy_drive_type(4);
+    uint8_t rates[FLOPPY_MAX_FORMATS];
+
+    CHECK(type != NULL && same(type->name, "1.44 MB 3.5\"") && type->change_line);
+    CHECK(floppy_drive_type(1) != NULL && !floppy_drive_type(1)->change_line);
+    CHECK(floppy_drive_type(0) == NULL && floppy_drive_type(7) == NULL && floppy_drive_type(15) == NULL);
+
+    // The same names as ISADEVS
+    for (uint8_t cmos = 1; cmos <= 6; cmos++)
+    {
+        CHECK(floppy_drive_type(cmos) != NULL && same(floppy_drive_type(cmos)->name, isa_floppy_drive_name(cmos)));
+    }
+
+    // The data rates to try, the drive's own first
+    CHECK(floppy_drive_rates(floppy_drive_type(5), TRUE, rates) == 3);
+    CHECK(rates[0] == FLOPPY_RATE_1M && rates[1] == FLOPPY_RATE_500K && rates[2] == FLOPPY_RATE_250K);
+    CHECK(floppy_drive_rates(floppy_drive_type(6), FALSE, rates) == 2);
+    CHECK(rates[0] == FLOPPY_RATE_500K && rates[1] == FLOPPY_RATE_250K);
+    CHECK(floppy_drive_rates(floppy_drive_type(2), FALSE, rates) == 2);
+    CHECK(rates[0] == FLOPPY_RATE_500K && rates[1] == FLOPPY_RATE_300K);
+    CHECK(floppy_drive_rates(floppy_drive_type(1), TRUE, rates) == 1 && rates[0] == FLOPPY_RATE_250K);
+    CHECK(floppy_drive_rates(floppy_drive_type(3), TRUE, rates) == 1 && rates[0] == FLOPPY_RATE_250K);
+
+    // The format of each rate
+    CHECK(floppy_drive_format(floppy_drive_type(2), FLOPPY_RATE_300K) == floppy_format(FLOPPY_FORMAT_360K_IN_1200K));
+    CHECK(floppy_format(FLOPPY_FORMAT_360K_IN_1200K)->geometry.double_step == 1);
+    CHECK(floppy_drive_format(floppy_drive_type(2), FLOPPY_RATE_500K) == floppy_format(FLOPPY_FORMAT_1200K));
+    CHECK(floppy_drive_format(floppy_drive_type(4), FLOPPY_RATE_300K) == NULL);
+    CHECK(floppy_drive_format(floppy_drive_type(5), FLOPPY_RATE_250K) == floppy_format(FLOPPY_FORMAT_720K));
+    CHECK(floppy_drive_format(floppy_drive_type(1), FLOPPY_RATE_250K) == floppy_format(FLOPPY_FORMAT_360K));
+    CHECK(floppy_format(FLOPPY_FORMAT_COUNT) == NULL);
+
+    CHECK(floppy_geometry_sectors(&floppy_format(FLOPPY_FORMAT_360K)->geometry) == 720);
+    CHECK(floppy_geometry_sectors(&floppy_format(FLOPPY_FORMAT_360K_IN_1200K)->geometry) == 720);
+    CHECK(floppy_geometry_sectors(&floppy_format(FLOPPY_FORMAT_720K)->geometry) == 1440);
+    CHECK(floppy_geometry_sectors(&floppy_format(FLOPPY_FORMAT_1200K)->geometry) == 2400);
+    CHECK(floppy_geometry_sectors(&floppy_format(FLOPPY_FORMAT_1440K)->geometry) == 2880);
+    CHECK(floppy_geometry_sectors(&floppy_format(FLOPPY_FORMAT_2880K)->geometry) == 5760);
+    CHECK(same(floppy_format(FLOPPY_FORMAT_1440K)->name, "1.44 MB"));
+
+    CHECK(floppy_rate_kbps(FLOPPY_RATE_500K) == 500 && floppy_rate_kbps(FLOPPY_RATE_300K) == 300);
+    CHECK(floppy_rate_kbps(FLOPPY_RATE_250K) == 250 && floppy_rate_kbps(FLOPPY_RATE_1M) == 1000);
+    CHECK(floppy_rate_kbps(4) == 0);
+}
+
+static int chs_is(const struct floppy_chs * chs, uint8_t cylinder, uint8_t head, uint8_t sector)
+{
+    return chs->cylinder == cylinder && chs->head == head && chs->sector == sector;
+}
+
+static void test_floppy_chs(void)
+{
+    const struct floppy_geometry * f144 = &floppy_format(FLOPPY_FORMAT_1440K)->geometry;
+    const struct floppy_geometry * f720 = &floppy_format(FLOPPY_FORMAT_720K)->geometry;
+    const struct floppy_geometry * f360 = &floppy_format(FLOPPY_FORMAT_360K_IN_1200K)->geometry;
+    struct floppy_geometry empty = { 0, 0, 0, 0, 0, 0 };
+    struct floppy_chs chs;
+
+    floppy_lba_to_chs(f144, 0, &chs);
+    CHECK(chs_is(&chs, 0, 0, 1));
+    floppy_lba_to_chs(f144, 17, &chs);
+    CHECK(chs_is(&chs, 0, 0, 18));
+    floppy_lba_to_chs(f144, 18, &chs);
+    CHECK(chs_is(&chs, 0, 1, 1));
+    floppy_lba_to_chs(f144, 35, &chs);
+    CHECK(chs_is(&chs, 0, 1, 18));
+    floppy_lba_to_chs(f144, 36, &chs);
+    CHECK(chs_is(&chs, 1, 0, 1));
+    floppy_lba_to_chs(f144, 2879, &chs);
+    CHECK(chs_is(&chs, 79, 1, 18));
+    floppy_lba_to_chs(f720, 9, &chs);
+    CHECK(chs_is(&chs, 0, 1, 1));
+    floppy_lba_to_chs(f720, 1439, &chs);
+    CHECK(chs_is(&chs, 79, 1, 9));
+    floppy_lba_to_chs(&empty, 5, &chs);
+    CHECK(chs_is(&chs, 0, 0, 1));
+
+    // A 40-track disk in an 80-track drive steps twice for each cylinder
+    CHECK(floppy_physical_cylinder(f360, 39) == 78);
+    CHECK(floppy_physical_cylinder(f360, 1) == 2);
+    CHECK(floppy_physical_cylinder(f144, 5) == 5);
+}
+
+static int transfer_is(const struct floppy_transfer * part, uint32_t lba, uint32_t count, uint8_t cylinder,
+                       uint8_t head, uint8_t sector, int multi_track)
+{
+    return part->lba == lba && part->count == count && chs_is(&part->start, cylinder, head, sector) &&
+           (part->multi_track != 0) == multi_track;
+}
+
+static void test_floppy_split(void)
+{
+    const struct floppy_geometry * f144 = &floppy_format(FLOPPY_FORMAT_1440K)->geometry;
+    const struct floppy_geometry * f288 = &floppy_format(FLOPPY_FORMAT_2880K)->geometry;
+    const struct floppy_geometry * f720 = &floppy_format(FLOPPY_FORMAT_720K)->geometry;
+    struct floppy_geometry single = { 40, 1, 9, FLOPPY_RATE_250K, 0x2A, 0 };
+    struct floppy_transfer part;
+
+    // The unit of the track buffer: a cylinder that fits, or a track
+    floppy_unit(f144, 40, 36, &part);
+    CHECK(transfer_is(&part, 36, 36, 1, 0, 1, 1));
+    floppy_unit(f144, 2879, 36, &part);
+    CHECK(transfer_is(&part, 2844, 36, 79, 0, 1, 1));
+    floppy_unit(f288, 40, 36, &part);
+    CHECK(transfer_is(&part, 36, 36, 0, 1, 1, 0));
+    floppy_unit(f288, 80, 36, &part);
+    CHECK(transfer_is(&part, 72, 36, 1, 0, 1, 0));
+    floppy_unit(f720, 30, 36, &part);
+    CHECK(transfer_is(&part, 18, 18, 1, 0, 1, 1));
+    floppy_unit(&single, 10, 36, &part);
+    CHECK(transfer_is(&part, 9, 9, 1, 0, 1, 0));
+    floppy_unit(f144, 20, 18, &part);
+    CHECK(transfer_is(&part, 18, 18, 0, 1, 1, 0));
+
+    // The commands of a request stay in a unit; MT only across the heads
+    floppy_chunk(f144, 10, 100, 36, &part);
+    CHECK(transfer_is(&part, 10, 26, 0, 0, 11, 1));
+    floppy_chunk(f144, 20, 5, 36, &part);
+    CHECK(transfer_is(&part, 20, 5, 0, 1, 3, 0));
+    floppy_chunk(f144, 17, 2, 36, &part);
+    CHECK(transfer_is(&part, 17, 2, 0, 0, 18, 1));
+    floppy_chunk(f144, 17, 1, 36, &part);
+    CHECK(transfer_is(&part, 17, 1, 0, 0, 18, 0));
+    floppy_chunk(f288, 30, 20, 36, &part);
+    CHECK(transfer_is(&part, 30, 6, 0, 0, 31, 0));
+    floppy_chunk(f144, 2879, 1, 36, &part);
+    CHECK(transfer_is(&part, 2879, 1, 79, 1, 18, 0));
+
+    // A long request, command by command: each in one cylinder, one after another
+    uint32_t lba = 5;
+    uint32_t left = 200;
+    int parts = 0;
+    int good = 1;
+
+    while (left > 0)
+    {
+        floppy_chunk(f144, lba, left, 36, &part);
+        good = good && part.lba == lba && part.count > 0 && part.count <= left &&
+               part.lba / 36 == (part.lba + part.count - 1) / 36;
+        lba += part.count;
+        left -= part.count;
+        parts++;
+    }
+    CHECK(good && parts == 6 && lba == 205);
+}
+
+static void test_floppy_status(void)
+{
+    CHECK(floppy_decode_status(0x00, 0x00, 0x00) == FLOPPY_RESULT_OK);
+    CHECK(floppy_decode_status(0x01, 0x00, 0x00) == FLOPPY_RESULT_OK);
+    CHECK(floppy_decode_status(0x40, 0x02, 0x00) == FLOPPY_RESULT_WRITE_PROTECTED);
+    CHECK(floppy_decode_status(0x41, 0x03, 0x00) == FLOPPY_RESULT_WRITE_PROTECTED);
+    CHECK(floppy_decode_status(0x40, 0x04, 0x00) == FLOPPY_RESULT_NOT_FOUND);
+    CHECK(floppy_decode_status(0x40, 0x01, 0x00) == FLOPPY_RESULT_NOT_FOUND);
+    CHECK(floppy_decode_status(0x40, 0x00, 0x01) == FLOPPY_RESULT_NOT_FOUND);
+    CHECK(floppy_decode_status(0x40, 0x20, 0x20) == FLOPPY_RESULT_CRC);
+    CHECK(floppy_decode_status(0x40, 0x20, 0x00) == FLOPPY_RESULT_CRC);
+    CHECK(floppy_decode_status(0x40, 0x04, 0x10) == FLOPPY_RESULT_WRONG_CYLINDER);
+    CHECK(floppy_decode_status(0x40, 0x04, 0x02) == FLOPPY_RESULT_WRONG_CYLINDER);
+    CHECK(floppy_decode_status(0x40, 0x10, 0x00) == FLOPPY_RESULT_OVERRUN);
+    CHECK(floppy_decode_status(0x40, 0x80, 0x00) == FLOPPY_RESULT_END_OF_CYLINDER);
+    CHECK(floppy_decode_status(0x40, 0x84, 0x00) == FLOPPY_RESULT_NOT_FOUND);
+    CHECK(floppy_decode_status(0x80, 0x00, 0x00) == FLOPPY_RESULT_INVALID);
+    CHECK(floppy_decode_status(0xC0, 0x00, 0x00) == FLOPPY_RESULT_NOT_READY);
+    CHECK(floppy_decode_status(0x48, 0x00, 0x00) == FLOPPY_RESULT_NOT_READY);
+    CHECK(floppy_decode_status(0x50, 0x00, 0x00) == FLOPPY_RESULT_EQUIPMENT);
+    // QEMU's answer for a drive without a disk
+    CHECK(floppy_decode_status(0x40, 0x00, 0x00) == FLOPPY_RESULT_FAILED);
+
+    CHECK(floppy_decode_seek(0x20, 0, 0) == FLOPPY_RESULT_OK);
+    CHECK(floppy_decode_seek(0x21, 40, 40) == FLOPPY_RESULT_OK);
+    CHECK(floppy_decode_seek(0x20, 5, 6) == FLOPPY_RESULT_SEEK_ERROR);
+    CHECK(floppy_decode_seek(0x70, 0, 0) == FLOPPY_RESULT_EQUIPMENT);
+    CHECK(floppy_decode_seek(0x80, 0, 0) == FLOPPY_RESULT_INVALID);
+    CHECK(floppy_decode_seek(0x00, 0, 0) == FLOPPY_RESULT_FAILED);
+    CHECK(floppy_decode_seek(0x60, 0, 0) == FLOPPY_RESULT_FAILED);
+
+    CHECK(floppy_result_retry(FLOPPY_RESULT_OK) == FLOPPY_RETRY_NO);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_WRITE_PROTECTED) == FLOPPY_RETRY_NO);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_CRC) == FLOPPY_RETRY_YES);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_NOT_FOUND) == FLOPPY_RETRY_YES);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_OVERRUN) == FLOPPY_RETRY_YES);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_WRONG_CYLINDER) == FLOPPY_RETRY_RECALIBRATE);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_SEEK_ERROR) == FLOPPY_RETRY_RECALIBRATE);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_EQUIPMENT) == FLOPPY_RETRY_RECALIBRATE);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_TIMEOUT) == FLOPPY_RETRY_RESET);
+    CHECK(floppy_result_retry(FLOPPY_RESULT_INVALID) == FLOPPY_RETRY_RESET);
+
+    CHECK(floppy_result_block_error(FLOPPY_RESULT_OK) == BLOCK_OK);
+    CHECK(floppy_result_block_error(FLOPPY_RESULT_WRITE_PROTECTED) == BLOCK_ERROR_READ_ONLY);
+    CHECK(floppy_result_block_error(FLOPPY_RESULT_TIMEOUT) == BLOCK_ERROR_TIMEOUT);
+    CHECK(floppy_result_block_error(FLOPPY_RESULT_CRC) == BLOCK_ERROR_IO);
+    CHECK(floppy_result_block_error(FLOPPY_RESULT_NOT_FOUND) == BLOCK_ERROR_IO);
+}
+
+// A FAT boot sector with the BPB of a floppy disk
+static void make_bpb(uint8_t sector[512], uint16_t total, uint16_t per_track, uint16_t heads, uint8_t media)
+{
+    for (int i = 0; i < 512; i++)
+    {
+        sector[i] = 0;
+    }
+
+    sector[0] = 0xEB;
+    sector[1] = 0x3C;
+    sector[2] = 0x90;
+    sector[11] = 0x00;          // 512 bytes per sector
+    sector[12] = 0x02;
+    sector[13] = 1;             // Sectors per cluster
+    sector[14] = 1;             // Reserved sectors
+    sector[16] = 2;             // FATs
+    sector[17] = 224;           // Root entries
+    sector[19] = (uint8_t) total;
+    sector[20] = (uint8_t) (total >> 8);
+    sector[21] = media;
+    sector[22] = 9;             // Sectors per FAT
+    sector[24] = (uint8_t) per_track;
+    sector[25] = (uint8_t) (per_track >> 8);
+    sector[26] = (uint8_t) heads;
+    sector[27] = (uint8_t) (heads >> 8);
+    sector[510] = 0x55;
+    sector[511] = 0xAA;
+}
+
+static int geometry_is(const struct floppy_geometry * geometry, uint8_t cylinders, uint8_t heads, uint8_t sectors,
+                       uint8_t rate, uint8_t double_step)
+{
+    return geometry->cylinders == cylinders && geometry->heads == heads && geometry->sectors == sectors &&
+           geometry->rate == rate && geometry->double_step == double_step;
+}
+
+static void test_floppy_bpb(void)
+{
+    const struct floppy_geometry * f144 = &floppy_format(FLOPPY_FORMAT_1440K)->geometry;
+    const struct floppy_geometry * f288 = &floppy_format(FLOPPY_FORMAT_2880K)->geometry;
+    const struct floppy_geometry * f720 = &floppy_format(FLOPPY_FORMAT_720K)->geometry;
+    const struct floppy_geometry * f360 = &floppy_format(FLOPPY_FORMAT_360K_IN_1200K)->geometry;
+    struct floppy_geometry geometry;
+    uint8_t sector[512];
+
+    make_bpb(sector, 2880, 18, 2, 0xF0);
+    CHECK(floppy_geometry_from_bpb(sector, f144, &geometry));
+    CHECK(geometry_is(&geometry, 80, 2, 18, FLOPPY_RATE_500K, 0) && geometry.gap == 0x1B);
+    make_bpb(sector, 1440, 9, 2, 0xF9);
+    CHECK(floppy_geometry_from_bpb(sector, f720, &geometry) && geometry_is(&geometry, 80, 2, 9, FLOPPY_RATE_250K, 0));
+    // A 1.68 MB DMF-like format: 21 sectors per track
+    make_bpb(sector, 3360, 21, 2, 0xF0);
+    CHECK(floppy_geometry_from_bpb(sector, f144, &geometry) && geometry_is(&geometry, 80, 2, 21, FLOPPY_RATE_500K, 0));
+    // 360 KB in a 1.2 MB drive keeps its double steps; 80 cylinders do not
+    make_bpb(sector, 720, 9, 2, 0xFD);
+    CHECK(floppy_geometry_from_bpb(sector, f360, &geometry) && geometry_is(&geometry, 40, 2, 9, FLOPPY_RATE_300K, 1));
+    make_bpb(sector, 1440, 9, 2, 0xF9);
+    CHECK(floppy_geometry_from_bpb(sector, f360, &geometry) && geometry_is(&geometry, 80, 2, 9, FLOPPY_RATE_300K, 0));
+    // Single-sided 160 KB, and a total that is not whole cylinders
+    make_bpb(sector, 320, 8, 1, 0xFE);
+    CHECK(floppy_geometry_from_bpb(sector, f360, &geometry) && geometry_is(&geometry, 40, 1, 8, FLOPPY_RATE_300K, 1));
+    make_bpb(sector, 2870, 18, 2, 0xF0);
+    CHECK(floppy_geometry_from_bpb(sector, f144, &geometry) && geometry.cylinders == 80);
+    // The 32-bit total when the 16-bit one is 0
+    make_bpb(sector, 0, 18, 2, 0xF0);
+    sector[32] = 0x40;
+    sector[33] = 0x0B;
+    CHECK(floppy_geometry_from_bpb(sector, f144, &geometry) && geometry.cylinders == 80);
+    // 36 sectors per track only at 1 Mbps
+    make_bpb(sector, 5760, 36, 2, 0xF0);
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    CHECK(floppy_geometry_from_bpb(sector, f288, &geometry) && geometry_is(&geometry, 80, 2, 36, FLOPPY_RATE_1M, 0));
+
+    // What a floppy disk cannot have
+    make_bpb(sector, 2880, 18, 2, 0xF0);
+    sector[12] = 0x04;
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 2880, 0, 2, 0xF0);
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 2880, 18, 3, 0xF0);
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 2880, 18, 0, 0xF0);
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 2880, 18, 2, 0x00);
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 0, 18, 2, 0xF0);
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 2880, 18, 2, 0xF0);
+    sector[13] = 3;
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 2880, 18, 2, 0xF0);
+    sector[16] = 0;
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    make_bpb(sector, 3600, 18, 2, 0xF0);    // 100 cylinders
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+    for (int i = 0; i < 512; i++)
+    {
+        sector[i] = 0;
+    }
+    CHECK(!floppy_geometry_from_bpb(sector, f144, &geometry));
+}
+
+static void test_floppy_specify(void)
+{
+    uint8_t bytes[2];
+
+    // 500 Kbps: 4 ms steps (SRT 12), 240 ms unload (15 x 16 ms), 16 ms load (8 x 2 ms)
+    floppy_specify_bytes(FLOPPY_RATE_500K, 4000, 16000, 240000, bytes);
+    CHECK(bytes[0] == 0xCF && bytes[1] == 0x10);
+    // 250 Kbps: the units are twice as long
+    floppy_specify_bytes(FLOPPY_RATE_250K, 6000, 16000, 240000, bytes);
+    CHECK(bytes[0] == 0xD8 && bytes[1] == 0x08);
+    // 1 Mbps: half as long, and the unload time is cut at its largest (0)
+    floppy_specify_bytes(FLOPPY_RATE_1M, 4000, 16000, 240000, bytes);
+    CHECK(bytes[0] == 0x80 && bytes[1] == 0x20);
+    // 300 Kbps: units of 1.67 ms, rounded up
+    floppy_specify_bytes(FLOPPY_RATE_300K, 4000, 16000, 240000, bytes);
+    CHECK(bytes[0] == 0xDA && bytes[1] == 0x0A);
+    // The limits of the fields; bit 0 (non-DMA) always clear
+    floppy_specify_bytes(FLOPPY_RATE_500K, 100000, 1000000, 1, bytes);
+    CHECK(bytes[0] == 0x01 && bytes[1] == 0x00);
+    floppy_specify_bytes(FLOPPY_RATE_500K, 0, 0, 0, bytes);
+    CHECK(bytes[0] == 0xF1 && bytes[1] == 0x02);
+}
+
 int main(void)
 {
     test_int_to_ascii();
@@ -354,8 +3506,59 @@ int main(void)
     test_str_to_upper();
     test_memory_copy();
     test_kmalloc();
+    test_kmalloc_limit();
+    test_memory_map_read();
+    test_memory_map_fixes();
+    test_memory_map_malformed();
+    test_memory_map_from_sizes();
+    test_memory_heap_limit();
+    test_memory_usage();
+    test_memory_format();
     test_path_resolve();
     test_utf8_decode();
+    test_switches_parse();
+    test_cpu_decode_signature();
+    test_cpu_vendor();
+    test_cpu_hypervisor_name();
+    test_cpu_model_name();
+    test_cpu_brand_string();
+    test_cpu_feature_name();
+    test_cpu_caches();
+    test_cpu_speed();
+    test_isa_format();
+    test_isa_ranges();
+    test_isa_decode();
+    test_isa_dma();
+    test_floppy_types();
+    test_floppy_chs();
+    test_floppy_split();
+    test_floppy_status();
+    test_floppy_bpb();
+    test_floppy_specify();
+    test_isapnp_lfsr();
+    test_isapnp_decode_id();
+    test_isapnp_parse();
+    test_isapnp_read_ports();
+    test_isapnp_scan_no_cards();
+    test_isapnp_scan_one_card();
+    test_isapnp_scan_cards();
+    test_isapnp_scan_problems();
+    test_pci_bars();
+    test_pci_rom();
+    test_pci_windows();
+    test_pci_names();
+    test_pci_capability_walk();
+    test_pci_capability_details();
+    test_ata_strings_and_numbers();
+    test_ata_wrap();
+    test_ata_old_chs_disk();
+    test_ata_lba28_disk();
+    test_ata_lba48_disk();
+    test_ata_sector_sizes();
+    test_ata_ssd();
+    test_ata_atapi();
+    test_ata_compact_flash();
+    test_ata_bad_data();
 
     printf("%d checks, %d failures\n", checks, failures);
 

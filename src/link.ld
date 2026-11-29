@@ -13,6 +13,7 @@ SECTIONS
 {
     /* Load the kernel at 1 MB */
     . = 0x00100000;
+    kernel_start = .;
 
     /* Place the Multiboot header at the very beginning */
     .multiboot ALIGN(4) : {
@@ -26,12 +27,14 @@ SECTIONS
 
     /* Read-only data, in a segment of its own pages */
     . = ALIGN(4096);
+    kernel_rodata_start = .;
     .rodata : {
         *(.rodata .rodata.*)
     } :rodata
 
     /* Data, in a segment of its own pages */
     . = ALIGN(4096);
+    kernel_data_start = .;
     .data : {
         *(.data .data.*)
     } :data

@@ -17,8 +17,10 @@
 #define PATH_ERROR_TOO_LONG 1
 
 // Builds the absolute path of path, which is relative to the absolute
-// directory current unless it starts with '/'. The result has no ".", ".."
-// or empty components and no trailing '/', such as "/" or "/BOOT/GRUB".
+// directory current unless it starts with a separator. Both '/' and '\\'
+// separate names in path and current; the result has only '/', and no
+// ".", ".." or empty components and no trailing '/', such as "/" or
+// "/BOOT/GRUB".
 // ".." in the root directory stays in the root directory.
 // Returns PATH_ERROR_TOO_LONG if the result does not fit in result_size bytes.
 uint8_t path_resolve(const char * current, const char * path, char * result, uint32_t result_size);

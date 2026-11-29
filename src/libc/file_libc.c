@@ -6,283 +6,595 @@
 
 #include "file_libc.h"
 
+#include "../cpu/cpu_decode.h"
+#include "../drivers/block.h"
 #include "../drivers/cdrom.h"
+#include "../drivers/floppy.h"
+#include "../drivers/ide_block.h"
+#include "../drivers/rtc.h"
 #include "../fs/iso9660.h"
+#include "../fs/iso9660_vfs.h"
+#include "../fs/partition.h"
 #include "../fs/path.h"
+#include "../fs/vfs.h"
+#include "../shell/command.h"
+#include "boolean.h"
 #include "io.h"
 #include "memory.h"
+#include "memory_map.h"
+#include "pager.h"
 #include "string.h"
 
+// Room for a line with a path and a message
+#define LINE_SIZE 400
+
 static uint8_t file_buffer[CDROM_SECTOR_SIZE];
+static struct vfs_dir_entry entry;
+static struct vfs_dir_entry listed;
+static char actual_path[PATH_SIZE];
+static char line[LINE_SIZE];
 
-// The directory that relative paths start from, always an absolute path
-static char current_directory[PATH_SIZE] = "/";
+static void append_text(char * text, const char * part)
+{
+    uint32_t length = strlen(text);
 
-// The absolute path of the argument of the last command
-static char resolved_path[PATH_SIZE];
+    for (uint32_t i = 0; part[i] != '\0' && length + 1 < LINE_SIZE; i++)
+    {
+        text[length++] = part[i];
+    }
 
+    text[length] = '\0';
+}
+
+// Writes a 64-bit number in decimal, without the 64-bit division that the
+// kernel does not have. Needs 21 bytes.
+static void format_number(uint64_t value, char text[21])
+{
+    char digits[21];
+    uint32_t count = 0;
+
+    do
+    {
+        uint64_t quotient = cpu_divide_64(value, 10);
+
+        digits[count++] = (char) ('0' + (value - quotient * 10));
+        value = quotient;
+    } while (value != 0 && count < 20);
+
+    for (uint32_t i = 0; i < count; i++)
+    {
+        text[i] = digits[count - 1 - i];
+    }
+
+    text[count] = '\0';
+}
+
+// Why a volume cannot be written, for the messages
+static const char * read_only_reason(struct vfs_volume * volume)
+{
+    if (volume->read_only & VFS_READ_ONLY_FILE_SYSTEM)
+    {
+        return "CD-ROM";
+    }
+
+    if (volume->read_only & VFS_READ_ONLY_DEVICE)
+    {
+        return "write-protected";
+    }
+
+    if (volume->read_only & VFS_READ_ONLY_DAMAGED)
+    {
+        return "the file system looks damaged";
+    }
+
+    if (volume->read_only & VFS_READ_ONLY_DIRTY)
+    {
+        return "marked as not cleanly unmounted; check it with a disk tool";
+    }
+
+    if (volume->read_only & VFS_READ_ONLY_FEATURE)
+    {
+        return "E93 cannot write this kind of volume";
+    }
+
+    return NULL;
+}
+
+// Prints "<message>: <path>". I/O and medium errors name the device, and
+// a read-only drive tells why.
 static void print_file_error(char * path, uint8_t result)
 {
-    print((char *) iso9660_error_string(result), ERROR_COLOR);
-    print(": ", ERROR_COLOR);
-    println(path, INPUT_COLOR);
-}
+    struct vfs_volume * volume = vfs_error_volume();
+    struct block_device * device = (volume != NULL) ? block_get(volume->device) : NULL;
 
-// Makes resolved_path the absolute path of path. Prints an error and
-// returns 0 if it is too long.
-static uint8_t resolve_path(char * path)
-{
-    if (path_resolve(current_directory, path, resolved_path, PATH_SIZE) != PATH_OK)
+    line[0] = '\0';
+
+    if (result == VFS_ERROR_NO_MEDIUM && device != NULL && device->kind == BLOCK_KIND_FLOPPY)
     {
-        print("Path is too long: ", ERROR_COLOR);
+        // "No disk in drive A"
+        char letter[2] = { volume->letter, '\0' };
+
+        append_text(line, "No disk in drive ");
+        append_text(line, letter);
+    }
+    else
+    {
+        append_text(line, vfs_error_string(result));
+    }
+
+    if (device != NULL &&
+        (result == VFS_ERROR_IO || (result == VFS_ERROR_NO_MEDIUM && device->kind != BLOCK_KIND_FLOPPY)))
+    {
+        append_text(line, " on ");
+        append_text(line, device->name);
+    }
+
+    if (result == VFS_ERROR_READ_ONLY && volume != NULL && read_only_reason(volume) != NULL)
+    {
+        append_text(line, " (");
+        append_text(line, read_only_reason(volume));
+        append_text(line, ")");
+    }
+
+    print(line, ERROR_COLOR);
+
+    if (path[0] != '\0')
+    {
+        print(": ", ERROR_COLOR);
         println(path, INPUT_COLOR);
-        return 0;
     }
-
-    return 1;
+    else
+    {
+        print("\n", ERROR_COLOR);
+    }
 }
 
-static char upper_case_char(char character)
+// Takes the path from the arguments of a command: the text up to its end,
+// spaces included, or a text in double quotes. Prints an error and returns
+// NULL if more follows the quotes.
+static char * path_argument(char * command_name, char * arguments)
 {
-    if (character >= 'a' && character <= 'z')
+    uint32_t length = strlen(arguments);
+
+    while (length > 0 && arguments[length - 1] == ' ')
     {
-        return character - 'a' + 'A';
+        arguments[--length] = '\0';
     }
 
-    return character;
-}
-
-static uint8_t names_equal_ignoring_case(const char * name_1, const char * name_2, uint32_t length)
-{
-    for (uint32_t i = 0; i < length; i++)
+    if (arguments[0] != '"')
     {
-        if (upper_case_char(name_1[i]) != upper_case_char(name_2[i]))
-        {
-            return 0;
-        }
+        return arguments;
     }
 
-    return 1;
+    char * end = arguments + 1;
+
+    while (*end != '\0' && *end != '"')
+    {
+        end++;
+    }
+
+    if (*end != '"')
+    {
+        println("The closing \" is missing.", ERROR_COLOR);
+        return NULL;
+    }
+
+    *end = '\0';
+
+    char * rest = end + 1;
+
+    while (*rest == ' ')
+    {
+        rest++;
+    }
+
+    if (*rest != '\0')
+    {
+        command_argument_error(command_name, rest);
+        return NULL;
+    }
+
+    return arguments + 1;
 }
 
-// Names are found without regard to case, so "CD /BOOT" opens "/boot".
-// This changes each component of an existing absolute path to the case
-// that its directory entry has on the CD.
-static void use_names_from_cd(char * path)
+static void rtc_clock(struct vfs_time * now)
 {
-    uint32_t start = 1;
+    struct rtc_time time;
 
-    while (path[start] != '\0')
+    now->year = 0;
+
+    if (rtc_read(&time))
     {
-        uint32_t length = 0;
-        while (path[start + length] != '\0' && path[start + length] != '/')
-        {
-            length++;
-        }
-
-        // Open the parent directory: the path up to this component
-        char saved = path[start];
-        path[start] = '\0';
-
-        iso9660_file_t parent;
-        uint8_t result = iso9660_open(path, &parent);
-
-        path[start] = saved;
-
-        iso9660_dir_entry_t entry;
-        uint32_t position = 0;
-
-        while (result == ISO9660_OK &&
-               (result = iso9660_read_directory(&parent, &position, &entry)) == ISO9660_OK)
-        {
-            if (strlen(entry.name) == length && names_equal_ignoring_case(entry.name, path + start, length))
-            {
-                memory_copy((uint8_t *) entry.name, (uint8_t *) (path + start), length);
-                break;
-            }
-        }
-
-        start += length;
-        if (path[start] == '/')
-        {
-            start++;
-        }
+        now->year = time.year;
+        now->month = time.month;
+        now->day = time.day;
+        now->hour = time.hour;
+        now->minute = time.minute;
+        now->second = time.second;
     }
 }
 
 void mount_cdrom(void)
 {
-    println("Mounting the CD-ROM file system...", OUTPUT_COLOR);
-
     uint8_t result = iso9660_mount();
 
-    if (result == ISO9660_OK)
-    {
-        char drive_str[12] = "";
-        int_to_ascii(iso9660_get_drive(), drive_str);
-
-        print("ISO 9660 file system mounted from IDE device ", OUTPUT_COLOR);
-        print(drive_str, OUTPUT_COLOR);
-        println(".", OUTPUT_COLOR);
-    }
-    else
+    // Only a failure is shown at startup; DRIVES lists the volumes
+    if (result != ISO9660_OK)
     {
         print("CD-ROM file system is not mounted: ", ERROR_COLOR);
         println((char *) iso9660_error_string(result), ERROR_COLOR);
     }
 }
 
-void change_directory(char * path)
+// "IDE 0, MBR 1"
+static void describe_place(struct vfs_volume * volume, char * text)
 {
+    struct block_device * device = block_get(volume->device);
+    char where[16];
+
+    text[0] = '\0';
+    append_text(text, (device != NULL) ? device->name : "?");
+
+    if (device != NULL && device->kind == BLOCK_KIND_CDROM)
+    {
+        append_text(text, ", CD-ROM");
+        return;
+    }
+
+    if (device != NULL && device->kind == BLOCK_KIND_FLOPPY)
+    {
+        const char * drive = floppy_drive_name(device->driver_index);
+
+        if (drive != NULL)
+        {
+            append_text(text, ", ");
+            append_text(text, drive);
+        }
+        return;
+    }
+
+    partition_describe(&volume->partition, where);
+    append_text(text, ", ");
+    append_text(text, where);
+}
+
+// Starts the floppy driver. The controller and the drives that it found
+// are not shown here; a controller that cannot be used is.
+static void start_floppy_drives(void)
+{
+    println("Detecting floppy drives...", OUTPUT_COLOR);
+
+    switch (floppy_init())
+    {
+        case FLOPPY_INIT_OK:
+        case FLOPPY_INIT_NO_CONTROLLER:
+        case FLOPPY_INIT_NO_DRIVES:
+            break;
+        case FLOPPY_INIT_NO_DMA_BUFFER:
+            println("The floppy drives are not used: no buffer for ISA DMA.", ERROR_COLOR);
+            break;
+        default:
+            println("The floppy controller does not answer; the floppy drives are not used.", ERROR_COLOR);
+            break;
+    }
+}
+
+void file_system_init(void)
+{
+    start_floppy_drives();
+    ide_block_register();
+    mount_cdrom();
+
+    vfs_set_clock(rtc_clock);
+    vfs_init();
+    iso9660_vfs_add();
+}
+
+// Prints the current directory of the volume, such as "C:\BOOT"
+static void print_directory_of(struct vfs_volume * volume)
+{
+    vfs_format_path(volume, volume->current, line, LINE_SIZE);
+    println(line, OUTPUT_COLOR);
+}
+
+void change_drive(char letter)
+{
+    uint8_t result = vfs_set_current_drive(letter);
+
+    if (result != VFS_OK)
+    {
+        char drive[3] = { letter, ':', '\0' };
+        print_file_error(drive, result);
+    }
+}
+
+// Whether the path is only a drive, such as "C:"
+static uint8_t is_drive_only(const char * path)
+{
+    return ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':' &&
+           path[2] == '\0';
+}
+
+void change_directory(char * arguments)
+{
+    char * path = path_argument("CD", arguments);
+
+    if (path == NULL)
+    {
+        return;
+    }
+
     if (path[0] == '\0')
     {
         print_working_directory();
         return;
     }
 
-    if (!resolve_path(path))
+    // "CD X:" prints the current directory of that drive, as in DOS
+    if (is_drive_only(path))
     {
+        struct vfs_volume * volume = vfs_find_drive(path[0]);
+        uint8_t result = (volume != NULL) ? vfs_check_volume(volume) : VFS_ERROR_INVALID_DRIVE;
+
+        if (result != VFS_OK)
+        {
+            print_file_error(path, result);
+            return;
+        }
+
+        print_directory_of(volume);
         return;
     }
 
-    iso9660_file_t directory;
-    uint8_t result = iso9660_open(resolved_path, &directory);
+    uint8_t result = vfs_change_directory(path);
 
-    if (result == ISO9660_OK && !(directory.flags & ISO9660_FILE_FLAG_DIRECTORY))
-    {
-        result = ISO9660_ERROR_NOT_DIRECTORY;
-    }
-
-    if (result != ISO9660_OK)
+    if (result != VFS_OK)
     {
         print_file_error(path, result);
-        return;
     }
-
-    use_names_from_cd(resolved_path);
-    memory_copy((uint8_t *) resolved_path, (uint8_t *) current_directory, strlen(resolved_path) + 1);
 }
 
 void print_working_directory(void)
 {
-    println(current_directory, OUTPUT_COLOR);
+    struct vfs_volume * volume = vfs_current_drive();
+
+    if (volume == NULL)
+    {
+        println("No drive.", ERROR_COLOR);
+        return;
+    }
+
+    print_directory_of(volume);
 }
 
-void list_directory(char * path)
+// "2026-11-29 12:34  " or spaces without a date
+static void append_time(char * text, const struct vfs_time * time)
 {
-    if (!resolve_path(path))
+    char number[12];
+
+    if (time->year == 0)
+    {
+        append_text(text, "                  ");
+        return;
+    }
+
+    uint32_t values[5] = { time->month, time->day, time->hour, time->minute, 0 };
+    const char * separators[4] = { "-", " ", ":", "  " };
+
+    int_to_ascii(time->year, number);
+    append_text(text, number);
+    append_text(text, "-");
+
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        if (values[i] < 10)
+        {
+            append_text(text, "0");
+        }
+
+        int_to_ascii((int32_t) values[i], number);
+        append_text(text, number);
+        append_text(text, separators[i]);
+    }
+}
+
+static void append_padded(char * text, const char * part, uint32_t width, uint8_t right)
+{
+    uint32_t length = strlen((char *) part);
+
+    if (right)
+    {
+        for (uint32_t i = length; i < width; i++)
+        {
+            append_text(text, " ");
+        }
+    }
+
+    append_text(text, part);
+
+    if (!right)
+    {
+        for (uint32_t i = length; i < width; i++)
+        {
+            append_text(text, " ");
+        }
+    }
+}
+
+void list_directory(char * arguments)
+{
+    char * path = path_argument("DIR", arguments);
+
+    if (path == NULL)
     {
         return;
     }
 
-    iso9660_file_t directory;
-    uint8_t result = iso9660_open(resolved_path, &directory);
+    struct vfs_volume * volume = NULL;
+    uint8_t result = vfs_open(path, &volume, &entry, actual_path, PATH_SIZE);
 
-    if (result == ISO9660_OK && !(directory.flags & ISO9660_FILE_FLAG_DIRECTORY))
+    if (result == VFS_OK && !entry.node.is_directory)
     {
-        result = ISO9660_ERROR_NOT_DIRECTORY;
+        result = VFS_ERROR_NOT_DIRECTORY;
     }
 
-    if (result != ISO9660_OK)
+    if (result != VFS_OK)
     {
         print_file_error(path, result);
         return;
     }
 
-    iso9660_dir_entry_t entry;
+    struct vfs_node directory = entry.node;
     uint32_t position = 0;
     uint32_t entries = 0;
+    uint32_t files = 0;
+    uint64_t bytes = 0;
+    uint8_t printing = TRUE;
 
-    while ((result = iso9660_read_directory(&directory, &position, &entry)) == ISO9660_OK)
+    pager_start();
+
+    line[0] = '\0';
+    append_text(line, "Directory of ");
+    vfs_format_path(volume, actual_path, line + strlen(line), LINE_SIZE - strlen(line));
+    printing = pager_println(line, OUTPUT_COLOR);
+
+    while (printing && (result = volume->operations->read_directory(volume, &directory, &position, &listed)) == VFS_OK)
     {
-        if (entry.is_directory)
+        char number[21];
+
+        line[0] = '\0';
+        append_time(line, &listed.modified);
+
+        if (listed.node.is_directory)
         {
-            print("<DIR>       ", VARIABLE_COLOR);
+            append_text(line, "<DIR>       ");
         }
         else
         {
-            char size_str[12] = "";
-            int_to_ascii((int32_t) entry.size, size_str);
-
-            // Right-align the size in a 11 character column
-            for (uint16_t i = strlen(size_str); i < 11; i++)
-            {
-                print(" ", OUTPUT_COLOR);
-            }
-            print(size_str, OUTPUT_COLOR);
-            print(" ", OUTPUT_COLOR);
+            format_number(listed.node.size, number);
+            append_padded(line, number, 11, 1);
+            append_text(line, " ");
+            files++;
+            bytes += listed.node.size;
         }
 
-        println(entry.name, OUTPUT_COLOR);
+        // FAT volumes show the short name too, as DOS does
+        if (listed.short_name[0] != '\0')
+        {
+            append_padded(line, listed.short_name, 13, 0);
+        }
+
+        append_text(line, listed.name);
+
+        printing = pager_println(line, listed.node.is_directory ? VARIABLE_COLOR : OUTPUT_COLOR);
         entries++;
     }
 
-    if (result != ISO9660_END)
+    if (!printing)
+    {
+        return;
+    }
+
+    if (result != VFS_END)
     {
         print_file_error(path, result);
         return;
     }
 
-    char entries_str[12] = "";
-    int_to_ascii((int32_t) entries, entries_str);
+    char number[21];
+    char size_text[16];
 
-    print(entries_str, OUTPUT_COLOR);
-    println(" entries", OUTPUT_COLOR);
+    int_to_ascii((int32_t) entries, number);
+    line[0] = '\0';
+    append_text(line, number);
+    append_text(line, " entries");
+    printing = pager_println(line, OUTPUT_COLOR);
+
+    format_number(bytes, number);
+    line[0] = '\0';
+    append_text(line, number);
+    append_text(line, " bytes in ");
+    int_to_ascii((int32_t) files, number);
+    append_text(line, number);
+    append_text(line, (files == 1) ? " file" : " files");
+
+    uint64_t total = 0;
+    uint64_t free = 0;
+
+    if (!(volume->read_only & VFS_READ_ONLY_FILE_SYSTEM) && vfs_space(volume, &total, &free) == VFS_OK)
+    {
+        memory_format_size(free, size_text);
+        append_text(line, ", ");
+        append_text(line, size_text);
+        append_text(line, " free");
+    }
+
+    if (printing)
+    {
+        pager_println(line, OUTPUT_COLOR);
+    }
 }
 
-void print_file(char * path)
+void print_file(char * arguments)
 {
+    char * path = path_argument("TYPE", arguments);
+
+    if (path == NULL)
+    {
+        return;
+    }
+
     if (path[0] == '\0')
     {
         println("Usage: TYPE <file>", ERROR_COLOR);
         return;
     }
 
-    if (!resolve_path(path))
-    {
-        return;
-    }
+    struct vfs_volume * volume = NULL;
+    uint8_t result = vfs_open(path, &volume, &entry, NULL, 0);
 
-    iso9660_file_t file;
-    uint8_t result = iso9660_open(resolved_path, &file);
-
-    if (result == ISO9660_OK && (file.flags & ISO9660_FILE_FLAG_DIRECTORY))
+    if (result == VFS_OK && entry.node.is_directory)
     {
         println("This is a directory, use DIR to list it.", ERROR_COLOR);
         return;
     }
 
-    uint32_t offset = 0;
+    struct vfs_node file = entry.node;
+    uint64_t offset = 0;
     uint32_t bytes_read = 0;
     char last_character = '\n';
+    uint8_t printing = TRUE;  // FALSE when Q was pressed at the pager prompt
 
-    while (result == ISO9660_OK)
+    pager_start();
+
+    // The file is read a part at a time, so a file of any size can be shown
+    while (result == VFS_OK && printing)
     {
-        result = iso9660_read(&file, offset, file_buffer, sizeof(file_buffer), &bytes_read);
+        result = volume->operations->read(volume, &file, offset, file_buffer, sizeof(file_buffer), &bytes_read);
 
         if (bytes_read == 0)
         {
             break;
         }
 
-        for (uint32_t i = 0; i < bytes_read; i++)
+        for (uint32_t i = 0; i < bytes_read && printing; i++)
         {
             char character = (char) file_buffer[i];
 
             if (character == '\t')
             {
-                print("    ", OUTPUT_COLOR);
+                printing = pager_print("    ", OUTPUT_COLOR);
             }
             else if (character == '\n' || (character >= ' ' && character <= '~') || (uint8_t) character >= 0x80)
             {
                 // Bytes from 80h are parts of UTF-8 characters, which the
                 // screen decodes
-                print_char(character, OUTPUT_COLOR);
+                printing = pager_print_char(character, OUTPUT_COLOR);
             }
             else if (character != '\r')
             {
                 // Control characters
-                print_char('?', OUTPUT_COLOR);
+                printing = pager_print_char('?', OUTPUT_COLOR);
             }
 
             last_character = character;
@@ -291,14 +603,196 @@ void print_file(char * path)
         offset += bytes_read;
     }
 
+    if (!printing)
+    {
+        // The pager erased its prompt; the shell prompt goes in its place
+        return;
+    }
+
     // Keep the prompt on its own line
     if (last_character != '\n')
     {
         print("\n", OUTPUT_COLOR);
     }
 
-    if (result != ISO9660_OK)
+    if (result != VFS_OK)
     {
         print_file_error(path, result);
+    }
+}
+
+static void directory_command(char * name, char * arguments, uint8_t make)
+{
+    char * path = path_argument(name, arguments);
+
+    if (path == NULL)
+    {
+        return;
+    }
+
+    if (path[0] == '\0')
+    {
+        print("Usage: ", ERROR_COLOR);
+        print(name, ERROR_COLOR);
+        println(" <path>", ERROR_COLOR);
+        return;
+    }
+
+    uint8_t result = make ? vfs_make_directory(path) : vfs_remove_directory(path);
+
+    if (result != VFS_OK)
+    {
+        print_file_error(path, result);
+    }
+}
+
+void make_directory(char * arguments)
+{
+    directory_command("MKDIR", arguments, 1);
+}
+
+void make_directory_short(char * arguments)
+{
+    directory_command("MD", arguments, 1);
+}
+
+void remove_directory(char * arguments)
+{
+    directory_command("RMDIR", arguments, 0);
+}
+
+void remove_directory_short(char * arguments)
+{
+    directory_command("RD", arguments, 0);
+}
+
+// The notes under a volume in DRIVES: why it cannot be used or written
+static uint8_t print_volume_notes(struct vfs_volume * volume, uint8_t result)
+{
+    static const char hex_digits[] = "0123456789ABCDEF";
+    struct block_device * device = block_get(volume->device);
+
+    line[0] = '\0';
+
+    if (volume->state == VFS_STATE_NO_FILE_SYSTEM && volume->partition.type != 0)
+    {
+        char type[4] = { hex_digits[volume->partition.type >> 4], hex_digits[volume->partition.type & 0x0F], 'h',
+                         '\0' };
+
+        append_text(line, "  No file system that E93 knows (type ");
+        append_text(line, type);
+        append_text(line, ")");
+    }
+    else if (volume->state == VFS_STATE_NO_FILE_SYSTEM)
+    {
+        append_text(line, "  No file system that E93 knows");
+    }
+    else if (volume->state == VFS_STATE_UNSUPPORTED && volume->fs_type == VFS_FS_XTAF)
+    {
+        append_text(line, "  XTAF (the Xbox 360's FATX) is not supported");
+    }
+    else if (volume->state == VFS_STATE_NO_MEDIUM && device != NULL && device->kind == BLOCK_KIND_FLOPPY)
+    {
+        append_text(line, "  No disk in the drive");
+    }
+    else if (result != VFS_OK)
+    {
+        append_text(line, "  ");
+        append_text(line, vfs_error_string(result));
+    }
+    else if (read_only_reason(volume) != NULL)
+    {
+        append_text(line, "  Read-only: ");
+        append_text(line, read_only_reason(volume));
+    }
+
+    if (line[0] == '\0')
+    {
+        return TRUE;
+    }
+
+    return pager_println(line, WARNING_COLOR);
+}
+
+void list_drives(void)
+{
+    pager_start();
+
+    if (!pager_println("Drive  Type     Size      Free      Label        Where", OUTPUT_COLOR))
+    {
+        return;
+    }
+
+    for (uint32_t i = 0; i < vfs_volume_count(); i++)
+    {
+        struct vfs_volume * volume = vfs_volume_at(i);
+        char letter[3] = { volume->letter ? volume->letter : '-', volume->letter ? ':' : ' ', '\0' };
+        char size_text[16];
+        char where[LINE_SIZE];
+        char label[13];
+        uint64_t total = 0;
+        uint64_t free = 0;
+        uint8_t result = volume->last_error;
+
+        if (volume->letter != 0)
+        {
+            result = vfs_space(volume, &total, &free);
+        }
+
+        line[0] = '\0';
+        append_padded(line, letter, 7, 0);
+        append_padded(line, (volume->state == VFS_STATE_MOUNTED || volume->fs_type != VFS_FS_NONE)
+                                ? vfs_fs_name(volume->fs_type) : "-", 9, 0);
+
+        if (result == VFS_OK)
+        {
+            memory_format_size(total, size_text);
+            append_padded(line, size_text, 10, 0);
+            memory_format_size(free, size_text);
+            append_padded(line, (volume->read_only & VFS_READ_ONLY_FILE_SYSTEM) ? "-" : size_text, 10, 0);
+        }
+        else
+        {
+            memory_format_size(volume->partition.count * BLOCK_SECTOR_SIZE, size_text);
+            append_padded(line, (volume->partition.count != 0) ? size_text : "-", 10, 0);
+            append_padded(line, "-", 10, 0);
+        }
+
+        // The label, cut at a character boundary to fit its column
+        uint32_t length = 0;
+
+        while (volume->label[length] != '\0' && length < 12)
+        {
+            length++;
+        }
+
+        while (length > 0 && volume->label[length] != '\0' && ((uint8_t) volume->label[length] & 0xC0) == 0x80)
+        {
+            length--;
+        }
+
+        memory_copy((uint8_t *) volume->label, (uint8_t *) label, length);
+        label[length] = '\0';
+        append_padded(line, (length > 0) ? label : "-", 13, 0);
+
+        describe_place(volume, where);
+        append_text(line, where);
+
+        if (!pager_println(line, OUTPUT_COLOR) || !print_volume_notes(volume, result))
+        {
+            return;
+        }
+    }
+
+    struct vfs_volume * current = vfs_current_drive();
+
+    if (current != NULL)
+    {
+        char drive[4] = { current->letter, ':', '\0', '\0' };
+
+        line[0] = '\0';
+        append_text(line, "Current drive: ");
+        append_text(line, drive);
+        pager_println(line, OUTPUT_COLOR);
     }
 }

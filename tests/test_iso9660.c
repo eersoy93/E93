@@ -4,8 +4,10 @@
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
  */
 
-// Runs the kernel's ISO 9660 and pci.ids code on the host. The CD-ROM
-// driver is replaced by functions that read sectors from the E93 ISO image.
+// Runs the kernel's ISO 9660 and pci.ids code on the host, and the ISO
+// 9660 volume behind the common file system interface (fs/vfs.h) as the
+// shell uses it. The CD-ROM driver is replaced by functions that read
+// sectors from the E93 ISO image.
 //
 // Usage: test_iso9660 path/to/E93.iso path/to/pci.ids
 
@@ -15,8 +17,11 @@
 #include <string.h>
 #include <strings.h>
 
+#include "../src/drivers/block.h"
 #include "../src/drivers/cdrom.h"
 #include "../src/fs/iso9660.h"
+#include "../src/fs/iso9660_vfs.h"
+#include "../src/fs/vfs.h"
 #include "../src/libc/pci_ids.h"
 
 // kmalloc() in memory.c refers to this linker symbol of the kernel
@@ -299,6 +304,158 @@ static void test_pci_ids_lookup(void)
     CHECK(strcmp(utf8_entry.device_name, "82\xD0\xA1" "935 [MachOne] Integrated PCI Audio Processor") == 0);
 }
 
+static void set_details(struct pci_ids_details * details, uint16_t subsystem_vendor_id, uint16_t subsystem_id,
+                        uint8_t class_id, uint8_t subclass_id, uint8_t prog_if)
+{
+    memset(details, 'x', sizeof(*details));
+    details->subsystem_vendor_id = subsystem_vendor_id;
+    details->subsystem_id = subsystem_id;
+    details->class_id = class_id;
+    details->subclass_id = subclass_id;
+    details->prog_if = prog_if;
+}
+
+static void test_pci_ids_lookup_details(void)
+{
+    struct pci_ids_entry entries[] =
+    {
+        {0x8086, 0x1237, "", ""},  // QEMU's host bridge
+        {0x8086, 0x7010, "", ""},  // QEMU's IDE controller
+        {0x1234, 0x1111, "", ""},  // QEMU's VGA, its vendor is not listed
+        {0x1af4, 0x1000, "", ""},  // virtio network card, a subsystem of a higher vendor
+        {0x8086, 0x10d3, "", ""},  // e1000e, its subsystem is not listed
+        {0x1b36, 0x0001, "", ""},  // QEMU's PCI-to-PCI bridge
+    };
+    struct pci_ids_details details[6];
+    uint32_t reads_before = sector_reads;
+
+    set_details(&details[0], 0x1af4, 0x1100, 0x06, 0x00, 0x00);
+    set_details(&details[1], 0x1af4, 0x1100, 0x01, 0x01, 0x80);
+    set_details(&details[2], 0x1af4, 0x1100, 0x03, 0x00, 0x00);
+    set_details(&details[3], 0x8086, 0x0000, 0x00, 0xff, 0x00);
+    set_details(&details[4], 0x8086, 0x0000, 0xff, 0x00, 0x00);
+    set_details(&details[5], 0x0000, 0x0000, 0x06, 0x04, 0x01);
+
+    CHECK(pci_ids_lookup_details(entries, details, 6) == ISO9660_OK);
+    // The whole file is read, for the classes at its end
+    CHECK(sector_reads > reads_before);
+
+    // The names of the entries are as with pci_ids_lookup()
+    CHECK(strcmp(entries[0].vendor_name, "Intel Corporation") == 0);
+    CHECK(strcmp(entries[0].device_name, "440FX - 82441FX PMC [Natoma]") == 0);
+    CHECK(strcmp(entries[1].device_name, "82371SB PIIX3 IDE [Natoma/Triton II]") == 0);
+    CHECK(entries[2].vendor_name[0] == '\0' && entries[2].device_name[0] == '\0');
+    CHECK(strcmp(entries[3].device_name, "Virtio network device") == 0);
+    CHECK(strcmp(entries[5].device_name, "QEMU PCI-PCI bridge") == 0);
+
+    CHECK(strcmp(details[0].subsystem_vendor_name, "Red Hat, Inc.") == 0);
+    CHECK(strcmp(details[0].subsystem_name, "Qemu virtual machine") == 0);
+    CHECK(strcmp(details[0].class_name, "Bridge") == 0);
+    CHECK(strcmp(details[0].subclass_name, "Host bridge") == 0);
+    CHECK(details[0].prog_if_name[0] == '\0');
+
+    CHECK(strcmp(details[1].subsystem_name, "Qemu virtual machine") == 0);
+    CHECK(strcmp(details[1].class_name, "Mass storage controller") == 0);
+    CHECK(strcmp(details[1].subclass_name, "IDE interface") == 0);
+    CHECK(strcmp(details[1].prog_if_name, "ISA Compatibility mode-only controller, supports bus mastering") == 0);
+
+    // The subsystem vendor is listed, but the device is not
+    CHECK(strcmp(details[2].subsystem_vendor_name, "Red Hat, Inc.") == 0);
+    CHECK(details[2].subsystem_name[0] == '\0');
+    CHECK(strcmp(details[2].class_name, "Display controller") == 0);
+    CHECK(strcmp(details[2].subclass_name, "VGA compatible controller") == 0);
+    CHECK(strcmp(details[2].prog_if_name, "VGA controller") == 0);
+
+    // A subsystem vendor with a higher ID than all the entries' vendors;
+    // a subclass that is not listed
+    CHECK(strcmp(details[3].subsystem_vendor_name, "Intel Corporation") == 0);
+    CHECK(strcmp(details[3].class_name, "Unclassified device") == 0);
+    CHECK(details[3].subclass_name[0] == '\0');
+
+    // The last class of the list
+    CHECK(strcmp(details[4].subsystem_vendor_name, "Intel Corporation") == 0);
+    CHECK(details[4].subsystem_name[0] == '\0');
+    CHECK(strcmp(details[4].class_name, "Unassigned class") == 0);
+    CHECK(details[4].subclass_name[0] == '\0');
+
+    CHECK(strcmp(details[5].subclass_name, "PCI bridge") == 0);
+    CHECK(strcmp(details[5].prog_if_name, "Subtractive decode") == 0);
+
+    // A class that is not listed
+    struct pci_ids_entry entry = {0x8086, 0x1237, "", ""};
+    set_details(&details[0], 0x1af4, 0x1100, 0x7e, 0x00, 0x00);
+    CHECK(pci_ids_lookup_details(&entry, details, 1) == ISO9660_OK);
+    CHECK(details[0].class_name[0] == '\0' && details[0].subclass_name[0] == '\0');
+    CHECK(details[0].prog_if_name[0] == '\0');
+    CHECK(strcmp(details[0].subsystem_name, "Qemu virtual machine") == 0);
+}
+
+// The volume as the shell sees it: the CD-ROM is the current drive, C:
+// without hard disks, and cannot be written
+static void test_volume(void)
+{
+    static struct vfs_dir_entry entry;
+    struct vfs_volume * volume = NULL;
+    char path[PATH_SIZE];
+    char text[PATH_SIZE];
+    char buffer[64];
+    uint32_t done = 0;
+
+    block_reset();
+    vfs_reset();
+    vfs_init();
+    CHECK(iso9660_vfs_add() == 'C');
+    CHECK(vfs_current_drive() == vfs_find_drive('c'));
+    CHECK(strcmp(vfs_current_drive()->label, "ISOIMAGE") == 0);
+
+    CHECK(vfs_open("/boot/test.txt", &volume, &entry, path, sizeof(path)) == VFS_OK);
+    CHECK(strcmp(path, "/boot/test.txt") == 0);
+    CHECK(!entry.node.is_directory && entry.node.size == 27);
+    CHECK(volume->operations->read(volume, &entry.node, 6, buffer, 4, &done) == VFS_OK && done == 4);
+    CHECK(memcmp(buffer, "from", 4) == 0);
+
+    // Either separator, the drive, and case do not matter; the actual
+    // path has the names as on the CD
+    CHECK(vfs_open("C:\\BOOT\\Grub", &volume, &entry, path, sizeof(path)) == VFS_OK);
+    CHECK(strcmp(path, "/boot/grub") == 0 && entry.node.is_directory);
+    CHECK(vfs_open("D:\\BOOT", &volume, &entry, NULL, 0) == VFS_ERROR_INVALID_DRIVE);
+    CHECK(vfs_open("/boot/missing.txt", &volume, &entry, NULL, 0) == VFS_ERROR_NOT_FOUND);
+    CHECK(vfs_open("/boot/test.txt/x", &volume, &entry, NULL, 0) == VFS_ERROR_NOT_DIRECTORY);
+
+    // CD keeps the case of the CD, and relative paths start there
+    CHECK(vfs_change_directory("BOOT") == VFS_OK);
+    vfs_format_path(vfs_current_drive(), vfs_current_drive()->current, text, sizeof(text));
+    CHECK(strcmp(text, "C:\\boot") == 0);
+    CHECK(vfs_open("test.txt", &volume, &entry, NULL, 0) == VFS_OK);
+    CHECK(vfs_open("C:grub", &volume, &entry, NULL, 0) == VFS_OK && entry.node.is_directory);
+    CHECK(vfs_change_directory("..\\docs") == VFS_OK);
+    CHECK(strcmp(vfs_current_drive()->current, "/docs") == 0);
+    CHECK(vfs_change_directory("/boot/test.txt") == VFS_ERROR_NOT_DIRECTORY);
+    CHECK(strcmp(vfs_current_drive()->current, "/docs") == 0);
+
+    // The directory has the 4 license files, with their dates
+    CHECK(vfs_open("\\docs", &volume, &entry, NULL, 0) == VFS_OK);
+    struct vfs_node directory = entry.node;
+    uint32_t position = 0;
+    uint32_t count = 0;
+
+    while (volume->operations->read_directory(volume, &directory, &position, &entry) == VFS_OK)
+    {
+        CHECK(!entry.node.is_directory && entry.node.size > 0 && entry.modified.year >= 2024);
+        count++;
+    }
+    CHECK(count == 4);
+
+    // Read-only
+    CHECK(vfs_make_directory("C:\\NEW") == VFS_ERROR_READ_ONLY);
+    CHECK(vfs_remove_directory("/boot/grub") == VFS_ERROR_READ_ONLY);
+    CHECK(vfs_remove_directory("/") == VFS_ERROR_IS_ROOT);
+
+    uint64_t total = 0;
+    uint64_t free = 0;
+    CHECK(vfs_space(volume, &total, &free) == VFS_OK && total == (uint64_t) iso9660_get_blocks() * 2048 && free == 0);
+}
+
 int main(int argc, char * argv[])
 {
     if (argc != 3)
@@ -333,6 +490,8 @@ int main(int argc, char * argv[])
     test_read_directory();
     test_license_files();
     test_pci_ids_lookup();
+    test_pci_ids_lookup_details();
+    test_volume();
 
     free(pci_ids);
     fclose(iso_image);

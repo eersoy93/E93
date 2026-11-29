@@ -9,6 +9,10 @@
 
 #include <stdint.h>
 
-void list_pci_devices(void);
+// The PCIDEVS command: lists the PCI devices, and with /V their
+// configuration: the class, the command and status registers, the
+// interrupt, the bridge windows, the BARs with their sizes and the
+// capabilities
+void list_pci_devices(char * arguments);
 
 #endif

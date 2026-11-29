@@ -6,6 +6,7 @@
 
 #include "init.h"
 
+#include "../cpu/cpu.h"
 #include "../cpu/isr.h"
 #include "../drivers/ide.h"
 #include "ending.h"
@@ -28,7 +29,7 @@ void init(void)
 
     isr_install();
     irq_install();
-    ide_init(0x1F0, 0x3F6, 0x170, 0x376, 0x000);
-    ide_print_devices();
-    mount_cdrom();
+    cpu_init();
+    ide_init();
+    file_system_init();
 }

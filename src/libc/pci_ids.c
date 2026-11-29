@@ -8,14 +8,23 @@
 //
 //   8086  Intel Corporation             <- vendor ID and name
 //   <TAB>1237  440FX - 82441FX PMC      <- device ID and name of that vendor
+//   <TAB><TAB>1af4 1100  Qemu virtual machine  <- subsystem of that device
 //
-// Lines that start with '#' are comments. Subsystem lines (two TABs) and
-// the device class list at the end of the file are skipped.
+// The list of device classes at the end of the file looks like this:
+//
+//   C 01  Mass storage controller       <- class ID and name
+//   <TAB>01  IDE interface              <- subclass of that class
+//   <TAB><TAB>80  ISA Compatibility ... <- programming interface
+//
+// Lines that start with '#' are comments. pci_ids_lookup() skips the
+// subsystems and the classes.
 
 #include "pci_ids.h"
 
 #include "../drivers/cdrom.h"
 #include "../fs/iso9660.h"
+
+#include <stddef.h>
 
 #define PCI_IDS_LINE_SIZE  256
 
@@ -173,7 +182,120 @@ static void copy_name(char * destination, const char * source)
     destination[length] = '\0';
 }
 
-uint8_t pci_ids_lookup(struct pci_ids_entry * entries, uint32_t count)
+// Reads an ID of exactly two hex digits that is followed by a space
+static uint8_t parse_class_id(const char * text, uint8_t * id)
+{
+    int high = hex_digit_value(text[0]);
+    int low = (high < 0) ? -1 : hex_digit_value(text[1]);
+
+    if (low < 0 || text[2] != ' ')
+    {
+        return 0;
+    }
+
+    *id = (uint8_t) ((high << 4) | low);
+
+    return 1;
+}
+
+// What the line being read belongs to
+#define SECTION_NONE     0
+#define SECTION_VENDOR   1   // A vendor and its devices
+#define SECTION_CLASS    2   // A device class and its subclasses
+
+static void clear_details(struct pci_ids_details * details)
+{
+    details->subsystem_vendor_name[0] = '\0';
+    details->subsystem_name[0] = '\0';
+    details->class_name[0] = '\0';
+    details->subclass_name[0] = '\0';
+    details->prog_if_name[0] = '\0';
+}
+
+// The lines of a vendor (no TAB), of one of its devices (one TAB) and of
+// a subsystem of that device (two TABs)
+static void match_vendor_line(struct pci_ids_entry * entries, struct pci_ids_details * details, uint32_t count,
+                              uint16_t vendor_id)
+{
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (entries[i].vendor_id == vendor_id)
+        {
+            copy_name(entries[i].vendor_name, line + 4);
+        }
+
+        if (details != NULL && details[i].subsystem_vendor_id == vendor_id)
+        {
+            copy_name(details[i].subsystem_vendor_name, line + 4);
+        }
+    }
+}
+
+static void match_device_line(struct pci_ids_entry * entries, uint32_t count, uint16_t vendor_id,
+                              uint16_t device_id)
+{
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (entries[i].vendor_id == vendor_id && entries[i].device_id == device_id)
+        {
+            copy_name(entries[i].device_name, line + 5);
+        }
+    }
+}
+
+static void match_subsystem_line(struct pci_ids_entry * entries, struct pci_ids_details * details, uint32_t count,
+                                 uint16_t vendor_id, uint16_t device_id)
+{
+    uint16_t subsystem_vendor_id = 0;
+    uint16_t subsystem_id = 0;
+
+    if (!parse_id(line + 2, &subsystem_vendor_id) || !parse_id(line + 7, &subsystem_id))
+    {
+        return;
+    }
+
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (entries[i].vendor_id == vendor_id && entries[i].device_id == device_id
+            && details[i].subsystem_vendor_id == subsystem_vendor_id && details[i].subsystem_id == subsystem_id)
+        {
+            copy_name(details[i].subsystem_name, line + 11);
+        }
+    }
+}
+
+// The lines of a class ("C" and the ID), of a subclass (one TAB) and of a
+// programming interface (two TABs). level is 0, 1 or 2 for them.
+static void match_class_line(struct pci_ids_details * details, uint32_t count, uint8_t level, uint8_t class_id,
+                             uint8_t subclass_id, uint8_t prog_if, const char * name)
+{
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (details[i].class_id != class_id)
+        {
+            continue;
+        }
+
+        if (level == 0)
+        {
+            copy_name(details[i].class_name, name);
+        }
+        else if (details[i].subclass_id == subclass_id)
+        {
+            if (level == 1)
+            {
+                copy_name(details[i].subclass_name, name);
+            }
+            else if (details[i].prog_if == prog_if)
+            {
+                copy_name(details[i].prog_if_name, name);
+            }
+        }
+    }
+}
+
+// Looks up the names; details is NULL for pci_ids_lookup()
+static uint8_t lookup(struct pci_ids_entry * entries, struct pci_ids_details * details, uint32_t count)
 {
     uint16_t highest_vendor_id = 0;
 
@@ -185,6 +307,11 @@ uint8_t pci_ids_lookup(struct pci_ids_entry * entries, uint32_t count)
         if (entries[i].vendor_id > highest_vendor_id)
         {
             highest_vendor_id = entries[i].vendor_id;
+        }
+
+        if (details != NULL)
+        {
+            clear_details(&details[i]);
         }
     }
 
@@ -200,50 +327,101 @@ uint8_t pci_ids_lookup(struct pci_ids_entry * entries, uint32_t count)
     reader.length = 0;
     reader.result = ISO9660_OK;
 
-    uint8_t in_vendor = 0;
+    uint8_t section = SECTION_NONE;
+    uint8_t in_device = 0;
     uint16_t vendor_id = 0;
+    uint16_t device_id = 0;
+    uint8_t in_subclass = 0;
+    uint8_t class_id = 0;
+    uint8_t subclass_id = 0;
     uint16_t id = 0;
+    uint8_t small_id = 0;
 
     while (read_line(&reader, line, sizeof(line)))
     {
-        if (line[0] == '\t')
+        if (line[0] == '#' || line[0] == '\0')
         {
-            if (in_vendor && parse_id(line + 1, &id))
+            continue;
+        }
+
+        if (section == SECTION_VENDOR && line[0] == '\t')
+        {
+            if (line[1] == '\t')
             {
-                for (uint32_t i = 0; i < count; i++)
+                if (details != NULL && in_device)
                 {
-                    if (entries[i].vendor_id == vendor_id && entries[i].device_id == id)
-                    {
-                        copy_name(entries[i].device_name, line + 5);
-                    }
+                    match_subsystem_line(entries, details, count, vendor_id, device_id);
                 }
+            }
+            else if (parse_id(line + 1, &id))
+            {
+                device_id = id;
+                in_device = 1;
+                match_device_line(entries, count, vendor_id, device_id);
+            }
+            else
+            {
+                in_device = 0;
+            }
+        }
+        else if (section == SECTION_CLASS && line[0] == '\t')
+        {
+            if (line[1] == '\t')
+            {
+                if (in_subclass && parse_class_id(line + 2, &small_id))
+                {
+                    match_class_line(details, count, 2, class_id, subclass_id, small_id, line + 4);
+                }
+            }
+            else if (parse_class_id(line + 1, &small_id))
+            {
+                subclass_id = small_id;
+                in_subclass = 1;
+                match_class_line(details, count, 1, class_id, subclass_id, 0, line + 3);
+            }
+            else
+            {
+                in_subclass = 0;
             }
         }
         else if (parse_id(line, &id))
         {
-            // The vendors are sorted by ID, so no later line can match
-            if (id > highest_vendor_id)
+            // The vendors are sorted by ID, so no later line can match,
+            // and without details nothing after the vendors is needed
+            if (details == NULL && id > highest_vendor_id)
             {
                 break;
             }
 
             vendor_id = id;
-            in_vendor = 1;
-
-            for (uint32_t i = 0; i < count; i++)
-            {
-                if (entries[i].vendor_id == vendor_id)
-                {
-                    copy_name(entries[i].vendor_name, line + 4);
-                }
-            }
+            section = SECTION_VENDOR;
+            in_device = 0;
+            match_vendor_line(entries, details, count, vendor_id);
         }
-        else if (line[0] != '#' && line[0] != '\0')
+        else if (details != NULL && line[0] == 'C' && line[1] == ' ' && parse_class_id(line + 2, &small_id))
         {
-            // Another list, such as the device classes ("C 00  ..."), begins
-            in_vendor = 0;
+            class_id = small_id;
+            section = SECTION_CLASS;
+            in_subclass = 0;
+            match_class_line(details, count, 0, class_id, 0, 0, line + 4);
+        }
+        else
+        {
+            // Another list, such as the device classes ("C 00  ...") for
+            // pci_ids_lookup(), begins
+            section = SECTION_NONE;
         }
     }
 
     return reader.result;
+}
+
+uint8_t pci_ids_lookup(struct pci_ids_entry * entries, uint32_t count)
+{
+    return lookup(entries, NULL, count);
+}
+
+uint8_t pci_ids_lookup_details(struct pci_ids_entry * entries, struct pci_ids_details * details, uint32_t count)
+{
+    return lookup(entries, details, count);
 }

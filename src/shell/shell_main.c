@@ -15,22 +15,38 @@
 #include "../libc/boolean.h"
 #include "../libc/init.h"
 #include "../libc/io.h"
+#include "../libc/mem_libc.h"
 #include "../libc/string.h"
 #include "../libc/vga_libc.h"
 #include "../libc/video.h"
 
 void shell_main(uint32_t magic, struct multiboot_info * mb_info)
 {
-    cls();
-
-    uint32_t win_mode = 0;
-
+    // Without the magic number, mb_info is not the Multiboot information
     if (magic != MULTIBOOT_VALID)
     {
+        cls();
         println("Invalid magic number!", ERROR_COLOR);
 
         halt();
     }
+
+    // The memory information is in GRUB's memory, so it is read first
+    uint32_t map_address = 0;
+    uint32_t map_length = 0;
+
+    if (mb_info->flags & MB_INFO_MEM_MAP)
+    {
+        map_address = mb_info->mmap_addr;
+        map_length = mb_info->mmap_length;
+    }
+
+    memory_init(map_address, map_length, (mb_info->flags & MB_INFO_MEMORY) != 0, mb_info->mem_lower,
+                mb_info->mem_upper);
+
+    cls();
+
+    uint32_t win_mode = 0;
 
     if (!(mb_info->flags & (1 << 2)))
     {

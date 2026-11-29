@@ -7,22 +7,42 @@
 #ifndef FILE_LIBC_H
 #define FILE_LIBC_H
 
-// Mounts the CD-ROM file system and reports the result
+// The shell commands for drives, directories and files. Paths are as
+// fs/vfs.h describes them: "C:\DOCS\NEW", "C:NEW", "\DOCS", "DOCS/NEW",
+// with '\' or '/'. A path with spaces may also be put in double quotes.
+
+// Mounts the CD-ROM file system; prints an error if it cannot
 void mount_cdrom(void);
 
-// Paths that do not start with '/' are relative to the current directory,
-// which is the root directory at the start.
+// Registers the disks, mounts the CD-ROM, finds the volumes and gives them
+// drive letters. Prints only the floppy controller line and errors; DRIVES
+// lists the volumes.
+void file_system_init(void);
 
-// Changes the current directory; an empty path prints it instead
-void change_directory(char * path);
+// "X:": makes the drive the current drive
+void change_drive(char letter);
 
-// Prints the current directory, such as "/boot/grub"
+// Changes the current directory of a drive; an empty path prints the
+// current directory, and "X:" prints that drive's current directory
+void change_directory(char * arguments);
+
+// Prints the current drive and directory, such as "C:\BOOT\GRUB"
 void print_working_directory(void);
 
-// Lists a directory of the CD-ROM; an empty path is the current directory
-void list_directory(char * path);
+// Lists a directory; an empty path is the current directory
+void list_directory(char * arguments);
 
-// Prints a text file of the CD-ROM
-void print_file(char * path);
+// Prints a text file
+void print_file(char * arguments);
+
+// MKDIR and MD, RMDIR and RD
+void make_directory(char * arguments);
+void make_directory_short(char * arguments);
+void remove_directory(char * arguments);
+void remove_directory_short(char * arguments);
+
+// DRIVES: lists the volumes with their letters, file systems, sizes,
+// free space, labels and where they are
+void list_drives(void);
 
 #endif

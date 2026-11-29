@@ -169,12 +169,21 @@ typedef struct {
     char name[ISO9660_NAME_SIZE];  // Without the ";1" version suffix
     uint32_t size;
     uint8_t is_directory;
+    iso9660_file_t file;           // To open the entry
+    iso9660_datetime_t recorded;   // The recording date and time
 } iso9660_dir_entry_t;
 
 // Looks for an ISO 9660 volume on the CD-ROM drives and mounts the first one
 uint8_t iso9660_mount(void);
 uint8_t iso9660_is_mounted(void);
 uint8_t iso9660_get_drive(void);
+
+// The root directory, the size in 2048-byte blocks and the volume
+// identifier (without its trailing spaces, at most 32 characters) of the
+// mounted volume
+uint8_t iso9660_get_root(iso9660_file_t * root);
+uint32_t iso9660_get_blocks(void);
+void iso9660_get_label(char * label, uint32_t size);
 
 // Finds a file or directory by its path, such as "/BOOT/E93.ELF".
 // Names are matched without regard to case and to the ";1" suffix.

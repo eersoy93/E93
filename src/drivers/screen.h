@@ -49,4 +49,8 @@ uint8_t screen_set_mode(uint8_t mode_index);
 // Returns the current VGA mode, or -1 before the first screen_set_mode() call
 int screen_get_mode(void);
 
+// The size of the text console of the current mode
+int screen_get_cols(void);
+int screen_get_rows(void);
+
 #endif

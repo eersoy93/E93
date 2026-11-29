@@ -16,6 +16,12 @@ void allocate_page(void)
     uint32_t physical_address = 0;
     uint32_t page = kmalloc(1000, 1, &physical_address);
 
+    if (page == 0)
+    {
+        println("Out of memory: the kernel heap is full.", ERROR_COLOR);
+        return;
+    }
+
     char page_str[16] = "";
     hex_to_ascii(page, page_str);
 

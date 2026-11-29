@@ -21,9 +21,40 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
   `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt`,
   `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
   `/docs/cc0.txt`.
-- `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
-  `test_font.c` for the font data, `test_iso9660.c` for the ISO 9660 and pci.ids code, which reads
-  `src/E93.iso`) and the QEMU boot test (`boot_test.py`).
+- `src/gen/` holds the files made during the build: `font_data.c` and
+  `git_hash.h` (written by `src/Makefile` itself when make reads it, shown by
+  the `VER` command). The version number is in `src/shell/version.h`.
+- A shell command is one entry in the `commands[]` table of
+  `src/shell/command.c`, in alphabetical order, with its description, usage
+  and argument help for `HELP`. Output that can be longer than a screen goes
+  through the pager (`src/libc/pager.h`); switches such as `/V` are parsed
+  with `src/libc/switches.h`.
+- Storage drivers register their devices through the block device layer
+  (`src/drivers/block.h`) and return error codes; they do not print. The
+  file systems (ISO 9660, FAT12/16/32, exFAT, FATX) are behind the VFS
+  (`src/fs/vfs.h`).
+- Drive letters: `A:` and `B:` are the floppy drives, the hard disk volumes
+  get `C:` onward (disks by IDE slot, volumes in partition table order), and
+  the CD-ROM gets the next letter and is the current drive at startup.
+- The decoding code that has no hardware access (`cpu_decode.c`,
+  `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`,
+  `ata_identify.c`, `floppy_decode.c`, `src/fs/`) is tested on the host; keep
+  hardware access out of it.
+- The floppy driver's ISA DMA buffer is a static area of the kernel image,
+  which must stay below 16 MB. E93 must still boot with 2 MB of RAM.
+- Some source files have CRLF line endings; keep the line endings of the
+  file being edited.
+- `tests/` holds the host-side unit tests (`test_libc.c` for the C library
+  and the decoding code, `test_font.c` for the font data, `test_iso9660.c`
+  for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
+  `test_fs.py` with `fs_tool.c` for the partition and file system code on
+  disk images; `exfat_image.py` and `fatx_image.py` make and check exFAT and
+  FATX images) and the QEMU boot test (`boot_test.py`), which also boots
+  with other CPUs, memory sizes, ISA devices, hard disks and floppy disks.
+  `make -C tests sanitize` runs the host tests with ASan and UBSan.
+- The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`) and
+  `exfatprogs` on the host; the tests of a missing tool are skipped.
+  `make test` takes about 3.5 minutes.
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without

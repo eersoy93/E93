@@ -6,6 +6,24 @@ FONT_FILES = $(wildcard data/fonts/*.hex)
 OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o) $(FONT_DATA:.c=.o)
 DEPS = $(SOURCES_C:.c=.d) $(FONT_DATA:.c=.d)
 
+# The git hash of the build, for the VER command: the short hash of HEAD,
+# with "-dirty" when the working tree has changes (untracked files too), or
+# "unknown" without git, without commits, or when the sources are not the
+# top of their own git repository. make works it out each time it reads
+# this file, so no rule has to run for it.
+GIT_TOP := $(shell git -C .. rev-parse --show-toplevel 2>/dev/null)
+GIT_COMMIT := $(if $(filter $(realpath ..),$(realpath $(GIT_TOP))),$(shell git -C .. rev-parse --short=7 HEAD 2>/dev/null))
+GIT_CHANGES := $(if $(GIT_COMMIT),$(shell GIT_OPTIONAL_LOCKS=0 git -C .. status --porcelain 2>/dev/null))
+GIT_HASH := $(if $(GIT_COMMIT),$(GIT_COMMIT)$(if $(GIT_CHANGES),-dirty),unknown)
+
+# The hash goes to shell/version.c in a header, which is written again only
+# when the hash changes, so that nothing is built again for the same hash
+GIT_HASH_HEADER = gen/git_hash.h
+GIT_HASH_LINE = \#define E93_GIT_HASH "$(GIT_HASH)"
+ifneq ($(MAKECMDGOALS),clean)
+$(shell mkdir -p gen; echo '$(GIT_HASH_LINE)' | cmp -s - $(GIT_HASH_HEADER) || echo '$(GIT_HASH_LINE)' > $(GIT_HASH_HEADER))
+endif
+
 CC = i686-linux-gnu-gcc
 # The cross compiler targets i686 by default and emits CMOV instructions,
 # which pre-i686 CPUs (386, 486, Pentium, AMD K5/K6, ...) do not have.

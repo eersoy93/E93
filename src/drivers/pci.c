@@ -8,6 +8,158 @@
 
 #include "../cpu/drvutils.h"
 #include "../cpu/ports.h"
+#include "pci_decode.h"
+
+#define EFLAGS_IF  0x200
+
+// The value of the configuration address port (0CF8h) for a register
+static uint32_t pci_config_address(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset)
+{
+    return 0x80000000 | ((uint32_t) bus << 16) | ((uint32_t) (slot & 0x1F) << 11)
+           | ((uint32_t) (func & 0x07) << 8) | (offset & 0xFC);
+}
+
+uint32_t pci_config_read_dword(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset)
+{
+    port_dword_out(0xCF8, pci_config_address(bus, slot, func, offset));
+    return port_dword_in(0xCFC);
+}
+
+void pci_config_write_dword(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint32_t value)
+{
+    port_dword_out(0xCF8, pci_config_address(bus, slot, func, offset));
+    port_dword_out(0xCFC, value);
+}
+
+// Writes the command register. The status register in the upper half of
+// the dword gets zeros, which change nothing: its bits are read-only or
+// cleared by writing ones.
+static void pci_write_command(uint8_t bus, uint8_t slot, uint8_t func, uint16_t command)
+{
+    pci_config_write_dword(bus, slot, func, PCI_REGISTER_COMMAND, command);
+}
+
+// Writes the value to the register and returns what it reads back, then
+// writes the old value back
+static uint32_t pci_probe_register(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint32_t old_value,
+                                   uint32_t value)
+{
+    pci_config_write_dword(bus, slot, func, offset, value);
+    uint32_t read_back = pci_config_read_dword(bus, slot, func, offset);
+    pci_config_write_dword(bus, slot, func, offset, old_value);
+
+    return read_back;
+}
+
+void pci_read_bars(uint8_t bus, uint8_t slot, uint8_t func, uint8_t header_type, boolean size,
+                   struct pci_bar_registers * registers)
+{
+    uint8_t rom_offset = pci_rom_offset(header_type);
+
+    registers->count = pci_bar_count(header_type);
+    registers->sized = size;
+    registers->has_rom = rom_offset != 0;
+    registers->rom_value = 0;
+    registers->rom_mask = 0;
+
+    for (uint8_t i = 0; i < registers->count; i++)
+    {
+        registers->values[i] = pci_config_read_dword(bus, slot, func, (uint8_t) (PCI_REGISTER_BAR_0 + 4 * i));
+        registers->masks[i] = 0;
+    }
+
+    if (registers->has_rom)
+    {
+        registers->rom_value = pci_config_read_dword(bus, slot, func, rom_offset);
+    }
+
+    if (!size || (registers->count == 0 && !registers->has_rom))
+    {
+        registers->sized = FALSE;
+        return;
+    }
+
+    // While a BAR holds all ones, the device must not decode its address,
+    // so I/O and memory decoding are turned off, and nothing may use the
+    // device then: no interrupts, and nothing printed (the device may be
+    // the video card, or the bridge in front of it). Bus mastering is
+    // left as it is.
+    uint32_t eflags;
+
+    asm volatile("pushfl\n\tpopl %0\n\tcli" : "=r"(eflags) : : "memory");
+
+    uint16_t command = (uint16_t) (pci_config_read_dword(bus, slot, func, PCI_REGISTER_COMMAND) & 0xFFFF);
+    uint16_t decode = command & (PCI_COMMAND_IO | PCI_COMMAND_MEMORY);
+
+    if (decode != 0)
+    {
+        pci_write_command(bus, slot, func, (uint16_t) (command & ~decode));
+    }
+
+    // Each half of a 64-bit BAR is sized as a BAR of its own; the decoding
+    // puts them together
+    for (uint8_t i = 0; i < registers->count; i++)
+    {
+        registers->masks[i] = pci_probe_register(bus, slot, func, (uint8_t) (PCI_REGISTER_BAR_0 + 4 * i),
+                                                 registers->values[i], 0xFFFFFFFF);
+    }
+
+    // The enable bit (bit 0) stays 0 while the ROM BAR is sized
+    if (registers->has_rom)
+    {
+        registers->rom_mask = pci_probe_register(bus, slot, func, rom_offset, registers->rom_value, 0xFFFFF800);
+    }
+
+    if (decode != 0)
+    {
+        pci_write_command(bus, slot, func, command);
+    }
+
+    if (eflags & EFLAGS_IF)
+    {
+        asm volatile("sti" : : : "memory");
+    }
+}
+
+boolean pci_find_class(uint8_t class_id, uint8_t subclass_id, uint8_t * bus, uint8_t * slot, uint8_t * func)
+{
+    for (uint32_t bus_number = 0; bus_number < 256; bus_number++)
+    {
+        for (uint8_t device = 0; device < 32; device++)
+        {
+            if (pci_config_read_word((uint8_t) bus_number, device, 0, 0) == 0xFFFF)
+            {
+                continue;
+            }
+
+            uint32_t header = pci_config_read_dword((uint8_t) bus_number, device, 0, 0x0C);
+
+            // Bit 7 of the header type: the device has eight functions
+            uint8_t functions = (header & 0x00800000) ? 8 : 1;
+
+            for (uint8_t function = 0; function < functions; function++)
+            {
+                if (pci_config_read_word((uint8_t) bus_number, device, function, 0) == 0xFFFF)
+                {
+                    continue;
+                }
+
+                // The class code is in the upper half of register 08h
+                uint32_t class_code = pci_config_read_dword((uint8_t) bus_number, device, function, 0x08);
+
+                if ((uint8_t) (class_code >> 24) == class_id && (uint8_t) (class_code >> 16) == subclass_id)
+                {
+                    *bus = (uint8_t) bus_number;
+                    *slot = device;
+                    *func = function;
+                    return TRUE;
+                }
+            }
+        }
+    }
+
+    return FALSE;
+}
 
 uint16_t pci_config_read_word(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset)
 {

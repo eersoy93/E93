@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../libc/boolean.h"
+
 struct pci_device_type_common
 {
     uint16_t device_id;
@@ -123,6 +125,37 @@ struct pci_device_type_2
 };
 
 uint16_t pci_config_read_word(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset);
+
+// Read and write the dword of the configuration space that has the offset
+// (the low two bits of the offset are ignored)
+uint32_t pci_config_read_dword(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset);
+void pci_config_write_dword(uint8_t bus, uint8_t slot, uint8_t func, uint8_t offset, uint32_t value);
+
+// The BARs of a function, as pci_read_bars() reads them
+struct pci_bar_registers
+{
+    uint8_t count;          // The BARs of the header type, from 0x10 on
+    boolean sized;          // The masks were read
+    uint32_t values[6];
+    uint32_t masks[6];      // What each BAR read back after all ones were written
+    boolean has_rom;        // The header type has an expansion ROM BAR
+    uint32_t rom_value;
+    uint32_t rom_mask;      // What it read back after 0xFFFFF800 was written
+};
+
+// Reads the BARs and the expansion ROM BAR of a function with the header
+// type. With size TRUE, it also writes all ones to each of them and reads
+// what comes back, which tells their sizes (see pci_decode_bar()), and
+// writes the old values back. For that, it turns off I/O and memory
+// decoding in the command register, and the interrupts, for well under a
+// millisecond, and then puts them back as they were.
+void pci_read_bars(uint8_t bus, uint8_t slot, uint8_t func, uint8_t header_type, boolean size,
+                   struct pci_bar_registers * registers);
+
+// Finds the first function of the class and subclass, on every bus number
+// in order. Returns FALSE if there is none. Use it only when there is a PCI
+// bus (isa_pci_present() in isa.h).
+boolean pci_find_class(uint8_t class_id, uint8_t subclass_id, uint8_t * bus, uint8_t * slot, uint8_t * func);
 
 uint16_t pci_get_vendor_id(uint8_t bus, uint8_t slot);
 uint16_t pci_get_device_id(uint8_t bus, uint8_t slot);

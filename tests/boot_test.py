@@ -11,6 +11,7 @@
 # Usage: boot_test.py path/to/E93.iso
 
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -19,12 +20,243 @@ import time
 
 VGA_TEXT_ADDRESS = 0xB8000
 
-FONTS_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "data", "fonts")
+REPOSITORY_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+FONTS_DIRECTORY = os.path.join(REPOSITORY_DIRECTORY, "src", "data", "fonts")
 
 # The UTF-8 text of /boot/unicode.txt, and how text modes show it with
 # code page 437: characters that it does not have become '?'
 UNICODE_TEXT = "Unicode: \u00e7\u011f\u0131\u00f6\u015f\u00fc \u00c7\u011e\u0130\u00d6\u015e\u00dc \u20ac"
 UNICODE_TEXT_CP437 = "Unicode: \u00e7??\u00f6?\u00fc \u00c7??\u00d6?\u00dc ?"
+
+# The pager (src/libc/pager.h) shows this on the last row when the screen is
+# full of new output, and waits for a key: Q stops, other keys go on
+PAGER_PROMPT = "-- Press a key for more, Q to stop --"
+
+# What HELP prints for each command, in its order
+HELP_LINES = [
+    "BEEP: Beeps from the PC speaker.",
+    "CD: Changes the current directory.",
+    "CLS: Clears the screen.",
+    "DIR: Lists a directory.",
+    "DRIVES: Lists the drives, their file systems and free space.",
+    "END: Halts the CPU.",
+    "HELP: Lists the commands or shows how a command is used.",
+    "IDEDEVS: Lists IDE devices.",
+    "ISADEVS: Lists ISA devices and their ports.",
+    "MD: Makes a directory (short for MKDIR).",
+    "MEM: Shows the total, used and free memory.",
+    "MEMMAP: Shows the BIOS memory map and where E93 is in it.",
+    "MKDIR: Makes a directory.",
+    "PAGE: Requests a kernel allocation.",
+    "PCIDEVS: Lists PCI devices.",
+    "PWD: Prints the current directory.",
+    "RD: Removes an empty directory (short for RMDIR).",
+    "RMDIR: Removes an empty directory.",
+    "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
+    "TYPE: Prints a text file.",
+    "VER: Shows the version of E93.",
+    "VGAMODE: Lists or sets the VGA modes.",
+]
+
+# What VER /V shows after the version and the git hash
+VER_LICENSE_LINES = [
+    "Licenses:",
+    "  E93's own code: MIT License (/docs/license.txt)",
+    "  E93.elf and E93.iso: GNU GPLv2 (/docs/gplv2.txt),",
+    "    because they include parts of GNU GRUB 0.97",
+    "  /etc/pci.ids: 3-clause BSD License (/docs/bsd3.txt)",
+    "  Modern DOS fonts (text modes): CC0 1.0 (/docs/cc0.txt)",
+    "  Unscii fonts (graphics modes): Public domain",
+]
+
+# What SHOWCPU shows for the CPU models of QEMU (TCG): the -cpu option
+# (None for QEMU's default, qemu32), the brand, the model, whether the speed
+# is an estimate (without a TSC), lines that SHOWCPU /V shows, and feature
+# flags that it must and must not list. The extra boots with older CPU
+# models run the paths for CPUs without a TSC and of other vendors.
+SHOWCPU_DEFAULT = (None, "Intel", "QEMU Virtual CPU version 2.5+", False,
+                   ["Vendor string: GenuineIntel",
+                    "Family 6, model 6, stepping 3 (signature 0x663)",
+                    "Brand string: QEMU Virtual CPU version 2.5+",
+                    "FPU type: 387 or later",
+                    "Speed measurement: TSC against the PIT"],
+                   ["FPU", "TSC", "CMOV", "SSE2"], ["3DNOW"])
+SHOWCPU_OLDER_MODELS = [
+    ("486", "Intel", "486DX4", True,
+     ["CPUID: Yes, highest leaf 0x1",
+      "Vendor string: GenuineIntel",
+      "Family 4, model 8, stepping 0 (signature 0x480)",
+      "FPU type: 387 or later",
+      "Speed measurement: Timing loop against the PIT (no TSC)"],
+     ["FPU"], ["TSC", "CMOV", "MMX"]),
+    ("pentium", "Intel", "Pentium MMX (P55C)", False,
+     ["CPUID: Yes, highest leaf 0x1",
+      "Family 5, model 4, stepping 3 (signature 0x543)",
+      "Speed measurement: TSC against the PIT"],
+     ["FPU", "TSC", "CX8", "MMX"], ["CMOV", "SSE"]),
+    ("athlon", "AMD", "QEMU Virtual CPU version 2.5+", False,
+     ["Vendor string: AuthenticAMD",
+      "Family 6, model 2, stepping 3 (signature 0x623)",
+      "Speed measurement: TSC against the PIT"],
+     ["FPU", "TSC", "MMX", "MMXEXT", "3DNOW"], []),
+]
+
+# The speed in MHz must be in this range: the host's speed is not known
+SHOWCPU_SPEED_RANGE = (1, 100000)
+
+# The types of MEMMAP, from src/libc/memory_map.c
+MEMMAP_TYPES = ["Available", "Reserved", "ACPI reclaimable", "ACPI NVS", "Bad memory", "Disabled",
+                "Persistent memory"]
+
+# The extra boots with other RAM sizes (-m, in MB): the 2 MB that the README
+# gives as the least E93 needs, and more than 4 GB, which a 32-bit kernel
+# without PAE cannot use all of. QEMU's default is 128 MB.
+MEMORY_DEFAULT_MB = 128
+MEMORY_SMALL_MB = 2
+MEMORY_LARGE_MB = 4608
+
+# ISADEVS: the rows of the device table that every boot has, by their ports:
+# the IRQ, the DMA channel and the device's text. Only the cards in the ISA
+# slots are listed, so the default machine has none. The extra boot has no
+# PCI bus (-machine isapc) and the ISA cards of ISADEVS_EXTRA_DEVICES.
+ISADEVS_COMMON_ROWS = {}
+ISADEVS_EMPTY_LINE = "No ISA devices were found."
+
+# The startup line of the floppy driver, which does not show what it found
+FLOPPY_STARTUP_LINE = "Detecting floppy drives..."
+
+ISADEVS_HEADER = "I/O ports      IRQ DMA  Device"
+ISADEVS_PNP_LINE = "ISA Plug and Play: No cards answered the isolation (read port 20B)"
+
+# What ISADEVS must not show: the parts of the motherboard, VGA, the
+# interfaces that need not be cards (the IDE channels, the floppy disk
+# controller, the serial and parallel ports, which every boot has) and the
+# notes and columns that it showed before
+ISADEVS_NOT_SHOWN = ["DMA controller", "DMA page registers", "Interrupt controller", "Timer", "PC speaker",
+                     "Keyboard controller", "Real-time clock", "VGA", "BIOS equipment:", "Not found:",
+                     "Not probed:", "Found", "detected", "standard", "PS/2 mouse", "IDE channel",
+                     "Floppy controller", "Serial port", "Parallel port", "COM", "LPT"]
+
+# The ISA cards of the extra boot: the QEMU device, its options and its row.
+# -serial and -parallel twice give COM1 and COM2, LPT1 and LPT2, which have
+# no row (None): they must not be listed. A boot without the card must not
+# show its name.
+ISADEVS_NE2000_MAC = "52:54:00:E9:30:01"
+ISADEVS_EXTRA_DEVICES = [
+    ("sb16", ["-device", "sb16,audiodev=snd"],
+     "220-22F", ("5", "1", "Sound Blaster 16, DSP 4.05, 16-bit DMA 5, IRQ/DMA from its mixer")),
+    ("adlib", ["-device", "adlib,audiodev=snd"],
+     "388-38B", ("-", "-", "FM synthesizer (AdLib compatible), OPL2 or OPL3")),
+    ("ne2k_isa", ["-device", "ne2k_isa,iobase=0x300,irq=9,mac=" + ISADEVS_NE2000_MAC.lower()],
+     "300-31F", ("-", "-", "Ethernet (NE2000 compatible), MAC " + ISADEVS_NE2000_MAC)),
+    ("isa-serial", ["-serial", "null", "-serial", "null"],
+     "2F8-2FF", None),
+    ("isa-parallel", ["-parallel", "null", "-parallel", "null"],
+     "278-27F", None),
+]
+
+# Devices that no boot has: ISADEVS must never show them
+ISADEVS_ABSENT_NAMES = ["Game port", "MIDI interface"]
+
+# PCIDEVS /V on QEMU's default machine: lines that each device's block must
+# have. The addresses, sizes and IRQs are checked against "info pci" of the
+# QEMU monitor instead, since the BIOS chooses them.
+PCIDEVS_DEFAULT_LINES = {
+    "00:00.0": ["00:00.0 8086:1237 Intel Corporation 440FX - 82441FX PMC [Natoma]",
+                "  Class: 06 Bridge; subclass 00 Host bridge; interface 00",
+                "  Revision: 02; header type 00: device",
+                "  Subsystem: 1AF4:1100 Red Hat, Inc. Qemu virtual machine",
+                "  Command: 0x0103 (I/O, memory, SERR#)",
+                "  Status: 0x0000 (DEVSEL fast)",
+                "  BAR sizes: not read (host bridge)",
+                "  Capabilities: none"],
+    "00:01.0": ["00:01.0 8086:7000 Intel Corporation 82371SB PIIX3 ISA [Natoma/Triton II]",
+                "  Class: 06 Bridge; subclass 01 ISA bridge; interface 00",
+                "  Revision: 00; header type 80: device, multi-function",
+                "  BARs: none"],
+    "00:01.1": ["00:01.1 8086:7010 Intel Corporation 82371SB PIIX3 IDE [Natoma/Triton II]",
+                "  Class: 01 Mass storage controller; subclass 01 IDE interface; interface 80 "
+                "ISA Compatibility mode-only controller, supports bus mastering",
+                "  Status: 0x0280 (fast back-to-back, DEVSEL medium)"],
+    "00:01.3": ["00:01.3 8086:7113 Intel Corporation 82371AB/EB/MB PIIX4 ACPI",
+                "  Class: 06 Bridge; subclass 80 Bridge; interface 00"],
+    "00:02.0": ["00:02.0 1234:1111 Unknown Vendor and Device",
+                "  Class: 03 Display controller; subclass 00 VGA compatible controller; interface 00 VGA controller",
+                "  Subsystem: 1AF4:1100 Red Hat, Inc."],
+    "00:03.0": ["00:03.0 8086:100E Intel Corporation 82540EM Gigabit Ethernet Controller",
+                "  Class: 02 Network controller; subclass 00 Ethernet controller; interface 00",
+                "  Subsystem: 1AF4:1100 Red Hat, Inc. QEMU Virtual Machine"],
+}
+
+# The devices that the boot with more RAM adds: a PCI-to-PCI bridge with an
+# e1000e card behind it, and a virtio device with a 64-bit BAR, which have
+# capabilities. They are left out when QEMU does not have them.
+PCIDEVS_EXTRA_DEVICES = [
+    ("pci-bridge", ["-device", "pci-bridge,id=bridge1,chassis_nr=1"],
+     "00:04.0", ["00:04.0 1B36:0001 Red Hat, Inc. QEMU PCI-PCI bridge",
+                 "  Class: 06 Bridge; subclass 04 PCI bridge; interface 00 Normal decode",
+                 "  Revision: 00; header type 01: PCI-to-PCI bridge",
+                 "  Buses: primary 00, secondary 01, subordinate 01"],
+     ["MSI", "PCI Hot-Plug"]),
+    ("e1000e", ["-device", "e1000e,bus=bridge1,addr=1"],
+     "01:01.0", ["01:01.0 8086:10D3 Intel Corporation 82574L Gigabit Network Connection",
+                 "  Class: 02 Network controller; subclass 00 Ethernet controller; interface 00"],
+     ["Power Management", "MSI", "PCI Express", "MSI-X"]),
+    ("virtio-rng-pci", ["-device", "virtio-rng-pci,addr=5"],
+     "00:05.0", ["00:05.0 1AF4:1005 Red Hat, Inc. Virtio RNG"],
+     ["MSI-X", "Vendor Specific"]),
+]
+
+# IDEDEVS: the devices of a boot, by their slot (channel * 2 + drive), with
+# the rest of their first line, the lines that IDEDEVS shows for them, and
+# lines that IDEDEVS /V must show (with the rows that go on from a line
+# joined to it). "{bus_master}" is replaced by the ports of the bus master
+# registers of the channel, which the BIOS puts in BAR4 of the PIIX IDE
+# function. The firmware revision of QEMU's devices is its version.
+IDEDEVS_CDROM = (2, "Secondary master, ATAPI CD-ROM drive", ["  Model: QEMU DVD-ROM"], [
+    "  Channel: secondary, compatibility mode (fixed), ports 0x170-0x177 and 0x376, IRQ 15, "
+    "bus master ports {bus_master}",
+    "  Controller: PCI 00:01.1, 8086:7010 Intel Corporation 82371SB PIIX3 IDE [Natoma/Triton II]",
+    "  Model: QEMU DVD-ROM",
+    "  Serial number: QM00003",
+    "  Packet device: CD-ROM drive, 12-byte packets, removable media",
+])
+
+# The disks of the boot with 4.5 GB: the name of the raw (sparse) image
+# file, its size, the QEMU device and the IDEDEVS entry. The second disk is
+# larger than 28-bit LBA can address (128 GiB), with 4 KB physical sectors.
+IDEDEVS_DISKS = [
+    ("disk0", 64 << 20, "ide-hd,bus=ide.0,unit=0,model=E93 Test Disk,serial=E93SERIAL0,ver=1.2,rotation_rate=1",
+     (0, "Primary master, ATA disk", ["  Model: E93 Test Disk", "  Size: 131072 sectors, 64 MB"], [
+         "  Channel: primary, compatibility mode (fixed), ports 0x1F0-0x1F7 and 0x3F6, IRQ 14, "
+         "bus master ports {bus_master}",
+         "  Model: E93 Test Disk",
+         "  Serial number: E93SERIAL0",
+         "  Firmware revision: 1.2",
+         "  Capacity: 131072 sectors, 64 MB",
+         "  LBA: 48-bit, 131072 sectors; 28-bit, 131072 sectors",
+         "  CHS: 130/16/63 (default), 130/16/63 (current, 131040 sectors)",
+         "  Sector size: 512 bytes logical, 512 bytes physical",
+         "  Rotation: none (solid state)",
+     ])),
+    ("disk1", 200 << 30, "ide-hd,bus=ide.0,unit=1,serial=E93BIG1,physical_block_size=4096,rotation_rate=7200",
+     (1, "Primary slave, ATA disk", ["  Model: QEMU HARDDISK", "  Size: 419430400 sectors, 200 GB"], [
+         "  Model: QEMU HARDDISK",
+         "  Serial number: E93BIG1",
+         "  Capacity: 419430400 sectors, 200 GB",
+         "  LBA: 48-bit, 419430400 sectors; 28-bit, 268435455 sectors",
+         "  Sector size: 512 bytes logical, 4096 bytes physical",
+         "  Rotation: 7200 rpm",
+     ])),
+    ("card", 32 << 20, "ide-cf,bus=ide.1,unit=1",
+     (3, "Secondary slave, CompactFlash card", ["  Model: QEMU MICRODRIVE", "  Size: 65536 sectors, 32 MB"], [
+         "  Channel: secondary, compatibility mode (fixed), ports 0x170-0x177 and 0x376, IRQ 15, "
+         "bus master ports {bus_master}",
+         "  Model: QEMU MICRODRIVE",
+         "  Capacity: 65536 sectors, 32 MB (removable media)",
+         "  LBA: 28-bit, 65536 sectors",
+     ])),
+]
 
 BOOT_TIMEOUT = 90       # GRUB waits 10 seconds in its menu before booting
 COMMAND_TIMEOUT = 15
@@ -86,6 +318,899 @@ def wait_for_text(monitor, dump_path, text, timeout, cols=80, rows=25):
             return screen
         time.sleep(0.5)
     raise AssertionError("Text not found on screen: %r\n--- Screen ---\n%s" % (text, screen))
+
+
+def wait_for_screen(monitor, dump_path, check, description, timeout, cols=80, rows=25):
+    """Waits until check(rows of the screen) is true."""
+    deadline = time.time() + timeout
+    screen = ""
+    while time.time() < deadline:
+        screen = read_screen(monitor, dump_path, cols, rows)
+        if check(screen.split("\n")):
+            return screen
+        time.sleep(0.5)
+    raise AssertionError("Screen does not show %s\n--- Screen ---\n%s" % (description, screen))
+
+
+def read_paged_output(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT):
+    """Reads the output of a command that may stop at the pager prompt:
+    presses Space at each prompt, until end_text is on the screen without
+    the prompt. Returns the rows of all the screens, so that each line of
+    the output is in them."""
+    rows = []
+    deadline = time.time() + timeout
+    previous = None
+    screen = ""
+    while time.time() < deadline:
+        screen = read_screen(monitor, dump_path)
+        if screen != previous:
+            if PAGER_PROMPT in screen:
+                rows.extend(screen.split("\n"))
+                previous = screen
+                # The screen changes when the pager has taken the key
+                monitor.command("sendkey spc")
+                continue
+            if end_text in screen:
+                rows.extend(screen.split("\n"))
+                return rows
+        time.sleep(0.5)
+    raise AssertionError("Text not found on screen: %r\n--- Screen ---\n%s" % (end_text, screen))
+
+
+def type_rows(text, cols=80):
+    """Returns the screen rows that TYPE prints for an ASCII text: a tab is
+    4 spaces, other control characters are '?', and long lines go on in the
+    next row."""
+    rows = [""]
+    for character in text:
+        if character == "\r":
+            continue
+        if character == "\n":
+            rows.append("")
+            continue
+        if character == "\t":
+            printed = "    "
+        elif " " <= character <= "~":
+            printed = character
+        else:
+            printed = "?"
+        for cell in printed:
+            rows[-1] += cell
+            if len(rows[-1]) == cols:
+                rows.append("")
+    return [row.rstrip() for row in rows]
+
+
+def check_pager(monitor, dump_path):
+    """TYPE of a long file stops at each full screen: 24 new rows, and the
+    pager prompt in the last row."""
+    with open(os.path.join(REPOSITORY_DIRECTORY, "LICENSE.GPLv2")) as license_file:
+        rows = type_rows(license_file.read())
+    assert len(rows) > 3 * 24, "LICENSE.GPLv2 is too short for the pager test"
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "type /docs/gplv2.txt\n")
+    # The command line scrolls away with the first screen of the file
+    wait_for_screen(monitor, dump_path, lambda lines: lines[:24] == rows[0:24] and lines[24] == PAGER_PROMPT,
+                    "the first page of gplv2.txt", COMMAND_TIMEOUT)
+    monitor.command("sendkey spc")
+    wait_for_screen(monitor, dump_path, lambda lines: lines[:24] == rows[24:48] and lines[24] == PAGER_PROMPT,
+                    "the second page of gplv2.txt", COMMAND_TIMEOUT)
+    # Q stops the output; the shell prompt takes the place of the pager prompt
+    monitor.command("sendkey q")
+    wait_for_screen(monitor, dump_path, lambda lines: lines[:24] == rows[24:48] and lines[24] == ">",
+                    "the shell prompt after the second page", COMMAND_TIMEOUT)
+    type_text(monitor, "pwd\n")
+    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+
+
+def read_version():
+    """Returns E93_VERSION from src/shell/version.h."""
+    with open(os.path.join(REPOSITORY_DIRECTORY, "src", "shell", "version.h")) as header:
+        match = re.search(r'^#define E93_VERSION "([^"]+)"$', header.read(), re.MULTILINE)
+    assert match, "E93_VERSION is not in src/shell/version.h"
+    return match.group(1)
+
+
+def read_git_hash():
+    """Returns the git hash that the build should show, found with git
+    here, apart from src/Makefile: the short hash of HEAD, "-dirty" for a
+    changed working tree, or "unknown" without git."""
+    def git(*arguments):
+        try:
+            return subprocess.run(["git", "-C", REPOSITORY_DIRECTORY] + list(arguments),
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  check=True, universal_newlines=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+    top = git("rev-parse", "--show-toplevel")
+    if top is None or os.path.realpath(top) != os.path.realpath(REPOSITORY_DIRECTORY):
+        return "unknown"
+    commit = git("rev-parse", "--short=7", "HEAD")
+    if not commit:
+        return "unknown"
+    assert re.fullmatch("[0-9a-f]{7,40}", commit), commit
+    return commit + "-dirty" if git("status", "--porcelain") else commit
+
+
+def check_version(monitor, dump_path):
+    version_lines = "E93 version %s\nGit hash: %s\n" % (read_version(), read_git_hash())
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "ver\n")
+    wait_for_text(monitor, dump_path, ">ver\n" + version_lines + ">", COMMAND_TIMEOUT)
+    # The switch is case-insensitive
+    for typed in ("VER /V", "ver /v "):
+        type_text(monitor, "cls\n")
+        type_text(monitor, typed + "\n")
+        wait_for_text(monitor, dump_path,
+                      ">" + typed.rstrip() + "\n" + version_lines + "\n".join(VER_LICENSE_LINES) + "\n>",
+                      COMMAND_TIMEOUT)
+    for argument in ("/x", "v", "/v/v"):
+        type_text(monitor, "cls\n")
+        type_text(monitor, "ver /v " + argument + "\n")
+        wait_for_text(monitor, dump_path,
+                      ">ver /v %s\nUnknown argument: %s\nType HELP VER for its usage.\n>" % (argument, argument),
+                      COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "help ver\n")
+    wait_for_text(monitor, dump_path,
+                  ">help ver\n"
+                  "VER: Shows the version of E93.\n"
+                  "Usage: VER [/V]\n"
+                  "  /V: Also shows the licenses of E93 and where their texts are on the CD.\n"
+                  ">", COMMAND_TIMEOUT)
+
+
+def check_showcpu_summary(rows, expected):
+    """Checks the four lines of SHOWCPU at the start of the rows."""
+    _, brand, model, estimated = expected[:4]
+    assert rows[0] == "Brand: " + brand, "\n".join(rows)
+    assert rows[1] == "Model: " + model, "\n".join(rows)
+    match = re.fullmatch(r"Speed: (about )?([0-9]+) MHz", rows[2])
+    assert match, "\n".join(rows)
+    assert (match.group(1) is not None) == estimated, "\n".join(rows)
+    speed = int(match.group(2))
+    assert SHOWCPU_SPEED_RANGE[0] <= speed <= SHOWCPU_SPEED_RANGE[1], "\n".join(rows)
+    assert rows[3] == "FPU: Yes", "\n".join(rows)
+    return speed
+
+
+def showcpu_flags(rows, title):
+    """Returns the feature flags that SHOWCPU /V lists after the title."""
+    if title not in rows:
+        return []
+    flags = []
+    for row in rows[rows.index(title) + 1:]:
+        if not row.startswith("  "):
+            break
+        # The lines end before the last column
+        assert len(row) < 80, row
+        flags.extend(row.split())
+    return flags
+
+
+def check_showcpu(monitor, dump_path, expected):
+    """Checks SHOWCPU and SHOWCPU /V for the expected CPU (see
+    SHOWCPU_DEFAULT). Returns the speed in MHz."""
+    details, present, absent = expected[4:]
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "showcpu\n")
+    screen = wait_for_screen(monitor, dump_path, lambda lines: lines[0] == ">showcpu" and lines[5] == ">",
+                             "the output of SHOWCPU", COMMAND_TIMEOUT)
+    rows = screen.split("\n")
+    speed = check_showcpu_summary(rows[1:5], expected)
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "SHOWCPU /v\n")
+    rows = read_paged_output(monitor, dump_path, "CR0: 0x")
+    rows = rows[rows.index(">SHOWCPU /v") + 1:]
+    # The speed is measured once, at startup
+    assert check_showcpu_summary(rows, expected) == speed, "\n".join(rows)
+    for line in details:
+        assert line in rows, "%r is not in the SHOWCPU /V output:\n%s" % (line, "\n".join(rows))
+    flags = showcpu_flags(rows, "Features:") + showcpu_flags(rows, "Extended features:")
+    for flag in present:
+        assert flag in flags, "%s is not in the flags: %r" % (flag, flags)
+    for flag in absent:
+        assert flag not in flags, "%s is in the flags: %r" % (flag, flags)
+    for row in rows:
+        if row.startswith("L") and " cache: " in row:
+            assert re.fullmatch(r"L[123]( data| instruction)? cache: [0-9]+ [KM]B"
+                                r"(, ([0-9]+-way|direct-mapped|fully associative))?(, [0-9]+-byte lines)?", row), row
+    # With an FPU, E93 clears EM and sets MP in CR0
+    cr0_rows = [row for row in rows if row.startswith("CR0: ")]
+    assert cr0_rows, "\n".join(rows)
+    match = re.fullmatch(r"CR0: 0x([0-9A-F]+) \(([A-Z ]+)\)", cr0_rows[-1])
+    assert match, cr0_rows[-1]
+    cr0, names = int(match.group(1), 16), match.group(2).split()
+    assert cr0 & 0x07 == 0x03 and "PE" in names and "MP" in names and "EM" not in names, cr0_rows[-1]
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "showcpu /v /x\n")
+    wait_for_text(monitor, dump_path,
+                  ">showcpu /v /x\nUnknown argument: /x\nType HELP SHOWCPU for its usage.\n>", COMMAND_TIMEOUT)
+    return speed
+
+
+def run_cpu_boot(iso_path, temp_dir, expected):
+    """Boots with another CPU model of QEMU and checks SHOWCPU."""
+    cpu = expected[0]
+    monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % cpu)
+    dump_path = os.path.join(temp_dir, "screen_%s.bin" % cpu)
+
+    qemu = start_qemu(iso_path, monitor_path, ["-cpu", cpu])
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking the SHOWCPU command with -cpu %s..." % cpu)
+        # Boot the first entry without waiting for the GRUB timeout
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        speed = check_showcpu(monitor, dump_path, expected)
+        print("  %s MHz" % speed)
+    finally:
+        stop_qemu(qemu, monitor)
+
+
+def format_size(size):
+    """Returns the size as memory_format_size() in src/libc/memory_map.c
+    writes it: the largest unit that gives at least 1, in tenths, rounded."""
+    if size < 1024:
+        return "%d byte%s" % (size, "" if size == 1 else "s")
+    unit, shift = 0, 10
+    while unit < 5 and size >> shift >= 1024:
+        unit, shift = unit + 1, shift + 10
+    tenths = (size * 10 + (1 << (shift - 1))) >> shift
+    if tenths >= 10240 and unit < 5:
+        unit, tenths = unit + 1, 10
+    text = str(tenths // 10) if tenths % 10 == 0 else "%d.%d" % (tenths // 10, tenths % 10)
+    return text + " " + ["KB", "MB", "GB", "TB", "PB", "EB"][unit]
+
+
+def command_rows(monitor, dump_path, command):
+    """Clears the screen, runs a command whose output fits on the screen
+    and returns the rows that it printed."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    screen = wait_for_screen(monitor, dump_path, lambda lines: lines[0] == ">" + command and ">" in lines[1:],
+                             "the output of %s" % command, COMMAND_TIMEOUT)
+    rows = screen.split("\n")
+    return rows[1:rows.index(">", 1)]
+
+
+def read_memmap(monitor, dump_path, digits):
+    """Runs MEMMAP, checks its output and returns what it shows: the ranges
+    (first and last address, type), the kernel image (start, end), the
+    heap (start, end) and how much the heap has given (as MEMMAP shows it)."""
+    rows = command_rows(monitor, dump_path, "memmap")
+    text = "\n".join(rows)
+    for row in rows:
+        assert len(row) < 80, text
+    assert re.fullmatch(r"BIOS memory map \(INT 15h, E820h\) from the boot loader, [0-9]+ entries:", rows[0]), text
+    assert rows[1] == "  " + "Address range".ljust(2 * (2 + digits) + 1) + "        Size  Type", text
+
+    ranges = []
+    kernel_range = None
+    index = 2
+    pattern = r"  0x([0-9A-F]{%d})-0x([0-9A-F]{%d}) +(.+?)  (.+)" % (digits, digits)
+    while index < len(rows) and re.fullmatch(pattern, rows[index]):
+        first, last, size, type_name = re.fullmatch(pattern, rows[index]).groups()
+        first, last = int(first, 16), int(last, 16)
+        # The sizes end below "Size", and the types start below "Type"
+        assert rows[index][:len(rows[1]) - len("  Type")].endswith(" " + size), text
+        assert rows[index][len(rows[1]) - len("Type"):] == type_name, text
+        assert size == format_size(last - first + 1), rows[index]
+        if type_name.endswith(", has E93"):
+            assert kernel_range is None, text
+            kernel_range = len(ranges)
+            type_name = type_name[:-len(", has E93")]
+        assert type_name in MEMMAP_TYPES, rows[index]
+        # Sorted, without overlaps, and joined when of the same type
+        if ranges:
+            assert first > ranges[-1][1], text
+            assert first != ranges[-1][1] + 1 or type_name != ranges[-1][2], text
+        ranges.append((first, last, type_name))
+        index += 1
+    assert ranges, text
+
+    def image_line(label, row):
+        match = re.fullmatch(re.escape(label.ljust(18)) + r"0x([0-9A-F]{8})-0x([0-9A-F]{8}), (.+?)(, in the BSS)?",
+                             row)
+        assert match, text
+        start, end = int(match.group(1), 16), int(match.group(2), 16) + 1
+        assert match.group(3) == format_size(end - start), row
+        return start, end
+
+    kernel = image_line("E93 kernel image:", rows[index])
+    code = image_line("  Code:", rows[index + 1])
+    read_only = image_line("  Read-only data:", rows[index + 2])
+    data = image_line("  Data and BSS:", rows[index + 3])
+    stack = image_line("  Stack:", rows[index + 4])
+    # The kernel is loaded at 1 MB, and its parts follow each other
+    assert kernel[0] == 0x100000 and kernel[1] % 4096 == 0, text
+    assert code[0] == kernel[0] and code[1] == read_only[0] and read_only[1] == data[0] and data[1] == kernel[1], text
+    assert data[0] <= stack[0] and stack[1] <= data[1] and stack[1] - stack[0] == 16384, text
+    first, last, type_name = ranges[kernel_range]
+    assert type_name == "Available" and first <= kernel[0] and kernel[1] <= last + 1, text
+
+    match = re.fullmatch(r"Kernel heap:      0x([0-9A-F]{8})-0x([0-9A-F]{8}), (.+) given", rows[index + 5])
+    assert match, text
+    heap = (int(match.group(1), 16), int(match.group(2), 16) + 1)
+    assert heap[0] == kernel[1] and heap[1] == min(last + 1, 0xFFFFF000), text
+    assert len(rows) == index + 6, text
+    return ranges, kernel, heap, match.group(3)
+
+
+def read_mem(monitor, dump_path):
+    """Runs MEM and returns its rows and the KB of each of its lines, by the
+    label, after checking the size in a larger unit."""
+    rows = command_rows(monitor, dump_path, "mem")
+    numbers = {}
+    for row in rows:
+        assert len(row) < 80, "\n".join(rows)
+        match = re.fullmatch(r"( *[A-Za-z0-9 ]+:) +([0-9]+) KB( \(([0-9.]+ [KMGTPE]B)\))?( \(.+\))?", row)
+        if match:
+            kb = int(match.group(2))
+            assert len(match.group(1)) <= 16 and len(row[:row.index(" KB")]) == 23, row
+            # From 1 MB on, also in MB or GB
+            assert (match.group(4) is not None) == (kb >= 1024), row
+            assert match.group(4) is None or match.group(4) == format_size(kb * 1024), row
+            numbers[match.group(1).strip().rstrip(":")] = kb
+    return rows, numbers
+
+
+def check_memory(monitor, dump_path, megabytes, page_kb=None):
+    """Checks MEM and MEMMAP on a machine with the RAM size (-m): that MEMMAP
+    shows a map that fits the RAM size, that MEM counts the same RAM as it,
+    and that PAGE takes its memory from the heap. With page_kb, PAGE is run
+    until the heap is full, and that it stops at the end of the RAM."""
+    above_4gb = megabytes > 4096
+    ranges, kernel, heap, given = read_memmap(monitor, dump_path, 16 if above_4gb else 8)
+    assert given == "0 bytes", given
+
+    def available(start, end):
+        return sum(max(0, min(last + 1, end) - max(first, start))
+                   for first, last, type_name in ranges if type_name == "Available")
+
+    total = available(0, 1 << 32)
+    rows, numbers = read_mem(monitor, dump_path)
+    text = "\n".join(rows)
+    # QEMU's BIOS keeps some of the RAM, and the memory from 640 KB to 1 MB
+    # and above 3 GB (with more than 3.5 GB) is not RAM
+    if above_4gb:
+        assert total // 1024 == numbers["Total memory"] and total < 0xC0000000, text
+        above = available(1 << 32, 1 << 64)
+        assert total + above <= megabytes << 20 and total + above >= (megabytes - 1) << 20, text
+        assert "Above 4 GB:     %s, not in Total: E93 cannot use it without PAE" % format_size(above) in rows, text
+    else:
+        assert numbers["Total memory"] == total // 1024, text
+        assert (megabytes - 1) * 1024 <= numbers["Total memory"] < megabytes * 1024, text
+        assert not any(row.startswith("Above 4 GB:") for row in rows), text
+    assert numbers["Below 1 MB"] == available(0, 1 << 20) // 1024 == 639, text
+    assert numbers["From 1 MB up"] == numbers["Total memory"] - numbers["Below 1 MB"], text
+    assert numbers["Kernel image"] == (kernel[1] - kernel[0]) // 1024, text
+    assert numbers["Kernel heap"] == 0, text
+    assert numbers["Used memory"] == numbers["Kernel image"], text
+    assert numbers["Free memory"] == numbers["Total memory"] - numbers["Used memory"], text
+    assert numbers["For the heap"] == (heap[1] - heap[0]) // 1024, text
+    # Only the numbers: the explanations are in README.md
+    assert rows[0].startswith("Total memory:") and rows[-1].startswith("Above 4 GB:" if above_4gb else "  For the heap:"), \
+        text
+    assert len(rows) == (9 if above_4gb else 8), text
+    assert not any(row.startswith(("Total is", "Used is", "reserved, ACPI")) for row in rows), text
+
+    # PAGE gives 1000 bytes, each at a new page
+    type_text(monitor, "cls\n")
+    type_text(monitor, "page\n")
+    wait_for_text(monitor, dump_path, ">page\nMemory has been allocated. Page: 0x%X\n" % heap[0], COMMAND_TIMEOUT)
+    pages = 1
+    if page_kb is not None:
+        # Up and Enter run PAGE again, until the heap is full
+        expected_pages = (heap[1] - heap[0] - 1000) // 4096 + 1
+        assert expected_pages * 4 <= page_kb, "The heap has %d pages" % expected_pages
+        # QEMU sends the keys one after another, each held for 10 ms. Its
+        # queue of keys is short, so they are sent in groups, each after
+        # the PAGE of the group before has run.
+        while pages < expected_pages:
+            group = min(16, expected_pages - pages)
+            for _ in range(group):
+                monitor.command("sendkey up 10")
+                monitor.command("sendkey ret 10")
+            pages += group
+            wait_for_text(monitor, dump_path, "Page: 0x%X\nPhysical Address: 0x%X\n>"
+                          % ((heap[0] + (pages - 1) * 4096,) * 2), COMMAND_TIMEOUT)
+        # The last PAGE does not fit
+        monitor.command("sendkey up")
+        monitor.command("sendkey ret")
+        wait_for_text(monitor, dump_path, "Out of memory: the kernel heap is full.\n>", COMMAND_TIMEOUT)
+    used = (pages - 1) * 4096 + 1000
+    ranges, kernel, heap, given = read_memmap(monitor, dump_path, 16 if above_4gb else 8)
+    assert given == format_size(used), given
+    rows, numbers = read_mem(monitor, dump_path)
+    assert numbers["Kernel heap"] == (used + 1023) // 1024, "\n".join(rows)
+    assert numbers["Used memory"] == numbers["Kernel image"] + numbers["Kernel heap"], "\n".join(rows)
+    assert numbers["For the heap"] == (heap[1] - heap[0] - used) // 1024, "\n".join(rows)
+    if page_kb is not None:
+        assert numbers["For the heap"] < 4, "\n".join(rows)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "page\n")
+        wait_for_text(monitor, dump_path, ">page\nOut of memory: the kernel heap is full.\n>", COMMAND_TIMEOUT)
+
+    # MEM and MEMMAP take no arguments
+    for command in ("mem", "memmap"):
+        type_text(monitor, "cls\n")
+        type_text(monitor, command + " /v\n")
+        wait_for_text(monitor, dump_path, ">%s /v\n%s does not take arguments.\n>" % (command, command.upper()),
+                      COMMAND_TIMEOUT)
+    return numbers["Total memory"], numbers["Used memory"]
+
+def read_paged_lines(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT, poll=0.5):
+    """Reads the output of a command that may stop at the pager prompt, like
+    read_paged_output, but returns each line of the output once and in its
+    order, up to the shell prompt: the 24 rows above each pager prompt, and
+    the new rows of the last screen."""
+    lines = []
+    deadline = time.time() + timeout
+    previous = None
+    screen = ""
+    while time.time() < deadline:
+        screen = read_screen(monitor, dump_path)
+        rows = screen.split("\n")
+        if screen != previous:
+            if rows[-1] == PAGER_PROMPT:
+                lines.extend(rows[:-1])
+                previous = screen
+                monitor.command("sendkey spc")
+                continue
+            ends = [index for index, row in enumerate(rows) if end_text in row]
+            if ends and ">" in rows[ends[-1] + 1:]:
+                rows = rows[:rows.index(">", ends[-1] + 1)]
+                # The rows at the top of the last screen are the last ones
+                # of the page before it
+                overlap = 0
+                for k in range(1, min(len(rows), len(lines)) + 1):
+                    if rows[:k] == lines[-k:]:
+                        overlap = k
+                return lines + rows[overlap:]
+        time.sleep(poll)
+    raise AssertionError("Text not found on screen: %r\n--- Screen ---\n%s" % (end_text, screen))
+
+
+def read_info_pci(monitor):
+    """Returns the PCI functions that "info pci" of the QEMU monitor shows,
+    {"BB:DD.F": {...}}, with the IDs, the IRQ, the BARs (index 6 is the
+    ROM) and the bridge's buses and windows."""
+    text = monitor.command("info pci").decode("ascii", "replace").replace("\r", "")
+    devices = {}
+    device = None
+    for line in text.split("\n"):
+        line = line.strip()
+        match = re.fullmatch(r"Bus +([0-9]+), device +([0-9]+), function ([0-9]+):", line)
+        if match:
+            key = "%02X:%02X.%X" % tuple(int(number) for number in match.groups())
+            device = devices[key] = {"bars": {}, "windows": {}}
+            continue
+        if device is None:
+            continue
+        match = re.search(r"PCI device ([0-9a-f]{4}):([0-9a-f]{4})$", line)
+        if match:
+            device["id"] = (match.group(1) + ":" + match.group(2)).upper()
+        match = re.fullmatch(r"PCI subsystem ([0-9a-f]{4}):([0-9a-f]{4})", line)
+        if match:
+            device["subsystem"] = (match.group(1) + ":" + match.group(2)).upper()
+        match = re.fullmatch(r"IRQ ([0-9]+), pin ([A-D])", line)
+        if match:
+            device["interrupt"] = "INT%s#, IRQ %s" % (match.group(2), match.group(1))
+        match = re.fullmatch(r"BAR([0-6]): (I/O|(32|64) bit (prefetchable )?memory) at 0x([0-9a-f]+) \[0x([0-9a-f]+)\]\.?",
+                             line)
+        if match:
+            base, last = int(match.group(5), 16), int(match.group(6), 16)
+            device["bars"][int(match.group(1))] = (match.group(2) == "I/O", match.group(3), match.group(4) is not None,
+                                                   base, last - base + 1)
+        match = re.fullmatch(r"BAR([0-6]): .*\(not mapped\)", line)
+        if match:
+            device["bars"][int(match.group(1))] = None
+        match = re.fullmatch(r"(BUS|secondary bus|subordinate bus) ([0-9]+)\.", line)
+        if match:
+            device["windows"][match.group(1)] = int(match.group(2))
+        match = re.fullmatch(r"(IO|memory|prefetchable memory) range \[0x([0-9a-f]+), 0x([0-9a-f]+)\]", line)
+        if match:
+            device["windows"][match.group(1)] = (int(match.group(2), 16), int(match.group(3), 16))
+    return devices
+
+
+def read_pcidevs_verbose(monitor, dump_path):
+    """Runs PCIDEVS /V and returns its blocks, {"BB:DD.F": [lines]}, with
+    the rows that go on from a line joined to it, and the device count."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "pcidevs /v\n")
+    lines = read_paged_lines(monitor, dump_path, "PCI Devices Count:")
+    if lines[0] == ">pcidevs /v":
+        lines = lines[1:]
+    text = "\n".join(lines)
+    for line in lines:
+        assert len(line) < 80, text
+    assert lines[-2:-1] == [""] and lines[-1].startswith("PCI Devices Count: "), text
+    count = int(lines[-1][len("PCI Devices Count: "):])
+
+    blocks = {}
+    for chunk in "\n".join(lines[:-2]).split("\n\n"):
+        rows = chunk.split("\n")
+        match = re.match(r"([0-9A-F]{2}:[0-9A-F]{2}\.[0-7]) [0-9A-F]{4}:[0-9A-F]{4} \S", rows[0])
+        assert match, text
+        block = [rows[0]]
+        in_list = False
+        for row in rows[1:]:
+            if row.startswith(" " * 18) and len(block) == 1:
+                block[0] += " " + row.strip()      # The rest of the name
+            elif re.match(r"  \S", row):
+                block.append(row)
+                in_list = row == "  Capabilities:"
+            elif in_list and re.match(r"    \S", row):
+                block.append(row)
+            elif re.match(r"    ", row) and len(block) > 1:
+                block[-1] += " " + row.strip()
+            else:
+                raise AssertionError("Unexpected row %r in:\n%s" % (row, text))
+        assert match.group(1) not in blocks, text
+        blocks[match.group(1)] = block
+    # One block for each function, sorted by the bus, device and function
+    assert list(blocks) == sorted(blocks) and len(blocks) == count, text
+    return blocks
+
+
+def check_pcidevs_block(key, block, device):
+    """Checks a block of PCIDEVS /V against what "info pci" shows of it."""
+    text = "\n".join(block)
+    assert block[0].startswith(key + " " + device["id"] + " "), text
+    if "subsystem" in device:
+        assert any(line.startswith("  Subsystem: " + device["subsystem"]) for line in block), text
+    interrupt = [line for line in block if line.startswith("  Interrupt: ")]
+    assert interrupt == ["  Interrupt: " + device.get("interrupt", "none")], text
+
+    bars = {}
+    for line in block:
+        match = re.fullmatch(r"  BAR ([0-5]): (I/O|memory) at 0x([0-9A-F]+), (.+?)(, (32|64)-bit)?(, prefetchable)?",
+                             line)
+        if match:
+            bars[int(match.group(1))] = (match.group(2) == "I/O", match.group(6), match.group(7) is not None,
+                                         int(match.group(3), 16), match.group(4))
+            continue
+        match = re.fullmatch(r"  ROM: at 0x([0-9A-F]{8}), (.+), (enabled|disabled)", line)
+        if match:
+            bars[6] = (int(match.group(1), 16), match.group(2), match.group(3))
+            continue
+        assert not line.startswith(("  BAR ", "  ROM:")) or line.startswith("  BAR sizes: "), text
+    for index, bar in device["bars"].items():
+        if index == 6:
+            # QEMU shows the ROM only when it is enabled
+            assert 6 in bars, text
+            if bar is None:
+                assert bars[6][2] == "disabled", text
+            else:
+                assert bars[6] == (bar[3], format_size(bar[4]), "enabled"), text
+            continue
+        if bar is None:
+            # Not mapped: it has no address that QEMU shows
+            assert index in bars, text
+            continue
+        io, bits, prefetchable, base, size = bar
+        size_text = "%d ports" % size if io else format_size(size)
+        assert bars.get(index) == (io, bits, prefetchable, base, size_text), "BAR %d: %r\n%s" % (index, bar, text)
+    assert set(bars) == set(device["bars"]), text
+    if not bars and "  BAR sizes: not read (host bridge)" not in block:
+        assert "  BARs: none" in block, text
+
+    windows = device["windows"]
+    bridge = any(line.startswith("  Revision: ") and line.endswith("PCI-to-PCI bridge") for line in block)
+    assert bool(windows) == bridge, text
+    if windows:
+        assert "  Buses: primary %02X, secondary %02X, subordinate %02X" % (
+            windows["BUS"], windows["secondary bus"], windows["subordinate bus"]) in block, text
+        for name, label, digits in (("IO", "I/O window", 4), ("memory", "Memory window", 8),
+                                    ("prefetchable memory", "Prefetchable window", 8)):
+            first, last = windows[name]
+            lines = [line for line in block if line.startswith("  %s: " % label)]
+            assert len(lines) == 1, text
+            if first > last:
+                assert lines[0] == "  %s: none" % label, text
+            else:
+                assert lines[0].startswith("  %s: 0x%0*X-0x%0*X" % (label, digits, first, digits, last)), text
+
+    # The capabilities come last
+    capabilities = [index for index, line in enumerate(block) if line.startswith("  Capabilities:")]
+    assert len(capabilities) == 1, text
+    assert block[capabilities[0]] == "  Capabilities:" or capabilities[0] == len(block) - 1, text
+    for line in block[capabilities[0] + 1:]:
+        assert re.fullmatch(r"    [0-9A-F]{2}: \S.*", line), text
+
+
+def check_pcidevs_verbose(monitor, dump_path, expected, capabilities=None):
+    """Checks PCIDEVS /V: the lines of expected ({"BB:DD.F": [lines]}) and the
+    capability names of capabilities ({"BB:DD.F": [names]}) must be in the
+    blocks, and the IDs, IRQs, BARs and bridge windows must be those that
+    "info pci" shows. Sizing the BARs must not change them, and the machine
+    must still work after it. Returns the number of devices."""
+    info = read_info_pci(monitor)
+    blocks = read_pcidevs_verbose(monitor, dump_path)
+    assert sorted(blocks) == sorted(info), "%r\n%r" % (sorted(blocks), sorted(info))
+    for key, block in blocks.items():
+        check_pcidevs_block(key, block, info[key])
+        for line in expected.get(key, []):
+            assert line in block, "%r is not in the PCIDEVS /V block:\n%s" % (line, "\n".join(block))
+        names = [re.sub(r"^    [0-9A-F]{2}: ([^,]+).*", r"\1", line) for line in block if line.startswith("    ")]
+        for name in (capabilities or {}).get(key, []):
+            assert name in names, "%s is not in the capabilities:\n%s" % (name, "\n".join(block))
+    # The BARs and the command registers are as before
+    assert read_info_pci(monitor) == info, "The BARs changed after PCIDEVS /V"
+    # The screen, the keyboard and the CD-ROM drive still work
+    type_text(monitor, "cls\n")
+    type_text(monitor, "type /boot/test.txt\n")
+    wait_for_text(monitor, dump_path, ">type /boot/test.txt\nHello from the E93 CD-ROM!\n>", COMMAND_TIMEOUT)
+    return len(blocks)
+
+
+def read_idedevs(monitor, dump_path, command):
+    """Runs IDEDEVS or IDEDEVS /V and returns its blocks, {slot: [lines]},
+    with the rows that go on from a line joined to it."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    lines = read_paged_lines(monitor, dump_path, "IDE Devices Count:")
+    if lines[0] == ">" + command:
+        lines = lines[1:]
+    text = "\n".join(lines)
+    for line in lines:
+        assert len(line) < 80, text
+    assert lines[-2:-1] == [""] and lines[-1].startswith("IDE Devices Count: "), text
+    count = int(lines[-1][len("IDE Devices Count: "):])
+
+    blocks = {}
+    for chunk in "\n".join(lines[:-2]).split("\n\n"):
+        rows = chunk.split("\n")
+        match = re.fullmatch(r"Device ([0-3]): (.+)", rows[0])
+        assert match, text
+        block = [match.group(2)]
+        for row in rows[1:]:
+            if re.match(r"  \S", row):
+                block.append(row)
+            elif re.match(r"    \S", row) and len(block) > 1:
+                block[-1] += " " + row.strip()
+            else:
+                raise AssertionError("Unexpected row %r in:\n%s" % (row, text))
+        slot = int(match.group(1))
+        assert slot not in blocks, text
+        blocks[slot] = block
+    # One block for each device, by its slot
+    assert list(blocks) == sorted(blocks) and len(blocks) == count, text
+    return blocks
+
+
+def check_idedevs(monitor, dump_path, devices):
+    """Checks IDEDEVS and IDEDEVS /V: devices are the entries of IDEDEVS_*
+    that the machine has. Then the CD-ROM drive must still be read."""
+    info = read_info_pci(monitor)
+    bus_master = info["00:01.1"]["bars"][4][3]
+    blocks = read_idedevs(monitor, dump_path, "idedevs")
+    assert sorted(blocks) == sorted(device[0] for device in devices), blocks
+    for slot, header, summary, _ in devices:
+        assert blocks[slot] == [header] + summary, "%r\n%r" % (blocks[slot], [header] + summary)
+
+    blocks = read_idedevs(monitor, dump_path, "idedevs /V")
+    for slot, header, _, verbose in devices:
+        block = blocks[slot]
+        assert block[0] == header, block
+        base = bus_master + 8 * (slot // 2)
+        ports = "0x%04X-0x%04X" % (base, base + 7)
+        for line in verbose:
+            line = line.replace("{bus_master}", ports)
+            assert line in block, "%r is not in the IDEDEVS /V block:\n%s" % (line, "\n".join(block))
+        for label in ("Channel", "Controller", "Model", "Serial number", "Firmware revision", "Standards", "PIO",
+                      "Multiword DMA", "Ultra DMA", "Features", "IDENTIFY data"):
+            assert any(line.startswith("  %s: " % label) for line in block), "%s:\n%s" % (label, "\n".join(block))
+        if "ATA disk" in header:
+            features = [line for line in block if line.startswith("  Features: ")]
+            assert "48-bit LBA" in features[0], block
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "idedevs /x\n")
+    wait_for_text(monitor, dump_path, ">idedevs /x\nUnknown argument: /x\nType HELP IDEDEVS for its usage.\n>",
+                  COMMAND_TIMEOUT)
+    # The CD-ROM drive still works
+    type_text(monitor, "cls\n")
+    type_text(monitor, "type /boot/test.txt\n")
+    wait_for_text(monitor, dump_path, ">type /boot/test.txt\nHello from the E93 CD-ROM!\n>", COMMAND_TIMEOUT)
+    return len(blocks)
+
+
+def check_startup_screen(screen):
+    """Checks that the startup screen does not list the IDE devices, the
+    floppy drives or the drives: IDEDEVS and DRIVES show them."""
+    rows = screen.split("\n")
+    assert FLOPPY_STARTUP_LINE in rows, screen
+    for text in ("IDE Devices:", "Drives:", "mounted from IDE device", "Mounting the CD-ROM",
+                 "CD-ROM file system is not mounted", "Floppy controller", "floppy drives are not used",
+                 "82077AA", " MB 3.5"):
+        assert text not in screen, "%r is on the startup screen:\n%s" % (text, screen)
+    assert not any(row.startswith("- ") for row in rows), screen
+
+
+def run_memory_boot(iso_path, temp_dir, megabytes):
+    """Boots with another RAM size and checks MEM and MEMMAP."""
+    monitor_path = os.path.join(temp_dir, "monitor_memory_%d.sock" % megabytes)
+    dump_path = os.path.join(temp_dir, "screen_memory_%d.bin" % megabytes)
+
+    # The large machine also has more PCI devices, for PCIDEVS /V
+    arguments = ["-m", str(megabytes)]
+    expected = dict(PCIDEVS_DEFAULT_LINES)
+    capabilities = {}
+    if megabytes == MEMORY_LARGE_MB:
+        available = qemu_devices()
+        for device, options, key, lines, names in PCIDEVS_EXTRA_DEVICES:
+            # The e1000e card goes behind the bridge
+            if device not in available or (device == "e1000e" and "pci-bridge" not in available):
+                print("  QEMU has no %s device; it is not checked" % device)
+                continue
+            arguments += options
+            expected[key] = lines
+            capabilities[key] = names
+
+    # And IDE disks, for IDEDEVS: raw images that take no room (sparse)
+    disks = []
+    if megabytes == MEMORY_LARGE_MB:
+        for name, size, device, entry in IDEDEVS_DISKS:
+            if device.split(",")[0] not in available:
+                print("  QEMU has no %s device; it is not checked" % device.split(",")[0])
+                continue
+            path = os.path.join(temp_dir, name + ".img")
+            with open(path, "wb") as image:
+                image.truncate(size)
+            arguments += ["-drive", "file=%s,format=raw,if=none,id=%s" % (path, name),
+                          "-device", "%s,drive=%s" % (device, name)]
+            disks.append(entry)
+
+    qemu = start_qemu(iso_path, monitor_path, arguments)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking the MEM and MEMMAP commands with -m %d..." % megabytes)
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        # IDEDEVS shows the devices that the IDE driver found, not startup
+        check_startup_screen(screen)
+        # Fill the heap of the small machine, which takes little time
+        page_kb = megabytes * 1024 if megabytes <= 4 else None
+        total, used = check_memory(monitor, dump_path, megabytes, page_kb)
+        print("  %d KB total, %d KB used" % (total, used))
+        if megabytes == MEMORY_LARGE_MB:
+            print("Checking PCIDEVS /V with a PCI-to-PCI bridge and devices with capabilities...")
+            count = check_pcidevs_verbose(monitor, dump_path, expected, capabilities)
+            print("  %d devices" % count)
+            print("Checking IDEDEVS with hard disks and a CompactFlash card...")
+            count = check_idedevs(monitor, dump_path, sorted(disks + [IDEDEVS_CDROM]))
+            print("  %d devices" % count)
+            # The IDE channels with drives are not cards in ISA slots
+            rows, table = read_isadevs(monitor, dump_path)
+            assert table == ISADEVS_COMMON_ROWS, "\n".join(rows)
+            assert not any("IDE channel" in row for row in rows), "\n".join(rows)
+    finally:
+        stop_qemu(qemu, monitor)
+
+
+# A row of the ISADEVS table: the ports, the IRQ, the DMA channel and the
+# start of the device's text, which goes on in the rows after it from
+# column 24
+ISADEVS_ROW = re.compile(r"([0-9A-F]{3}(?:-[0-9A-F]{3})?(?:,[0-9A-F]{3}(?:-[0-9A-F]{3})?)?) +([0-9]+|-) +([0-9]+|-)"
+                         r"  (\S.*)")
+ISADEVS_TEXT_COLUMN = 24
+
+
+def read_isadevs(monitor, dump_path):
+    """Runs ISADEVS and returns its rows and its table, {ports: (IRQ, DMA,
+    text)}. The rows of a device's text may be cut by the pager prompt; the
+    screen after it shows them again, so the longest text is kept."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "isadevs\n")
+    rows = read_paged_output(monitor, dump_path, "ISA Plug and Play:")
+    # The command line scrolls away with the first screen
+    rows = rows[min(index for index, row in enumerate(rows) if row.startswith("ISA bus:")):]
+    table = {}
+    key = None
+    for row in rows:
+        assert len(row) < 80, "\n".join(rows)
+        match = ISADEVS_ROW.fullmatch(row)
+        if match:
+            key = match.group(1)
+            entry = [match.group(2), match.group(3), match.group(4)]
+        elif (key is not None and row.startswith(" " * ISADEVS_TEXT_COLUMN)
+              and row[ISADEVS_TEXT_COLUMN:ISADEVS_TEXT_COLUMN + 1] != " "):
+            entry[2] += " " + row[ISADEVS_TEXT_COLUMN:]
+        else:
+            key = None
+            continue
+        if key not in table or len(entry[2]) > len(table[key][2]):
+            table[key] = tuple(entry)
+    return rows, table
+
+
+def check_isadevs(monitor, dump_path, bus_line, extra_rows, absent_names):
+    """Checks ISADEVS: the bus line, the table (no other rows than the
+    expected ones, so that absent devices and the parts of the motherboard
+    are not reported) and the ISA Plug and Play line. absent_names are the
+    names of devices that the machine does not have."""
+    rows, table = read_isadevs(monitor, dump_path)
+    text = "\n".join(rows)
+    expected = dict(ISADEVS_COMMON_ROWS)
+    expected.update(extra_rows)
+    assert rows[0] == bus_line and rows[1] == (ISADEVS_HEADER if expected else ISADEVS_EMPTY_LINE), text
+    assert table == expected, "%r\n%s" % (sorted(set(table.items()) ^ set(expected.items())), text)
+    # The rows are sorted by their ports
+    order = [row.split()[0] for row in rows if ISADEVS_ROW.fullmatch(row)]
+    assert sorted(set(order), key=lambda ports: int(ports[:3], 16)) == list(dict.fromkeys(order)), text
+    # Every row is a device row or goes on from one: no notes, no lists
+    last = rows.index(ISADEVS_PNP_LINE)
+    for row in rows[2:last]:
+        assert ISADEVS_ROW.fullmatch(row) or row.startswith(" " * ISADEVS_TEXT_COLUMN), text
+    assert rows[last + 1] == ">", text
+    for name in ISADEVS_NOT_SHOWN + absent_names:
+        assert name not in text, "%r is in the ISADEVS output:\n%s" % (name, text)
+
+    # The probes run once: the second ISADEVS shows the same
+    assert read_isadevs(monitor, dump_path)[1] == table
+
+    type_text(monitor, "cls\n")
+    type_text(monitor, "isadevs /v\n")
+    wait_for_text(monitor, dump_path, ">isadevs /v\nISADEVS does not take arguments.\n>", COMMAND_TIMEOUT)
+    return table
+
+
+def qemu_devices():
+    """Returns the names of the devices that qemu-system-i386 has."""
+    output = subprocess.run(["qemu-system-i386", "-device", "help"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, universal_newlines=True).stdout
+    return set(re.findall(r'^name "([^"]+)"', output, re.MULTILINE))
+
+
+def run_isa_boot(iso_path, temp_dir):
+    """Boots a machine without PCI (-machine isapc) with ISA cards, and
+    checks that ISADEVS finds them."""
+    monitor_path = os.path.join(temp_dir, "monitor_isa.sock")
+    dump_path = os.path.join(temp_dir, "screen_isa.bin")
+    available = qemu_devices()
+    arguments = ["-machine", "isapc", "-nic", "none", "-audiodev", "none,id=snd"]
+    extra_rows = {}
+    absent_names = list(ISADEVS_ABSENT_NAMES)
+    for device, options, ports, row in ISADEVS_EXTRA_DEVICES:
+        if device not in available:
+            print("  QEMU has no %s device; it is not checked" % device)
+            continue
+        arguments += options
+        if row is not None:
+            extra_rows[ports] = row
+    # A 720 KB disk in A: shows the floppy driver without PCI
+    floppy = None
+    if all(find_host_tool(name) is not None for name in ("mkfs.fat", "mcopy")):
+        floppy = make_floppy_image(temp_dir, "isa_floppy.img", 720, "ISAFLOPPY", [("ISA.TXT", "Hello from isapc!\n")])
+        arguments += ["-drive", "if=floppy,index=0,format=raw,file=%s" % floppy]
+
+    qemu = start_qemu(iso_path, monitor_path, arguments)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking the ISADEVS command with -machine isapc and ISA cards...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        check_startup_screen(wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT))
+        table = check_isadevs(monitor, dump_path, "ISA bus: Yes (no PCI bus)", extra_rows, absent_names)
+        print("  %d devices" % len(table))
+        if floppy is not None:
+            run_and_expect(monitor, dump_path, "type a:\\isa.txt", ["Hello from isapc!"])
+            print("  The 720 KB floppy disk in A: can be read")
+    finally:
+        stop_qemu(qemu, monitor)
 
 
 def read_picture(monitor, picture_path):
@@ -158,7 +1283,9 @@ def check_glyphs(monitor, picture_path, size, cell_size, row, text, font):
 
 
 def type_text(monitor, text):
-    keys = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot"}
+    keys = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", ":": "shift-semicolon", "\\": "backslash",
+            '"': "shift-apostrophe", "|": "shift-backslash", "-": "minus", "_": "shift-minus", "~": "shift-grave_accent", "*": "shift-8",
+            "+": "shift-equal", "?": "shift-slash"}
     for character in text:
         key = keys.get(character, character)
         if character.isupper():
@@ -167,11 +1294,11 @@ def type_text(monitor, text):
         time.sleep(0.05)
 
 
-def start_qemu(iso_path, monitor_path):
+def start_qemu(iso_path, monitor_path, extra_arguments=()):
     return subprocess.Popen(
         ["qemu-system-i386", "-cdrom", iso_path, "-boot", "d",
          "-display", "none", "-no-reboot",
-         "-monitor", "unix:%s,server,nowait" % monitor_path],
+         "-monitor", "unix:%s,server,nowait" % monitor_path] + list(extra_arguments),
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -267,6 +1394,428 @@ def run_graphics_boot(iso_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
+# The disk boot: hard disks with FAT16, FAT32, FAT12, exFAT and FATX
+# volumes, made with the tools of the host, and the drive letters they get
+DISK_TOOLS = ("mkfs.fat", "fsck.fat", "mmd", "mcopy", "mdir", "sfdisk", "mkfs.exfat", "fsck.exfat")
+DISK_DRIVES = [("C:", "FAT16", "IDE 0, MBR 1", "E93FAT16"), ("D:", "FAT32", "IDE 0, MBR 2", "E93FAT32"),
+               ("E:", "FAT12", "IDE 0, MBR 5", "E93FAT12"), ("F:", "exFAT", "IDE 1, whole disk", "E93EXFAT"),
+               ("G:", "FATX16", "IDE 3, whole disk", "-"), ("H:", "ISO 9660", "IDE 2, CD-ROM", "ISOIMAGE")]
+# The partitions of disk 0: (first sector, sectors, FAT type, label)
+DISK0_PARTITIONS = [(2048, 40960, 16, "E93FAT16"), (43008, 81920, 32, "E93FAT32"), (126976, 8192, 12, "E93FAT12")]
+DISK0_TABLE = ("label: dos\nstart=2048, size=40960, type=6\nstart=43008, size=81920, type=c\n"
+               "start=124928, type=5\nstart=126976, size=8192, type=1\n")
+
+
+def find_host_tool(name):
+    for directory in os.environ.get("PATH", "").split(os.pathsep) + ["/usr/sbin", "/sbin"]:
+        path = os.path.join(directory, name)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def host_tool(name, *arguments, stdin=None):
+    environment = dict(os.environ, MTOOLS_SKIP_CHECK="1", LC_ALL="C.UTF-8")
+    result = subprocess.run([find_host_tool(name)] + list(arguments), input=stdin, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, universal_newlines=True, env=environment)
+    return result
+
+
+def checked_tool(name, *arguments, stdin=None):
+    result = host_tool(name, *arguments, stdin=stdin)
+    assert result.returncode == 0, "%s %s:\n%s" % (name, " ".join(arguments), result.stdout)
+    return result.stdout
+
+
+def python_tool(script, *arguments):
+    result = subprocess.run([sys.executable, os.path.join(REPOSITORY_DIRECTORY, "tests", script)] + list(arguments),
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    return result
+
+
+def make_disk_images(temp_dir):
+    """Makes the three disks of the disk boot and returns their paths."""
+    def text_file(name, text):
+        path = os.path.join(temp_dir, name)
+        with open(path, "w") as file:
+            file.write(text)
+        return path
+
+    disk0 = os.path.join(temp_dir, "fat_disk.img")
+    with open(disk0, "wb") as image:
+        image.truncate(96 << 20)
+    checked_tool("sfdisk", "-q", disk0, stdin=DISK0_TABLE)
+    for start, sectors, bits, label in DISK0_PARTITIONS:
+        options = ["-s", "1"] if bits == 32 else []
+        checked_tool("mkfs.fat", "-F", str(bits), "-n", label, "--offset", str(start), *options, disk0,
+                     str(sectors // 2))
+    fat16, fat32, fat12 = ("%s@@%d" % (disk0, start * 512) for start, _, _, _ in DISK0_PARTITIONS)
+    checked_tool("mmd", "-i", fat16, "::/Long Directory Name", "::/docs")
+    checked_tool("mcopy", "-i", fat16, text_file("f16.txt", "Hello from FAT16!\n"), "::/docs/A long file name.txt")
+    checked_tool("mcopy", "-i", fat16, text_file("hello.txt", "Hello!\n"), "::/HELLO.TXT")
+    checked_tool("mcopy", "-i", fat32, text_file("f32.txt", "Hello from FAT32!\n"), "::/README.TXT")
+    checked_tool("mcopy", "-i", fat12, text_file("f12.txt", "Hello from the FAT12 logical drive!\n"),
+                 "::/logical.txt")
+
+    disk1 = os.path.join(temp_dir, "exfat_disk.img")
+    with open(disk1, "wb") as image:
+        image.truncate(32 << 20)
+    checked_tool("mkfs.exfat", "-L", "E93EXFAT", disk1)
+    for arguments in (("mkdir", disk1, "0", "/exFAT directory"),
+                      ("put", disk1, "0", "/exFAT directory/long name.txt", text_file("ex.txt", "Hello from exFAT!\n"))):
+        result = python_tool("exfat_image.py", *arguments)
+        assert result.returncode == 0, result.stdout
+
+    disk3 = os.path.join(temp_dir, "fatx_disk.img")
+    for arguments in (("mkfs", disk3, str(32 << 20)), ("mkdir", disk3, "0", "/games"),
+                      ("put", disk3, "0", "/games/readme.txt", text_file("fx.txt", "Hello from FATX!\n"))):
+        result = python_tool("fatx_image.py", *arguments)
+        assert result.returncode == 0, result.stdout
+    return disk0, disk1, disk3
+
+
+def run_and_expect(monitor, dump_path, command, output_lines):
+    """Clears the screen, runs the command and waits for exactly its output."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    wait_for_text(monitor, dump_path, ">" + command + "\n" + "".join(line + "\n" for line in output_lines) + ">",
+                  COMMAND_TIMEOUT)
+
+
+def check_disk_images(temp_dir, disk0, disk1, disk3, made, removed):
+    """Checks the disks with the tools of the host after E93 has used them."""
+    def check_fat(image, label):
+        result = host_tool("fsck.fat", "-n", image)
+        lines = [line for line in result.stdout.split("\n") if line and not line.startswith("fsck.fat ")]
+        assert result.returncode == 0 and len(lines) == 1, "fsck.fat %s:\n%s" % (label, result.stdout)
+        paths = set(line[2:].rstrip("/") for line in checked_tool("mdir", "-i", image, "-/", "-b", "::/").split("\n")
+                    if line.startswith("::/"))
+        return paths
+
+    with open(disk0, "rb") as image:
+        data = image.read()
+    paths = {}
+    for start, sectors, bits, label in DISK0_PARTITIONS:
+        part = os.path.join(temp_dir, label + ".img")
+        with open(part, "wb") as image:
+            image.write(data[start * 512:(start + sectors) * 512])
+        paths[label[3:]] = check_fat(part, label)
+    result = host_tool("fsck.exfat", "-n", disk1)
+    assert result.returncode == 0 and ": clean." in result.stdout, result.stdout
+    paths["EXFAT"] = set(line.split("\t")[1] for line in python_tool("exfat_image.py", "ls", disk1, "0")
+                         .stdout.split("\n") if line)
+    result = python_tool("fatx_image.py", "check", disk3, "0")
+    assert result.returncode == 0, result.stdout
+    paths["FATX"] = set(line.split("\t")[1] for line in python_tool("fatx_image.py", "ls", disk3, "0")
+                        .stdout.split("\n") if line)
+    for volume, path in made:
+        assert path in paths[volume], "%s is not on %s: %r" % (path, volume, sorted(paths[volume]))
+    for volume, path in removed:
+        assert path not in paths[volume], "%s is still on %s" % (path, volume)
+
+
+def run_disk_boot(iso_path, temp_dir):
+    """Boots with hard disks that have partitions and FAT, exFAT and FATX
+    volumes, uses them with DRIVES, DIR, TYPE, CD, MKDIR, MD, RMDIR and RD,
+    and then checks them with the tools of the host."""
+    missing = [name for name in DISK_TOOLS if find_host_tool(name) is None]
+    if missing:
+        print("Skipping the disk boot: %s not installed" % ", ".join(missing))
+        return
+    disk0, disk1, disk3 = make_disk_images(temp_dir)
+    monitor_path = os.path.join(temp_dir, "monitor_disks.sock")
+    dump_path = os.path.join(temp_dir, "screen_disks.bin")
+    arguments = ["-drive", "file=%s,format=raw,if=ide,index=0" % disk0,
+                 "-drive", "file=%s,format=raw,if=ide,index=1" % disk1,
+                 "-drive", "file=%s,format=raw,if=ide,index=3" % disk3]
+
+    qemu = start_qemu(iso_path, monitor_path, arguments)
+    monitor = None
+    made = [("FAT16", "/E93 made this"), ("FAT16", "/newdir"), ("FAT32", "/FAT32 long directory"),
+            ("FAT12", "/logical dir"), ("EXFAT", "/exFAT made by E93"), ("FATX", "/games/E93 save")]
+    removed = [("FAT16", "/to remove"), ("FAT32", "/rd test")]
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking hard disks with FAT16, FAT32, FAT12, exFAT and FATX volumes...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        # The volumes are not listed at startup; DRIVES lists them
+        check_startup_screen(screen)
+
+        # DRIVES: a row for each volume; the CD-ROM is the current drive
+        rows = command_rows(monitor, dump_path, "drives")
+        assert rows[0] == "Drive  Type     Size      Free      Label        Where", "\n".join(rows)
+        # QEMU's floppy drive A: has no disk
+        assert rows[1:3] == [FLOPPY_EMPTY_ROW, "  No disk in the drive"], "\n".join(rows)
+        for index, (letter, fs, where, label) in enumerate(DISK_DRIVES):
+            match = re.fullmatch(r"(\S+) +(\S+(?: 9660)?) +([0-9.]+ [KMG]?B|[0-9]+ bytes) +(\S+(?: \S+)?) +(\S+) +(.+)",
+                                 rows[3 + index])
+            assert match and match.group(1) == letter and match.group(2) == fs and match.group(5) == label and \
+                match.group(6) == where, "%r\n%s" % (rows[3 + index], "\n".join(rows))
+        assert rows[-2:] == ["  Read-only: CD-ROM", "Current drive: H:"], "\n".join(rows)
+
+        # DIR shows the short and the long names of FAT, and the names of
+        # the others; TYPE reads files of every volume
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir c:\\\n")
+        screen = wait_for_text(monitor, dump_path, "3 entries\n", COMMAND_TIMEOUT)
+        rows = screen.split("\n")
+        assert "Directory of C:\\" in rows, screen
+        assert any(row.endswith("  <DIR>       LONGDI~1     Long Directory Name") for row in rows), screen
+        assert any(row.endswith("  <DIR>       DOCS         docs") for row in rows), screen
+        assert any(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} +7 HELLO\.TXT +HELLO\.TXT", row)
+                   for row in rows), screen
+        assert any(row.startswith("7 bytes in 1 file, ") and row.endswith(" free") for row in rows), screen
+        for command, text in (("type c:\\docs\\a long file name.txt", "Hello from FAT16!"),
+                              ("type D:README.TXT", "Hello from FAT32!"),
+                              ("type e:/LOGICAL.TXT", "Hello from the FAT12 logical drive!"),
+                              ('type "f:\\exFAT directory\\LONG NAME.txt"', "Hello from exFAT!"),
+                              ("type g:\\games\\readme.txt", "Hello from FATX!")):
+            run_and_expect(monitor, dump_path, command, [text])
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir f:\n")
+        screen = wait_for_text(monitor, dump_path, "1 entries\n", COMMAND_TIMEOUT)
+        assert any(row.endswith("  <DIR>       exFAT directory") for row in screen.split("\n")), screen
+
+        # Each drive has its own current directory
+        run_and_expect(monitor, dump_path, "c:", [])
+        run_and_expect(monitor, dump_path, "cd docs", [])
+        run_and_expect(monitor, dump_path, "f:", [])
+        run_and_expect(monitor, dump_path, 'cd "exFAT directory"', [])
+        run_and_expect(monitor, dump_path, "pwd", ["F:\\exFAT directory"])
+        run_and_expect(monitor, dump_path, "cd c:", ["C:\\docs"])
+        run_and_expect(monitor, dump_path, "type c:a long file name.txt", ["Hello from FAT16!"])
+        run_and_expect(monitor, dump_path, "c:", [])
+        run_and_expect(monitor, dump_path, "pwd", ["C:\\docs"])
+        run_and_expect(monitor, dump_path, "cd \\", [])
+        run_and_expect(monitor, dump_path, "z:", ["Invalid drive: Z:"])
+
+        # Making and removing directories, with the long and the short names
+        for command in ("mkdir C:\\E93 made this", "md c:\\newdir", "md D:\\FAT32 long directory",
+                        "mkdir e:\\logical dir", "md f:\\exFAT made by E93", "mkdir G:\\games\\E93 save",
+                        "md c:\\to remove", "rd c:\\to remove", "mkdir d:\\rd test", "rmdir d:\\rd test"):
+            run_and_expect(monitor, dump_path, command, [])
+        # F:'s current directory is "exFAT directory": it cannot be removed
+        run_and_expect(monitor, dump_path, "rd f:\\exFAT directory",
+                       ["The current directory cannot be removed: f:\\exFAT directory"])
+        run_and_expect(monitor, dump_path, "cd f:\\", [])
+        run_and_expect(monitor, dump_path, "cd c:\\newdir", [])
+        for command, message in (("rmdir f:\\exFAT directory", "The directory is not empty: f:\\exFAT directory"),
+                                 ("md c:\\docs", "A file or directory with this name exists: c:\\docs"),
+                                 ("md h:\\x", "The drive is read-only (CD-ROM): h:\\x"),
+                                 ("rd c:\\newdir", "The current directory cannot be removed: c:\\newdir"),
+                                 ("rd c:\\HELLO.TXT", "Not a directory: c:\\HELLO.TXT"),
+                                 ("md c:\\bad|name", "Invalid name: c:\\bad|name"),
+                                 ("md z:\\x", "Invalid drive: z:\\x"),
+                                 ("rd c:\\", "The root directory cannot be removed: c:\\"),
+                                 ("rd", "Usage: RD <path>")):
+            run_and_expect(monitor, dump_path, command, [message])
+        run_and_expect(monitor, dump_path, "cd ..", [])
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir c:\n")
+        screen = wait_for_text(monitor, dump_path, "5 entries\n", COMMAND_TIMEOUT)
+        rows = screen.split("\n")
+        assert any(row.endswith("  <DIR>       E93MAD~1     E93 made this") for row in rows), screen
+        assert any(row.endswith("  <DIR>       NEWDIR       newdir") for row in rows), screen
+        type_text(monitor, "cls\n")
+        type_text(monitor, "help md\n")
+        wait_for_text(monitor, dump_path,
+                      ">help md\nMD: Makes a directory (short for MKDIR).\nUsage: MD <path>\n"
+                      "  path: The new directory, such as C:\\NEW, NEW or \"Long name\".\n>", COMMAND_TIMEOUT)
+    finally:
+        stop_qemu(qemu, monitor)
+
+    check_disk_images(temp_dir, disk0, disk1, disk3, made, removed)
+    print("  %d volumes; fsck.fat, fsck.exfat, mdir and fatx_image.py agree" % len(DISK_DRIVES))
+
+
+# The floppy boot: QEMU's 82077AA-like controller with a 1.44 MB and a 720 KB
+# disk (both in 1.44 MB drives, which QEMU picks for these images), made with
+# mkfs.fat and mtools. The QEMU monitor names the drives floppy0 and floppy1.
+FLOPPY_TOOLS = ("mkfs.fat", "fsck.fat", "mmd", "mcopy", "mdir")
+FLOPPY_EMPTY_ROW = 'A:     -        -         -         -            Floppy A, 2.88 MB 3.5"'
+FLOPPY_NESTED = "::/Long Directory/Nested Directory"
+FLOPPY_NESTED_TEXT = "Hello from the nested directory of the floppy disk!"
+# A file of 79-character lines that spans several cylinders, so that TYPE
+# reads it with multi-track reads and seeks; the screen shows every byte
+FLOPPY_TRACKS_TEXT = "".join("TRACKS.TXT line %03d: %s\n" % (number, ("%03d" % number) * 19)[:58]
+                             for number in range(256))
+# An empty drive must answer within this time (seconds)
+FLOPPY_EMPTY_LIMIT = 2.0
+
+
+def make_floppy_image(temp_dir, name, kilobytes, label, files, directories=()):
+    """Makes a FAT12 floppy image with the directories and files ([(path,
+    text)]) and returns its path."""
+    path = os.path.join(temp_dir, name)
+    checked_tool("mkfs.fat", "-C", "-F", "12", "-n", label, path, str(kilobytes))
+    for directory in directories:
+        checked_tool("mmd", "-i", path, directory)
+    for index, (target, text) in enumerate(files):
+        source = os.path.join(temp_dir, "%s.%d.txt" % (name, index))
+        with open(source, "w") as file:
+            file.write(text)
+        checked_tool("mcopy", "-i", path, source, "::/" + target)
+    return path
+
+
+def timed_command(monitor, dump_path, command, output_lines):
+    """Runs a command and returns the seconds from its Enter key to its
+    output (exactly output_lines)."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command)
+    expected = ">" + command + "\n" + "".join(line + "\n" for line in output_lines) + ">"
+    start = time.time()
+    monitor.command("sendkey ret")
+    deadline = start + COMMAND_TIMEOUT
+    screen = ""
+    while time.time() < deadline:
+        screen = read_screen(monitor, dump_path)
+        if expected in screen:
+            return time.time() - start
+        time.sleep(0.05)
+    raise AssertionError("Text not found on screen: %r\n--- Screen ---\n%s" % (expected, screen))
+
+
+def check_empty_floppy_drive(monitor, dump_path):
+    """DRIVES lists the empty A:, and DIR A: says quickly that there is no
+    disk. Returns the time DIR A: took."""
+    rows = command_rows(monitor, dump_path, "drives")
+    assert rows[1:3] == [FLOPPY_EMPTY_ROW, "  No disk in the drive"], "\n".join(rows)
+    elapsed = timed_command(monitor, dump_path, "dir a:", ["No disk in drive A: a:"])
+    assert elapsed < FLOPPY_EMPTY_LIMIT, "DIR A: took %.2f s" % elapsed
+    run_and_expect(monitor, dump_path, "a:", ["No disk in drive A: A:"])
+    run_and_expect(monitor, dump_path, "pwd", ["C:\\"])
+    return elapsed
+
+
+def drives_row(rows, letter):
+    return next(row for row in rows if row.startswith(letter + " "))
+
+
+def run_floppy_boot(iso_path, temp_dir):
+    """Boots with a 1.44 MB disk in A: and a 720 KB one in B:, uses them
+    with DRIVES, DIR, TYPE, CD, MKDIR and RMDIR, takes the disk out of A:,
+    puts another one in and then a write-protected one, and checks the
+    images with the tools of the host afterwards."""
+    missing = [name for name in FLOPPY_TOOLS if find_host_tool(name) is None]
+    if missing:
+        print("Skipping the floppy boot: %s not installed" % ", ".join(missing))
+        return
+    image_a = make_floppy_image(temp_dir, "floppy_a.img", 1440, "E93FLOPPY",
+                                [("Long Directory/Nested Directory/A long file name.txt", FLOPPY_NESTED_TEXT + "\n"),
+                                 ("HELLO.TXT", "Hello from A:!\n"), ("TRACKS.TXT", FLOPPY_TRACKS_TEXT)],
+                                ["::/Long Directory", FLOPPY_NESTED])
+    image_b = make_floppy_image(temp_dir, "floppy_b.img", 720, "E93DD", [("DD.TXT", "Hello from the 720 KB disk!\n")])
+    other = make_floppy_image(temp_dir, "floppy_other.img", 1440, "OTHERDISK", [("OTHER.TXT", "Another disk.\n")])
+    monitor_path = os.path.join(temp_dir, "monitor_floppy.sock")
+    dump_path = os.path.join(temp_dir, "screen_floppy.bin")
+    arguments = ["-drive", "if=floppy,index=0,format=raw,file=%s" % image_a,
+                 "-drive", "if=floppy,index=1,format=raw,file=%s" % image_b]
+
+    qemu = start_qemu(iso_path, monitor_path, arguments)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking floppy disks in A: (1.44 MB) and B: (720 KB)...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        check_startup_screen(screen)
+        block_info = monitor.command("info block").decode("ascii", "replace")
+        assert "floppy0" in block_info and "floppy1" in block_info, block_info
+
+        # The format of each disk is found: 2880 and 1440 sectors
+        rows = command_rows(monitor, dump_path, "drives")
+        text = "\n".join(rows)
+        assert re.fullmatch(r'A: +FAT12 +1\.4 MB +1\.[0-9] MB +E93FLOPPY +Floppy A, 1\.44 MB 3\.5"',
+                            drives_row(rows, "A:")), text
+        assert re.fullmatch(r'B: +FAT12 +713 KB +7[0-9]{2} KB +E93DD +Floppy B, 1\.44 MB 3\.5"',
+                            drives_row(rows, "B:")), text
+        assert "No disk" not in text and "Read-only: write" not in text, text
+
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir a:\n")
+        screen = wait_for_text(monitor, dump_path, "3 entries\n", COMMAND_TIMEOUT)
+        rows = screen.split("\n")
+        assert any(row.endswith("  <DIR>       LONGDI~1     Long Directory") for row in rows), screen
+        assert any(re.search(r" %d TRACKS\.TXT +TRACKS\.TXT$" % len(FLOPPY_TRACKS_TEXT), row) for row in rows), screen
+        run_and_expect(monitor, dump_path, "type b:dd.txt", ["Hello from the 720 KB disk!"])
+        run_and_expect(monitor, dump_path, 'type "a:\\long directory\\nested directory\\a long file name.txt"',
+                       [FLOPPY_NESTED_TEXT])
+
+        # Every row of the file that spans several cylinders
+        expected = type_rows(FLOPPY_TRACKS_TEXT)
+        while expected and expected[-1] == "":
+            expected.pop()
+        type_text(monitor, "cls\n")
+        type_text(monitor, "type a:tracks.txt\n")
+        lines = read_paged_lines(monitor, dump_path, expected[-1], timeout=60, poll=0.05)
+        assert lines == expected, "TYPE A:TRACKS.TXT differs at row %d" % next(
+            (index for index, (a, b) in enumerate(zip(lines, expected)) if a != b), min(len(lines), len(expected)))
+
+        # The current drive and directory, and writing on both disks
+        run_and_expect(monitor, dump_path, "a:", [])
+        run_and_expect(monitor, dump_path, "cd long directory\\nested directory", [])
+        run_and_expect(monitor, dump_path, "pwd", ["A:\\Long Directory\\Nested Directory"])
+        run_and_expect(monitor, dump_path, "type a long file name.txt", [FLOPPY_NESTED_TEXT])
+        for command in ("mkdir E93 floppy dir", "md \\TOP", "mkdir b:\\Made on the 720 KB disk",
+                        "md b:\\gone", "rd b:\\gone", "mkdir to remove", "rmdir to remove"):
+            run_and_expect(monitor, dump_path, command, [])
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir\n")
+        screen = wait_for_text(monitor, dump_path, "2 entries\n", COMMAND_TIMEOUT)
+        assert any(row.endswith("  <DIR>       E93FLO~1     E93 floppy dir") for row in screen.split("\n")), screen
+        run_and_expect(monitor, dump_path, "cd \\", [])
+
+        # Taking the disk out: the next use says so, quickly
+        monitor.command("eject floppy0")
+        elapsed = timed_command(monitor, dump_path, "dir a:", ["No disk in drive A: a:"])
+        assert elapsed < FLOPPY_EMPTY_LIMIT, "DIR A: took %.2f s" % elapsed
+        rows = command_rows(monitor, dump_path, "drives")
+        assert rows[1:3] == ['A:     -        -         -         -            Floppy A, 1.44 MB 3.5"',
+                             "  No disk in the drive"], "\n".join(rows)
+        # A: is still the current drive; the next disk starts at its root
+        run_and_expect(monitor, dump_path, "pwd", ["A:\\"])
+
+        # Another disk: its files and label, nothing of the old one
+        monitor.command("change floppy0 %s raw" % other)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir a:\n")
+        screen = wait_for_text(monitor, dump_path, "1 entries\n", COMMAND_TIMEOUT)
+        assert "OTHER.TXT" in screen and "TRACKS" not in screen and "LONGDI" not in screen, screen
+        rows = command_rows(monitor, dump_path, "drives")
+        assert re.fullmatch(r'A: +FAT12 +1\.4 MB +1\.[0-9] MB +OTHERDISK +Floppy A, 1\.44 MB 3\.5"',
+                            drives_row(rows, "A:")), "\n".join(rows)
+
+        # The first disk again, write-protected: it can be read, not written
+        monitor.command("change floppy0 %s raw read-only" % image_a)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir a:\\\n")
+        screen = wait_for_text(monitor, dump_path, "4 entries\n", COMMAND_TIMEOUT)
+        assert "TOP" in screen and "OTHER" not in screen, screen
+        run_and_expect(monitor, dump_path, "mkdir a:\\x", ["The drive is read-only (write-protected): a:\\x"])
+        rows = command_rows(monitor, dump_path, "drives")
+        assert drives_row(rows, "A:").startswith("A:     FAT12") and \
+            rows[rows.index(drives_row(rows, "A:")) + 1] == "  Read-only: write-protected", "\n".join(rows)
+    finally:
+        stop_qemu(qemu, monitor)
+
+    for image, made, removed in ((image_a, ["/Long Directory/Nested Directory/E93 floppy dir", "/TOP"],
+                                  ["/Long Directory/Nested Directory/to remove", "/x"]),
+                                 (image_b, ["/Made on the 720 KB disk"], ["/gone"])):
+        result = host_tool("fsck.fat", "-n", image)
+        assert result.returncode == 0, "fsck.fat %s:\n%s" % (image, result.stdout)
+        paths = set(line[2:].rstrip("/") for line in checked_tool("mdir", "-i", image, "-/", "-b", "::/").split("\n")
+                    if line.startswith("::/"))
+        for path in made:
+            assert path in paths, "%s is not on %s: %r" % (path, image, sorted(paths))
+        for path in removed:
+            assert path not in paths, "%s is still on %s" % (path, image)
+    print("  Eject, change and write protection work; fsck.fat and mdir agree")
+
+
 def run(iso_path):
     with tempfile.TemporaryDirectory() as temp_dir:
         monitor_path = os.path.join(temp_dir, "monitor.sock")
@@ -282,24 +1831,125 @@ def run(iso_path):
             print("Waiting for the shell...")
             screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
             assert "Your video card is VGA compatible!" in screen, screen
-            assert "ATAPI" in screen, screen
-            assert "ISO 9660 file system mounted from IDE device" in screen, screen
+            assert "Detecting the CPU..." in screen, screen
+            # QEMU's default machine has an empty 2.88 MB floppy drive
+            assert FLOPPY_STARTUP_LINE in screen.split("\n"), screen
+            check_startup_screen(screen)
+            # Without hard disks, the CD-ROM drive (IDE device 2) is C:
+            rows = command_rows(monitor, dump_path, "drives")
+            assert re.fullmatch(r"C: +ISO 9660 +.+ +ISOIMAGE +IDE 2, CD-ROM", drives_row(rows, "C:")), "\n".join(rows)
 
             print("Checking the HELP command (typed in lowercase)...")
             monitor.command("sendkey ctrl-l")  # Not a printable key, must be ignored
             type_text(monitor, "cls\n")
             type_text(monitor, "help\n")
-            screen = wait_for_text(monitor, dump_path, "PCIDEVS: Lists PCI devices.", COMMAND_TIMEOUT)
-            assert "VGAMODE: Lists or sets the VGA modes: VGAMODE [number]" in screen, screen
+            rows = read_paged_output(monitor, dump_path, HELP_LINES[-1])
+            for line in HELP_LINES:
+                assert line in rows, "%r is not in the HELP output:\n%s" % (line, "\n".join(rows))
+            # The list has only the descriptions; HELP <command> shows the usage
+            assert not any("[" in row or "<" in row for row in rows), "\n".join(rows)
+
+            print("Checking HELP with a command name...")
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help Cd\n")
+            wait_for_text(monitor, dump_path,
+                          ">help Cd\n"
+                          "CD: Changes the current directory.\n"
+                          "Usage: CD [path]\n"
+                          "  path: The directory to go to. Without it, CD prints the current directory.\n"
+                          "  Each drive has its own: CD C:\\DOCS changes C:'s, CD C: prints it.\n"
+                          ">", COMMAND_TIMEOUT)
+            # Spaces after the name do not matter
+            type_text(monitor, "cls\n")
+            type_text(monitor, "HELP vgamode \n")
+            wait_for_text(monitor, dump_path,
+                          "VGAMODE: Lists or sets the VGA modes.\n"
+                          "Usage: VGAMODE [number]\n"
+                          "  number: The VGA mode to set. Without it, VGAMODE lists the VGA modes.\n"
+                          ">", COMMAND_TIMEOUT)
+            # A command without arguments has only the usage line
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help beep\n")
+            wait_for_text(monitor, dump_path,
+                          ">help beep\nBEEP: Beeps from the PC speaker.\nUsage: BEEP\n>", COMMAND_TIMEOUT)
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help foo\n")
+            wait_for_text(monitor, dump_path,
+                          ">help foo\nUnknown command: FOO\nType HELP to list the commands.\n>", COMMAND_TIMEOUT)
+
+            print("Checking the VER command...")
+            check_version(monitor, dump_path)
+
+            print("Checking the SHOWCPU command...")
+            speed = check_showcpu(monitor, dump_path, SHOWCPU_DEFAULT)
+            print("  %s MHz" % speed)
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help showcpu\n")
+            wait_for_text(monitor, dump_path,
+                          ">help showcpu\n"
+                          "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.\n"
+                          "Usage: SHOWCPU [/V]\n"
+                          "  /V: Also shows the CPUID details, the features, the caches and CR0.\n"
+                          ">", COMMAND_TIMEOUT)
+
+            print("Checking the MEM and MEMMAP commands...")
+            total, used = check_memory(monitor, dump_path, MEMORY_DEFAULT_MB)
+            print("  %d KB total, %d KB used" % (total, used))
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help memmap\n")
+            wait_for_text(monitor, dump_path,
+                          ">help memmap\n"
+                          "MEMMAP: Shows the BIOS memory map and where E93 is in it.\n"
+                          "Usage: MEMMAP\n"
+                          ">", COMMAND_TIMEOUT)
 
             print("Checking the PCIDEVS command...")
             type_text(monitor, "cls\n")
             type_text(monitor, "PCIDEVS\n")
-            screen = wait_for_text(monitor, dump_path, "PCI Devices Count:", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "PCI Devices Count: 6\n>", COMMAND_TIMEOUT)
             assert "0x8086:0x1237" in screen, screen
             # The names come from pci.ids on the CD
             assert "0x8086:0x1237 Intel Corporation 440FX - 82441FX PMC [Natoma]" in screen, screen
             assert "0x8086:0x7113 Intel Corporation 82371AB/EB/MB PIIX4 ACPI" in screen, screen
+            print("Checking PCIDEVS /V...")
+            count = check_pcidevs_verbose(monitor, dump_path, PCIDEVS_DEFAULT_LINES)
+            print("  %d devices" % count)
+            for argument in ("/x", "v"):
+                type_text(monitor, "cls\n")
+                type_text(monitor, "pcidevs /v " + argument + "\n")
+                wait_for_text(monitor, dump_path,
+                              ">pcidevs /v %s\nUnknown argument: %s\nType HELP PCIDEVS for its usage.\n>"
+                              % (argument, argument), COMMAND_TIMEOUT)
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help pcidevs\n")
+            wait_for_text(monitor, dump_path,
+                          ">help pcidevs\n"
+                          "PCIDEVS: Lists PCI devices.\n"
+                          "Usage: PCIDEVS [/V]\n"
+                          "  /V: Also shows the class, registers, IRQ, BARs, windows and capabilities.\n"
+                          ">", COMMAND_TIMEOUT)
+
+            print("Checking the IDEDEVS command...")
+            check_idedevs(monitor, dump_path, [IDEDEVS_CDROM])
+            type_text(monitor, "cls\n")
+            type_text(monitor, "help idedevs\n")
+            wait_for_text(monitor, dump_path,
+                          ">help idedevs\n"
+                          "IDEDEVS: Lists IDE devices.\n"
+                          "Usage: IDEDEVS [/V]\n"
+                          "  /V: Also shows the channel, the controller and the IDENTIFY data.\n"
+                          ">", COMMAND_TIMEOUT)
+
+            print("Checking the ISADEVS command...")
+            # The cards of the isapc boot are not there
+            absent_names = ISADEVS_ABSENT_NAMES + ["Sound Blaster", "FM synthesizer", "Ethernet"]
+            table = check_isadevs(monitor, dump_path, "ISA bus: Yes, PCI-to-ISA bridge at 00:01.0 (8086:7000)", {},
+                                  absent_names)
+            print("  %d devices" % len(table))
+
+            print("Checking the empty floppy drive...")
+            elapsed = check_empty_floppy_drive(monitor, dump_path)
+            print("  DIR A: says that there is no disk in %.2f s" % elapsed)
 
             print("Checking the DIR command...")
             type_text(monitor, "cls\n")
@@ -328,6 +1978,9 @@ def run(iso_path):
             type_text(monitor, "type /boot/missing.txt\n")
             wait_for_text(monitor, dump_path, "File not found: /boot/missing.txt", COMMAND_TIMEOUT)
 
+            print("Checking the pager with TYPE of a long file...")
+            check_pager(monitor, dump_path)
+
             print("Checking UTF-8 text and the text mode font...")
             type_text(monitor, "cls\n")
             type_text(monitor, "type /boot/unicode.txt\n")
@@ -339,11 +1992,11 @@ def run(iso_path):
             print("Checking the CD and PWD commands...")
             type_text(monitor, "cls\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\n/\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nC:\\\n", COMMAND_TIMEOUT)
             # Names are matched without regard to case, PWD shows them as on the CD
             type_text(monitor, "cd BOOT\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\n/boot\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nC:\\boot\n", COMMAND_TIMEOUT)
             # DIR and TYPE use the current directory for relative paths
             type_text(monitor, "cls\n")
             type_text(monitor, "dir\n")
@@ -354,10 +2007,10 @@ def run(iso_path):
             type_text(monitor, "cls\n")
             type_text(monitor, "cd grub\n")
             type_text(monitor, "cd\n")
-            wait_for_text(monitor, dump_path, ">cd\n/boot/grub\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">cd\nC:\\boot\\grub\n", COMMAND_TIMEOUT)
             type_text(monitor, "cd ../../docs\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\n/docs\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nC:\\docs\n", COMMAND_TIMEOUT)
             type_text(monitor, "cls\n")
             type_text(monitor, "cd missing\n")
             wait_for_text(monitor, dump_path, "File not found: missing", COMMAND_TIMEOUT)
@@ -365,10 +2018,10 @@ def run(iso_path):
             wait_for_text(monitor, dump_path, "Not a directory: /boot/test.txt", COMMAND_TIMEOUT)
             # A failed CD keeps the current directory
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\n/docs\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nC:\\docs\n", COMMAND_TIMEOUT)
             type_text(monitor, "cd /\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">cd /\n>pwd\n/\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">cd /\n>pwd\nC:\\\n", COMMAND_TIMEOUT)
 
             print("Checking the command history...")
             type_text(monitor, "cls\n")
@@ -391,7 +2044,7 @@ def run(iso_path):
             monitor.command("sendkey up")
             monitor.command("sendkey up")
             monitor.command("sendkey ret")
-            screen = wait_for_text(monitor, dump_path, ">pwd\n/\n", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, ">pwd\nC:\\\n", COMMAND_TIMEOUT)
             assert "x" not in screen, screen
 
             print("Checking an unknown command...")
@@ -412,6 +2065,18 @@ def run(iso_path):
             qemu = None
 
             run_graphics_boot(iso_path, temp_dir)
+
+            for expected in SHOWCPU_OLDER_MODELS:
+                run_cpu_boot(iso_path, temp_dir, expected)
+
+            for megabytes in (MEMORY_SMALL_MB, MEMORY_LARGE_MB):
+                run_memory_boot(iso_path, temp_dir, megabytes)
+
+            run_isa_boot(iso_path, temp_dir)
+
+            run_disk_boot(iso_path, temp_dir)
+
+            run_floppy_boot(iso_path, temp_dir)
 
             print("Boot test passed.")
             return 0

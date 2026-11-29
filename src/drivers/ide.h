@@ -10,6 +10,8 @@
 #include <stdint.h>
 
 #include "../cpu/timer.h"
+#include "../libc/boolean.h"
+#include "ata_identify.h"
 
 // ATA Command Registers
 
@@ -30,18 +32,6 @@
 #define ATAPI_CMD_READ            0xA8
 #define ATAPI_CMD_EJECT           0x1B
 #define ATAPI_CMD_READ_CAPACITY   0x25
-
-#define ATA_IDENT_DEVICETYPE      0
-#define ATA_IDENT_CYLINDERS       2
-#define ATA_IDENT_HEADS           6
-#define ATA_IDENT_SECTORS         12
-#define ATA_IDENT_SERIAL          20
-#define ATA_IDENT_MODEL           54
-#define ATA_IDENT_CAPABILITIES    98
-#define ATA_IDENT_FIELDVALID      106
-#define ATA_IDENT_MAX_LBA         120
-#define ATA_IDENT_COMMANDSETS     164
-#define ATA_IDENT_MAX_LBA_EXT     200
 
 // Timeout for waiting on the drive (5 seconds), in timer ticks
 #define IDE_TIMEOUT_TICKS         (TIMER_FREQUENCY * 5)
@@ -99,30 +89,85 @@
 #define ATA_SR_IDX                0x02
 #define ATA_SR_ERR                0x01
 
+// The device control register (ATA_REG_CONTROL)
+#define ATA_CONTROL_NIEN          0x02   // No interrupts from the device
+#define ATA_CONTROL_SRST          0x04   // Software reset of both devices
+#define ATA_CONTROL_HOB           0x80   // Read the high bytes of the 48-bit registers
+
+// The ports of the legacy (compatibility mode) channels: the command
+// block, the device control / alternate status register and the IRQ
+#define ATA_PRIMARY_BASE          0x1F0
+#define ATA_PRIMARY_CONTROL       0x3F6
+#define ATA_PRIMARY_IRQ           14
+#define ATA_SECONDARY_BASE        0x170
+#define ATA_SECONDARY_CONTROL     0x376
+#define ATA_SECONDARY_IRQ         15
+
+// In PCI native mode, BAR1 and BAR3 point to 4 ports; the device control
+// register is the third of them
+#define ATA_NATIVE_CONTROL_OFFSET 2
+
+// The programming interface of a PCI IDE controller (class 01h, subclass 01h)
+#define IDE_PROG_IF_PRIMARY_NATIVE      0x01
+#define IDE_PROG_IF_PRIMARY_SWITCHABLE  0x02
+#define IDE_PROG_IF_SECONDARY_NATIVE    0x04
+#define IDE_PROG_IF_SECONDARY_SWITCHABLE 0x08
+#define IDE_PROG_IF_BUS_MASTER          0x80
+
+#define IDE_NO_IRQ                0xFF
+
+// The device slots: IDEDevices[channel * 2 + drive]
+#define IDE_DEVICE_SLOTS          4
+
 // IDE Channel Register Struct
 struct IDEChannelRegisters {
-   uint16_t base;
-   uint16_t ctrl;
-   uint16_t bmide;
-   uint8_t  nIEN;
+   uint16_t base;     // The command block (8 ports): data ... status/command
+   uint16_t ctrl;     // The device control (write) / alternate status (read)
+                      // register: 3F6h, 376h, or BAR1/BAR3 + 2 in native mode
+   uint16_t bmide;    // The 8 bus master IDE registers of the channel, or 0
+   uint8_t  nIEN;     // 0 or ATA_CONTROL_NIEN, as last written to ctrl
+   uint8_t  irq;      // The IRQ of the channel, or IDE_NO_IRQ
+   boolean  native;   // PCI native mode: the ports and the IRQ are the PCI function's
+   boolean  usable;   // The channel has ports (a native channel needs its BARs)
 };
 
 extern struct IDEChannelRegisters IDEChannels[2];
 
-// IDE Device Information Struct
-struct ide_device {
-   uint8_t  Reserved;
-   uint8_t  Channel;
-   uint8_t  Drive;
-   uint16_t Type;
-   uint16_t Signature;
-   uint16_t Capabilities;
-   uint32_t CommandSets;
-   uint32_t Size;
-   char     Model[41];
+// The PCI IDE controller, if one was found (the first of class 01h,
+// subclass 01h). Without one, the channels are at the legacy ports.
+struct ide_controller {
+   boolean  pci;
+   uint8_t  bus;
+   uint8_t  slot;
+   uint8_t  function;
+   uint16_t vendor_id;
+   uint16_t device_id;
+   uint8_t  prog_if;          // IDE_PROG_IF_*
+   uint8_t  interrupt_line;   // The IRQ of native mode (PCI register 3Ch)
+   uint32_t bars[5];          // BAR0-BAR4, as read
 };
 
-extern struct ide_device IDEDevices[4];
+extern struct ide_controller IDEController;
+
+// IDE Device Information Struct
+struct ide_device {
+   uint8_t  Reserved;       // 1 if the slot has a device
+   uint8_t  Channel;        // ATA_PRIMARY or ATA_SECONDARY
+   uint8_t  Drive;          // ATA_MASTER or ATA_SLAVE
+   uint16_t Type;           // IDE_ATA or IDE_ATAPI
+   uint16_t Signature;      // IDENTIFY word 0
+   uint16_t Capabilities;   // IDENTIFY word 49
+   uint32_t CommandSets;    // IDENTIFY words 82-83
+   uint32_t Size;           // The sectors that a 32-bit LBA reaches (identity.sectors, at most FFFFFFFFh)
+   char     Model[41];      // identity.model
+   // The 256 words of IDENTIFY DEVICE (ATA) or IDENTIFY PACKET DEVICE
+   // (ATAPI) as the device gave them, and what ata_identify_decode() made
+   // of them: the capacity, the geometry, the sector sizes, ...
+   uint16_t identify[ATA_IDENTIFY_WORDS];
+   struct ata_identity identity;
+};
+
+extern struct ide_device IDEDevices[IDE_DEVICE_SLOTS];
 
 // IDE Variables
 
@@ -139,17 +184,19 @@ extern uint8_t error_package;
 uint8_t ide_read(uint8_t channel, uint8_t reg);
 void ide_write(uint8_t channel, uint8_t reg, uint8_t data);
 
-void ide_read_buffer(uint8_t channel, uint8_t reg, uint32_t buffer, uint32_t quads);
-
 uint8_t ide_polling(uint8_t channel, uint8_t advanced_check);
 
 uint8_t ide_print_error(uint32_t drive, uint8_t error);
 
-void ide_init(uint32_t BAR0, uint32_t BAR1, uint32_t BAR2, uint32_t BAR3, uint32_t BAR4);
+// Finds the PCI IDE controller, sets up the channels, and sends IDENTIFY
+// DEVICE (or IDENTIFY PACKET DEVICE) to each of the four devices
+void ide_init(void);
 
 uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t selector, uint32_t edi);
 
-uint8_t ide_wait_irq(void);
+// Waits for the IRQ of the channel, or on a channel without an IRQ for BSY
+// to clear. Returns 0, or IDE_ERROR_TIMEOUT.
+uint8_t ide_wait_irq(uint8_t channel);
 void ide_irq_handler(void);
 
 uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t selector, uint32_t edi);
@@ -158,6 +205,8 @@ void ide_read_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es
 void ide_write_sectors(uint8_t drive, uint8_t numsects, uint32_t lba, uint16_t es, uint32_t edi);
 void ide_atapi_eject(uint8_t drive);
 
-void ide_print_devices(void);
+// Returns "Primary master", "Primary slave", "Secondary master" or
+// "Secondary slave" for a device slot
+char * ide_position_name(uint8_t slot);
 
 #endif

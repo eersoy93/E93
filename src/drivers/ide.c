@@ -5,15 +5,19 @@
  */
 
 #include "../cpu/drvutils.h"
+#include "../cpu/gdt.h"
 #include "../cpu/isr.h"
 #include "../cpu/ports.h"
 #include "../cpu/timer.h"
+#include "isa.h"
+#include "pci.h"
 #include "screen.h"
 
 #include "ide.h"
 
 struct IDEChannelRegisters IDEChannels[2];
-struct ide_device IDEDevices[4];
+struct ide_controller IDEController;
+struct ide_device IDEDevices[IDE_DEVICE_SLOTS];
 
 uint8_t ide_buffer[2048] = { 0 };
 
@@ -80,13 +84,26 @@ static void ide_send_atapi_packet(uint16_t port)
                  : "memory");
 }
 
+// Reads the alternate status register four times, which takes at least
+// the 400 ns that a device may need to show its status after a command
+// or a drive select. The alternate status register does not acknowledge
+// an interrupt, as the status register does.
+static void ide_delay_400ns(uint8_t channel)
+{
+    for (int i = 0; i < 4; i++)
+    {
+        ide_read(channel, ATA_REG_ALTSTATUS);
+    }
+}
+
 uint8_t ide_read(uint8_t channel, uint8_t reg)
 {
     uint8_t result = 0;
 
+    // The high bytes of the 48-bit registers are read with HOB set
     if (reg > 0x07 && reg < 0x0C)
     {
-        ide_write(channel, ATA_REG_CONTROL, 0x80 | IDEChannels[channel].nIEN);
+        ide_write(channel, ATA_REG_CONTROL, ATA_CONTROL_HOB | IDEChannels[channel].nIEN);
     }
     if (reg < 0x08)
     {
@@ -98,6 +115,8 @@ uint8_t ide_read(uint8_t channel, uint8_t reg)
     }
     else if (reg < 0x0E)
     {
+        // ctrl is the alternate status register itself (3F6h, 376h or
+        // BAR1/BAR3 + 2); the drive address register follows it
         result = port_byte_in(IDEChannels[channel].ctrl + reg - 0x0C);
     }
     else if (reg < 0x16)
@@ -114,9 +133,11 @@ uint8_t ide_read(uint8_t channel, uint8_t reg)
 
 void ide_write(uint8_t channel, uint8_t reg, uint8_t data)
 {
+    // Writing a command block register clears HOB; it is set before and
+    // cleared after, as for the reads
     if (reg > 0x07 && reg < 0x0C)
     {
-        ide_write(channel, ATA_REG_CONTROL, 0x80 | IDEChannels[channel].nIEN);
+        ide_write(channel, ATA_REG_CONTROL, ATA_CONTROL_HOB | IDEChannels[channel].nIEN);
     }
     if (reg < 0x08)
     {
@@ -140,58 +161,9 @@ void ide_write(uint8_t channel, uint8_t reg, uint8_t data)
     }
 }
 
-void ide_read_buffer(uint8_t channel, uint8_t reg, uint32_t buffer, uint32_t quads)
-{
-    if (reg > 0x07 && reg < 0x0C)
-    {
-        ide_write(channel, ATA_REG_CONTROL, 0x80 | IDEChannels[channel].nIEN);
-    }
-
-    if (reg < 0x08)
-    {
-        uint32_t * buf = (uint32_t *)buffer;
-        for (uint32_t i = 0; i < quads; i++)
-        {
-            buf[i] = port_dword_in(IDEChannels[channel].base + reg - 0x00);
-        }
-    }
-    else if (reg < 0x0C)
-    {
-        uint32_t * buf = (uint32_t *)buffer;
-        for (uint32_t i = 0; i < quads; i++)
-        {
-            buf[i] = port_dword_in(IDEChannels[channel].base + reg - 0x06);
-        }
-    }
-    else if (reg < 0x0E)
-    {
-        uint32_t * buf = (uint32_t *)buffer;
-        for (uint32_t i = 0; i < quads; i++)
-        {
-            buf[i] = port_dword_in(IDEChannels[channel].ctrl + reg - 0x0C);
-        }
-    }
-    else if (reg < 0x16)
-    {
-        uint32_t * buf = (uint32_t *)buffer;
-        for (uint32_t i = 0; i < quads; i++)
-        {
-            buf[i] = port_dword_in(IDEChannels[channel].bmide + reg - 0x0E);
-        }
-    }
-
-    if (reg > 0x07 && reg < 0x0C)
-    {
-        ide_write(channel, ATA_REG_CONTROL, IDEChannels[channel].nIEN);
-    }
-}
-
 uint8_t ide_polling(uint8_t channel, uint8_t advanced_check)
 {
-    for(int i = 0; i < 4; i++)
-    {
-        ide_read(channel, ATA_REG_ALTSTATUS);
-    }
+    ide_delay_400ns(channel);
 
     if (ide_wait_status_clear(channel, ATA_SR_BSY))
     {
@@ -339,137 +311,231 @@ uint8_t ide_print_error(uint32_t drive, uint8_t error)
     return error;
 }
 
-void ide_init(uint32_t BAR0, uint32_t BAR1, uint32_t BAR2, uint32_t BAR3, uint32_t BAR4)
+// Finds the first PCI IDE controller (class 01h, subclass 01h)
+static void ide_find_controller(void)
+{
+    struct ide_controller * controller = &IDEController;
+
+    controller->pci = FALSE;
+
+    if (!isa_pci_present()
+        || !pci_find_class(0x01, 0x01, &controller->bus, &controller->slot, &controller->function))
+    {
+        return;
+    }
+
+    uint8_t bus = controller->bus;
+    uint8_t slot = controller->slot;
+    uint8_t function = controller->function;
+    uint32_t ids = pci_config_read_dword(bus, slot, function, 0x00);
+
+    controller->pci = TRUE;
+    controller->vendor_id = (uint16_t) ids;
+    controller->device_id = (uint16_t) (ids >> 16);
+    controller->prog_if = (uint8_t) (pci_config_read_dword(bus, slot, function, 0x08) >> 8);
+    controller->interrupt_line = (uint8_t) pci_config_read_dword(bus, slot, function, 0x3C);
+
+    for (uint8_t i = 0; i < 5; i++)
+    {
+        controller->bars[i] = pci_config_read_dword(bus, slot, function, (uint8_t) (0x10 + 4 * i));
+    }
+}
+
+// Returns the I/O port base of an I/O BAR, or 0 if it is not one
+static uint16_t ide_io_bar(uint32_t bar)
+{
+    if (!(bar & 0x01) || (bar & 0xFFFF0000))
+    {
+        return 0;
+    }
+
+    return (uint16_t) (bar & 0xFFFC);
+}
+
+// Sets up the ports and the IRQ of a channel: the legacy ones, or in PCI
+// native mode the BARs and the interrupt line of the controller
+static void ide_setup_channel(uint8_t channel)
+{
+    struct IDEChannelRegisters * registers = &IDEChannels[channel];
+    struct ide_controller * controller = &IDEController;
+    uint8_t native_bit = (channel == ATA_PRIMARY) ? IDE_PROG_IF_PRIMARY_NATIVE : IDE_PROG_IF_SECONDARY_NATIVE;
+
+    registers->native = controller->pci && (controller->prog_if & native_bit);
+    registers->usable = TRUE;
+    registers->bmide = 0;
+    registers->nIEN = ATA_CONTROL_NIEN;
+
+    if (registers->native)
+    {
+        uint16_t base = ide_io_bar(controller->bars[2 * channel]);
+        uint16_t control = ide_io_bar(controller->bars[2 * channel + 1]);
+        uint8_t line = controller->interrupt_line;
+
+        registers->usable = base != 0 && control != 0;
+        registers->base = base;
+        registers->ctrl = (control != 0) ? (uint16_t) (control + ATA_NATIVE_CONTROL_OFFSET) : 0;
+
+        // IRQs 0-2 are the timer, the keyboard and the cascade, and 8 is the
+        // real-time clock; a PCI device is not on them
+        registers->irq = (line >= 3 && line <= 15 && line != 8) ? line : IDE_NO_IRQ;
+    }
+    else if (channel == ATA_PRIMARY)
+    {
+        registers->base = ATA_PRIMARY_BASE;
+        registers->ctrl = ATA_PRIMARY_CONTROL;
+        registers->irq = ATA_PRIMARY_IRQ;
+    }
+    else
+    {
+        registers->base = ATA_SECONDARY_BASE;
+        registers->ctrl = ATA_SECONDARY_CONTROL;
+        registers->irq = ATA_SECONDARY_IRQ;
+    }
+
+    // BAR4 has the bus master registers of both channels, 8 ports each
+    if (controller->pci)
+    {
+        uint16_t bus_master = ide_io_bar(controller->bars[4]);
+
+        if (bus_master != 0)
+        {
+            registers->bmide = (uint16_t) (bus_master + 8 * channel);
+        }
+    }
+
+    if (registers->usable)
+    {
+        // No interrupts until a command wants them
+        ide_write(channel, ATA_REG_CONTROL, registers->nIEN);
+
+        if (registers->irq != IDE_NO_IRQ)
+        {
+            register_interrupt_handler((uint8_t) (IRQ0 + registers->irq), ide_irq_callback);
+        }
+    }
+}
+
+// Waits until the status has BSY clear and DRQ or ERR set. Returns the
+// status, or 0 on timeout.
+static uint8_t ide_wait_data(uint8_t channel)
+{
+    uint32_t ticks_start = timer_get_ticks();
+
+    while (1)
+    {
+        uint8_t status = ide_read(channel, ATA_REG_STATUS);
+
+        if (!(status & ATA_SR_BSY) && (status & (ATA_SR_DRQ | ATA_SR_ERR)))
+        {
+            return status;
+        }
+
+        if ((uint32_t) (timer_get_ticks() - ticks_start) >= IDE_TIMEOUT_TICKS)
+        {
+            return 0;
+        }
+    }
+}
+
+// Sends IDENTIFY DEVICE to a device, and IDENTIFY PACKET DEVICE when its
+// signature is that of an ATAPI device, and reads the 256 words. Returns
+// FALSE if there is no device that answers.
+static boolean ide_identify(uint8_t channel, uint8_t drive, uint16_t words[ATA_IDENTIFY_WORDS], uint16_t * type)
+{
+    ide_write(channel, ATA_REG_HDDEVSEL, (uint8_t) (0xA0 | (drive << 4)));
+    ide_delay_400ns(channel);
+
+    // An ATAPI device leaves its signature in these registers when it
+    // aborts IDENTIFY DEVICE; an ATA device does not change them
+    ide_write(channel, ATA_REG_SECCOUNT0, 0);
+    ide_write(channel, ATA_REG_LBA0, 0);
+    ide_write(channel, ATA_REG_LBA1, 0);
+    ide_write(channel, ATA_REG_LBA2, 0);
+
+    ide_write(channel, ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
+    ide_delay_400ns(channel);
+
+    // 0 is a missing device, FFh a bus that nothing drives
+    uint8_t status = ide_read(channel, ATA_REG_STATUS);
+
+    if (status == 0x00 || status == 0xFF)
+    {
+        return FALSE;
+    }
+
+    if (ide_wait_status_clear(channel, ATA_SR_BSY))
+    {
+        return FALSE;
+    }
+
+    uint8_t signature_low = ide_read(channel, ATA_REG_LBA1);
+    uint8_t signature_high = ide_read(channel, ATA_REG_LBA2);
+
+    *type = IDE_ATA;
+
+    if ((signature_low == 0x14 && signature_high == 0xEB) || (signature_low == 0x69 && signature_high == 0x96))
+    {
+        *type = IDE_ATAPI;
+        ide_write(channel, ATA_REG_COMMAND, ATA_CMD_IDENTIFY_PACKET);
+        ide_delay_400ns(channel);
+    }
+    else if (signature_low != 0 || signature_high != 0)
+    {
+        // Another kind of device (such as a SATA device that is not in
+        // legacy emulation), or a bus that nothing drives
+        return FALSE;
+    }
+
+    status = ide_wait_data(channel);
+
+    if (status == 0 || (status & ATA_SR_ERR))
+    {
+        return FALSE;
+    }
+
+    ide_insw(IDEChannels[channel].base, KERNEL_DATA_SELECTOR, (uint32_t) words, ATA_IDENTIFY_WORDS);
+    return TRUE;
+}
+
+void ide_init(void)
 {
     printl_color("Detecting IDE Devices...\n", OUTPUT_COLOR);
 
-    uint8_t count = 0;
+    ide_find_controller();
 
-    // Detect IDE Channels
-    IDEChannels[ATA_PRIMARY].base = (BAR0 & 0xFFFFFFFC) + 0x1F0 * (!BAR0);
-    IDEChannels[ATA_PRIMARY].ctrl = (BAR1 & 0xFFFFFFFC) + 0x3F6 * (!BAR1);
-    IDEChannels[ATA_SECONDARY].base = (BAR2 & 0xFFFFFFFC) + 0x170 * (!BAR2);
-    IDEChannels[ATA_SECONDARY].ctrl = (BAR3 & 0xFFFFFFFC) + 0x376 * (!BAR3);
-    IDEChannels[ATA_PRIMARY].bmide = (BAR4 & 0xFFFFFFFC) + 0;
-    IDEChannels[ATA_SECONDARY].bmide = (BAR4 & 0xFFFFFFFC) + 8;
-
-    // Install the IRQ handlers (primary channel: IRQ14, secondary channel: IRQ15)
-    register_interrupt_handler(IRQ14, ide_irq_callback);
-    register_interrupt_handler(IRQ15, ide_irq_callback);
-
-    // Disable IRQs
-    IDEChannels[ATA_PRIMARY].nIEN = 2;
-    IDEChannels[ATA_SECONDARY].nIEN = 2;
-    ide_write(ATA_PRIMARY, ATA_REG_CONTROL, 2);
-    ide_write(ATA_SECONDARY, ATA_REG_CONTROL, 2);
-
-    // Detect IDE Devices
-    for (uint8_t i = 0; i < 2; i++)
+    for (uint8_t channel = 0; channel < 2; channel++)
     {
-        for (uint8_t j = 0; j < 2; j++)
+        ide_setup_channel(channel);
+    }
+
+    for (uint8_t slot = 0; slot < IDE_DEVICE_SLOTS; slot++)
+    {
+        struct ide_device * device = &IDEDevices[slot];
+        uint8_t channel = slot / 2;
+        uint8_t drive = slot % 2;
+        uint16_t type = IDE_ATA;
+
+        device->Reserved = 0;
+        device->Channel = channel;
+        device->Drive = drive;
+
+        if (!IDEChannels[channel].usable || !ide_identify(channel, drive, device->identify, &type))
         {
-            uint8_t err = 0;
-            uint8_t type = IDE_ATA;
-            uint8_t status = 0;
+            continue;
+        }
 
-            IDEDevices[count].Reserved = 0;
+        ata_identify_decode(device->identify, type == IDE_ATAPI, &device->identity);
 
-            // Select Drive
-            ide_write(i, ATA_REG_HDDEVSEL, 0xA0 | (j << 4));
-            wait_timer(5);
+        device->Reserved = 1;
+        device->Type = type;
+        device->Signature = device->identify[0];
+        device->Capabilities = device->identify[49];
+        device->CommandSets = (uint32_t) device->identify[82] | ((uint32_t) device->identify[83] << 16);
+        device->Size = (device->identity.sectors > 0xFFFFFFFFULL) ? 0xFFFFFFFF : (uint32_t) device->identity.sectors;
 
-            // Send ATA Identify Command
-            ide_write(i, ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
-            wait_timer(5);
-
-            // Polling
-            if (ide_read(i, ATA_REG_STATUS) == 0)
-            {
-                continue;
-            }
-
-            uint32_t ticks_start = timer_get_ticks();
-            uint8_t timed_out = 0;
-
-            while (1)
-            {
-                status = ide_read(i, ATA_REG_STATUS);
-                if ((status & ATA_SR_ERR))
-                {
-                    err = 1;
-                    break;
-                }
-                if (!(status & ATA_SR_BSY) && (status & ATA_SR_DRQ))
-                {
-                    break;
-                }
-                if ((uint32_t)(timer_get_ticks() - ticks_start) >= IDE_TIMEOUT_TICKS)
-                {
-                    timed_out = 1;
-                    break;
-                }
-            }
-
-            // Skip devices that do not answer
-            if (timed_out)
-            {
-                continue;
-            }
-
-            // Check if device is ATAPI
-            if (err != 0)
-            {
-                uint8_t cl = ide_read(i, ATA_REG_LBA1);
-                uint8_t ch = ide_read(i, ATA_REG_LBA2);
-
-                if (cl == 0x14 && ch == 0xEB)
-                {
-                    type = IDE_ATAPI;
-                }
-                else if (cl == 0x69 && ch == 0x96)
-                {
-                    type = IDE_ATAPI;
-                }
-                else
-                {
-                    continue;
-                }
-
-                ide_write(i, ATA_REG_COMMAND, ATA_CMD_IDENTIFY_PACKET);
-                wait_timer(5);
-            }
-
-            // Read Identification Space of the Device
-            ide_read_buffer(i, ATA_REG_DATA, (uint32_t)ide_buffer, 128);
-
-            // Read Device Parameters
-            IDEDevices[count].Reserved = 1;
-            IDEDevices[count].Type = type;
-            IDEDevices[count].Channel = i;
-            IDEDevices[count].Drive = j;
-            IDEDevices[count].Signature = *((uint16_t *)(ide_buffer + ATA_IDENT_DEVICETYPE));
-            IDEDevices[count].Capabilities = *((uint16_t *)(ide_buffer + ATA_IDENT_CAPABILITIES));
-            IDEDevices[count].CommandSets = *((uint32_t *)(ide_buffer + ATA_IDENT_COMMANDSETS));
-
-            // Get Size
-            if (IDEDevices[count].CommandSets & (1 << 26))
-            {
-                IDEDevices[count].Size = *((uint32_t *)(ide_buffer + ATA_IDENT_MAX_LBA_EXT));
-            }
-            else
-            {
-                IDEDevices[count].Size = *((uint32_t *)(ide_buffer + ATA_IDENT_MAX_LBA));
-            }
-
-            // Get Model
-            for (int k = 0; k < 40; k += 2)
-            {
-                IDEDevices[count].Model[k] = ide_buffer[ATA_IDENT_MODEL + k + 1];
-                IDEDevices[count].Model[k + 1] = ide_buffer[ATA_IDENT_MODEL + k];
-            }
-            IDEDevices[count].Model[40] = 0;
-
-            count++;
+        for (uint8_t k = 0; k < sizeof(device->Model); k++)
+        {
+            device->Model[k] = device->identity.model[k];
         }
     }
 }
@@ -489,10 +555,22 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
     uint8_t sector = 0;
     uint8_t error = 0;
 
-    ide_write(channel, ATA_REG_CONTROL, IDEChannels[channel].nIEN = (ide_irq_invoked = 0x00) + 0x02);
+    struct ata_identity * identity = &IDEDevices[drive].identity;
 
-    // Select the LBA mode (LBA28, LBA48 or CHS)
-    if (lba >= 0x10000000)
+    // A sector count of 0 would mean 256 sectors to the device
+    if (numsects == 0)
+    {
+        return 3;
+    }
+
+    // Polling, without interrupts
+    ide_irq_invoked = 0;
+    IDEChannels[channel].nIEN = ATA_CONTROL_NIEN;
+    ide_write(channel, ATA_REG_CONTROL, IDEChannels[channel].nIEN);
+
+    // Select the LBA mode: LBA48 for sectors that 28 bits do not reach
+    // (the last of them is 0FFFFFFFh), LBA28, or CHS for devices without LBA
+    if (identity->lba48 && (uint64_t) lba + numsects > 0x0FFFFFFF)
     {
         lba_mode  = 2;
         lba_io[0] = (lba & 0x000000FF) >> 0;
@@ -503,7 +581,7 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
         lba_io[5] = 0;
         head      = 0;
     }
-    else if (IDEDevices[drive].Capabilities & 0x200)
+    else if (identity->lba)
     {
         lba_mode  = 1;
         lba_io[0] = (lba & 0x000000FF) >> 0;
@@ -514,26 +592,31 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
         lba_io[5] = 0;
         head      = (lba & 0x0F000000) >> 24;
     }
-    else {
+    else
+    {
+        // The current geometry of the device, or its default one
+        uint32_t heads = identity->current_chs ? identity->current_heads : identity->heads;
+        uint32_t sectors_per_track = identity->current_chs ? identity->current_sectors_per_track
+                                                           : identity->sectors_per_track;
+
+        if (heads == 0 || sectors_per_track == 0)
+        {
+            return 3;
+        }
+
         lba_mode  = 0;
-        sector    = (lba % 63) + 1;
-        cyl       = (lba + 1 - sector) / (16 * 63);
+        sector    = (uint8_t) (lba % sectors_per_track + 1);
+        cyl       = (uint16_t) (lba / sectors_per_track / heads);
         lba_io[0] = sector;
         lba_io[1] = (cyl >> 0) & 0xFF;
         lba_io[2] = (cyl >> 8) & 0xFF;
         lba_io[3] = 0;
         lba_io[4] = 0;
         lba_io[5] = 0;
-        head      = (lba + 1 - sector) % (16 * 63) / (63);
+        head      = (uint8_t) (lba / sectors_per_track % heads);
     }
 
-    // Wait if the drive is busy
-    if (ide_wait_status_clear(channel, ATA_SR_BSY))
-    {
-        return IDE_ERROR_TIMEOUT;
-    }
-
-    // Select drive from the controller
+    // Select the drive (bit 6 is LBA), then wait until it is not busy
     if (lba_mode == 0)
     {
         ide_write(channel, ATA_REG_HDDEVSEL, 0xA0 | (slavebit << 4) | head);
@@ -541,6 +624,13 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
     else
     {
         ide_write(channel, ATA_REG_HDDEVSEL, 0xE0 | (slavebit << 4) | head);
+    }
+
+    ide_delay_400ns(channel);
+
+    if (ide_wait_status_clear(channel, ATA_SR_BSY))
+    {
+        return IDE_ERROR_TIMEOUT;
     }
 
     // Write parameters (LBA48 needs the high bytes first, then the low bytes)
@@ -610,24 +700,62 @@ uint8_t ide_ata_access(uint8_t direction, uint8_t drive, uint32_t lba, uint8_t n
         }
         else
         {
-            // PIO Write
+            // PIO Write: each sector when the device asks for it (DRQ)
             for (int i = 0; i < numsects; i++)
             {
-                ide_polling(channel, 0);
+                if ((error = ide_polling(channel, 1)))
+                {
+                    return error;
+                }
                 ide_outsw(bus, selector, edi, words);
                 edi += (words * 2);
             }
-            ide_write(channel, ATA_REG_COMMAND, (char []){ ATA_CMD_CACHE_FLUSH, ATA_CMD_CACHE_FLUSH, ATA_CMD_CACHE_FLUSH_EXT }[lba_mode]);
-            ide_polling(channel, 0);
+
+            // The device is busy with the last sector, then tells how the
+            // write went
+            if ((error = ide_polling(channel, 0)))
+            {
+                return error;
+            }
+
+            uint8_t status = ide_read(channel, ATA_REG_STATUS);
+
+            if (status & ATA_SR_ERR)
+            {
+                return 2;
+            }
+            if (status & ATA_SR_DF)
+            {
+                return 1;
+            }
+
+            // Write the cache of the device to the media. A device without
+            // FLUSH CACHE aborts it, which is not an error of the write.
+            ide_write(channel, ATA_REG_COMMAND, (lba_mode == 2) ? ATA_CMD_CACHE_FLUSH_EXT : ATA_CMD_CACHE_FLUSH);
+
+            if ((error = ide_polling(channel, 0)))
+            {
+                return error;
+            }
+            if (ide_read(channel, ATA_REG_STATUS) & ATA_SR_DF)
+            {
+                return 1;
+            }
         }
     }
 
     return 0;
 }
 
-// Returns 0 when the IRQ arrives, or IDE_ERROR_TIMEOUT
-uint8_t ide_wait_irq(void)
+uint8_t ide_wait_irq(uint8_t channel)
 {
+    // Without an IRQ, the end of BSY is what the IRQ would tell
+    if (IDEChannels[channel].irq == IDE_NO_IRQ)
+    {
+        ide_delay_400ns(channel);
+        return ide_wait_status_clear(channel, ATA_SR_BSY) ? IDE_ERROR_TIMEOUT : 0;
+    }
+
     uint32_t ticks_start = timer_get_ticks();
 
     while (!ide_irq_invoked)
@@ -652,7 +780,19 @@ void ide_irq_handler(void)
 
 static void ide_irq_callback(registers_struct_type * registers)
 {
-    UNUSED(registers);
+    uint8_t irq = (uint8_t) (registers->interrupt_no - IRQ0);
+
+    // Reading the status register acknowledges the interrupt of the device.
+    // A PCI interrupt is level-triggered and shared by both channels in
+    // native mode, so it would come again if it were not acknowledged.
+    for (uint8_t channel = 0; channel < 2; channel++)
+    {
+        if (IDEChannels[channel].usable && IDEChannels[channel].irq == irq)
+        {
+            port_byte_in((uint16_t) (IDEChannels[channel].base + ATA_REG_STATUS));
+        }
+    }
+
     ide_irq_handler();
 }
 
@@ -685,10 +825,7 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     ide_write(channel, ATA_REG_HDDEVSEL, slavebit << 4);
 
     // Delay 400 nanoseconds for select to complete
-    for (int i = 0; i < 4; i++)
-    {
-        ide_read(channel, ATA_REG_ALTSTATUS);
-    }
+    ide_delay_400ns(channel);
 
     // Inform the controller that we use PIO mode
     ide_write(channel, ATA_REG_FEATURES, 0);
@@ -712,7 +849,7 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     // Receive data
     for (int i = 0; i < numsects; i++)
     {
-        if ((error = ide_wait_irq()))
+        if ((error = ide_wait_irq(channel)))
         {
             return error;
         }
@@ -725,7 +862,7 @@ uint8_t ide_atapi_read(uint8_t drive, uint32_t lba, uint8_t numsects, uint16_t s
     }
 
     // Waiting for an IRQ
-    if ((error = ide_wait_irq()))
+    if ((error = ide_wait_irq(channel)))
     {
         return error;
     }
@@ -837,11 +974,8 @@ void ide_atapi_eject(uint8_t drive)
         // Select the drive
         ide_write(channel, ATA_REG_HDDEVSEL, slavebit << 4);
 
-        // Delay 400 nanosecond for select to complete
-        for (int i = 0; i < 4; i++)
-        {
-            ide_read(channel, ATA_REG_ALTSTATUS);
-        }
+        // Delay 400 nanoseconds for select to complete
+        ide_delay_400ns(channel);
 
         // Send the packet command
         ide_write(channel, ATA_REG_COMMAND, ATA_CMD_PACKET);
@@ -852,7 +986,7 @@ void ide_atapi_eject(uint8_t drive)
         }
         else {  // Send the packet data
             ide_send_atapi_packet(bus);
-            if ((error = ide_wait_irq()) == 0)
+            if ((error = ide_wait_irq(channel)) == 0)
             {
                 error = ide_polling(channel, 1);
                 if ((error == 3))
@@ -868,50 +1002,10 @@ void ide_atapi_eject(uint8_t drive)
     }
 }
 
-void ide_print_devices(void)
+char * ide_position_name(uint8_t slot)
 {
-    printl_color("IDE Devices:\n", OUTPUT_COLOR);
+    static char * names[IDE_DEVICE_SLOTS] = { "Primary master", "Primary slave", "Secondary master",
+                                              "Secondary slave" };
 
-    for (int i = 0; i < 4; i++)
-    {
-        if (IDEDevices[i].Reserved == 1)
-        {
-            char ide_device_number_str[2] = { 0 };
-            int_to_ascii(i, ide_device_number_str);
-
-            printl_color("- Device: ", OUTPUT_COLOR);
-            printl_color(ide_device_number_str, OUTPUT_COLOR);
-            printl_color("\n", OUTPUT_COLOR);
-
-            printl_color("- Type: ", OUTPUT_COLOR);
-            if (IDEDevices[i].Type == IDE_ATA)
-            {
-                printl_color("ATA\n", OUTPUT_COLOR);
-            }
-            else if (IDEDevices[i].Type == IDE_ATAPI)
-            {
-                printl_color("ATAPI\n", OUTPUT_COLOR);
-            }
-            else
-            {
-                printl_color("Unknown\n", OUTPUT_COLOR);
-            }
-
-            printl_color("- Model: ", OUTPUT_COLOR);
-            printl_color(IDEDevices[i].Model, OUTPUT_COLOR);
-            printl_color("\n", OUTPUT_COLOR);
-
-            char ide_device_size_str[12] = "";
-            int_to_ascii(IDEDevices[i].Size, ide_device_size_str);
-
-            if (IDEDevices[i].Type == IDE_ATA)
-            {
-                printl_color("- Size: ", OUTPUT_COLOR);
-                printl_color(ide_device_size_str, OUTPUT_COLOR);
-                printl_color(" sectors\n", OUTPUT_COLOR);
-            }
-
-            printl_color("\n", OUTPUT_COLOR);
-        }
-    }
+    return (slot < IDE_DEVICE_SLOTS) ? names[slot] : "Unknown";
 }

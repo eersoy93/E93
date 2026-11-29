@@ -12,8 +12,20 @@
 
 void memory_copy(uint8_t * source, uint8_t * destination, uint32_t n_bytes);
 
+// The kernel heap gives memory from the end of the kernel image (kernel_end
+// in link.ld) up to memory_heap_end, the end of the RAM that the kernel is
+// in; memory_init() (mem_libc.h) sets it from the memory map at startup.
+// The memory is not freed again. Addresses are physical: there is no paging.
+
+// The next address that the heap gives; 0 before the first kmalloc()
 extern uint32_t free_memory_address;
 
+// The end of the heap (the first address after it); 0 gives no memory
+extern uint32_t memory_heap_end;
+
+// Gives size bytes, at an address aligned to 4 KB if align is 1, and
+// writes the address to *physical_address if it is not NULL. Returns the
+// address, or 0 (and writes 0) when the heap does not have size bytes left.
 uint32_t kmalloc(size_t size, int align, uint32_t * physical_address);
 
 #endif

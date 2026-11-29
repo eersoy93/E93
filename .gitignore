@@ -13,3 +13,5 @@ tests/test_iso9660
 
 src/gen/
 tests/test_font
+tests/fs_tool
+tests/*_sanitized

@@ -1,0 +1,520 @@
+/* DESCRIPTION: E93 File System Test Tool
+ * AUTHOR: Erdem Ersoy (eersoy93)
+ * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
+ * LICENSE: Licensed with MIT License. See LICENSE file for details.
+ */
+
+// Runs the kernel's block device layer, partition code, volume table and
+// file system drivers on the host, with disk image files as block
+// devices. tests/test_fs.py makes images with independent tools (mkfs.fat,
+// mtools, mkfs.exfat, sfdisk, tests/fatx_image.py), runs commands on them
+// with this tool and checks the results with the same tools.
+//
+// Usage: fs_tool [options] command [arguments] [command [arguments] ...]
+//
+// Options (before the commands):
+//   -d image      Adds a hard disk (it is written by MKDIR and RMDIR)
+//   -r image      Adds a read-only hard disk
+//   -f image      Adds floppy drive A: with the image as its disk
+//
+// Commands:
+//   drives                 Lists the volumes
+//   partitions N           Lists the partition table of block device N
+//   dir PATH               Lists a directory
+//   tree PATH              Lists a directory and all directories in it
+//   type PATH              Prints a file
+//   cd PATH, pwd, drive X  As in the shell
+//   mkdir PATH, rmdir PATH
+//   space X                Total and free bytes of drive X
+//   change                 Tells drive A: that its disk was changed
+//   swap IMAGE             Puts another disk into drive A:
+//   eject, insert          Takes the disk out of drive A:, or puts it back
+//   cp437                  Prints the Unicode character of each code page 437 byte
+//   upcase                 Prints fs_upcase() and fs_downcase() of the characters up to U+04FF
+//
+// Each command prints "OK" or "ERROR <message>" after its output. The
+// exit code is 0 unless the options are wrong.
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/drivers/block.h"
+#include "../src/fs/fs_name.h"
+#include "../src/fs/partition.h"
+#include "../src/fs/vfs.h"
+
+#define MAX_IMAGES 8
+
+struct image
+{
+    FILE * file;
+    uint8_t changed;    // Floppy: the next check reports a media change
+    uint8_t present;    // Floppy: a disk is in the drive
+};
+
+static struct image images[MAX_IMAGES];
+static uint32_t image_count = 0;
+
+static uint8_t image_read(struct block_device * device, uint64_t lba, uint32_t count, void * buffer)
+{
+    struct image * image = &images[device->driver_index];
+
+    if (!image->present)
+    {
+        return BLOCK_ERROR_NO_MEDIUM;
+    }
+
+    if (fseek(image->file, (long) (lba * device->sector_size), SEEK_SET) != 0 ||
+        fread(buffer, device->sector_size, count, image->file) != count)
+    {
+        return BLOCK_ERROR_IO;
+    }
+
+    return BLOCK_OK;
+}
+
+static uint8_t image_write(struct block_device * device, uint64_t lba, uint32_t count, const void * buffer)
+{
+    struct image * image = &images[device->driver_index];
+
+    if (!image->present)
+    {
+        return BLOCK_ERROR_NO_MEDIUM;
+    }
+
+    if (fseek(image->file, (long) (lba * device->sector_size), SEEK_SET) != 0 ||
+        fwrite(buffer, device->sector_size, count, image->file) != count || fflush(image->file) != 0)
+    {
+        return BLOCK_ERROR_IO;
+    }
+
+    return BLOCK_OK;
+}
+
+static uint8_t image_check_medium(struct block_device * device)
+{
+    struct image * image = &images[device->driver_index];
+
+    if (!image->present)
+    {
+        return BLOCK_ERROR_NO_MEDIUM;
+    }
+
+    if (image->changed)
+    {
+        // A new disk: the driver tells its size
+        image->changed = 0;
+        fseek(image->file, 0, SEEK_END);
+        device->sector_count = (uint64_t) ftell(image->file) / 512;
+        return BLOCK_ERROR_MEDIA_CHANGED;
+    }
+
+    return BLOCK_OK;
+}
+
+static const struct block_operations disk_operations = {
+    .read = image_read,
+    .write = image_write,
+    .check_medium = NULL,
+};
+
+static const struct block_operations floppy_operations = {
+    .read = image_read,
+    .write = image_write,
+    .check_medium = image_check_medium,
+};
+
+static void fixed_clock(struct vfs_time * now)
+{
+    now->year = 2026;
+    now->month = 11;
+    now->day = 29;
+    now->hour = 12;
+    now->minute = 34;
+    now->second = 56;
+}
+
+static int add_image(const char * path, char kind)
+{
+    if (image_count >= MAX_IMAGES)
+    {
+        return 0;
+    }
+
+    FILE * file = fopen(path, (kind == 'r') ? "rb" : "r+b");
+
+    if (file == NULL)
+    {
+        perror(path);
+        return 0;
+    }
+
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+
+    struct block_device device;
+    memset(&device, 0, sizeof(device));
+    device.kind = (kind == 'f') ? BLOCK_KIND_FLOPPY : BLOCK_KIND_MEMORY;
+    device.flags = (kind == 'r') ? BLOCK_FLAG_READ_ONLY : 0;
+    device.sector_size = 512;
+    device.sector_count = (uint64_t) size / 512;
+    device.max_transfer = 255;
+    device.driver_index = image_count;
+    device.operations = &disk_operations;
+    snprintf(device.name, sizeof(device.name), "Image %u", image_count);
+
+    if (kind == 'f')
+    {
+        device.flags |= BLOCK_FLAG_REMOVABLE | BLOCK_FLAG_NO_PARTITIONS;
+        device.letter = 'A';
+        device.operations = &floppy_operations;
+        snprintf(device.name, sizeof(device.name), "Floppy A:");
+    }
+
+    images[image_count].file = file;
+    images[image_count].present = 1;
+    images[image_count].changed = 0;
+    image_count++;
+
+    return block_register(&device) != BLOCK_NO_DEVICE;
+}
+
+static void print_result(uint8_t result)
+{
+    if (result == VFS_OK)
+    {
+        printf("OK\n");
+        return;
+    }
+
+    struct vfs_volume * volume = vfs_error_volume();
+    struct block_device * device = (volume != NULL) ? block_get(volume->device) : NULL;
+
+    if ((result == VFS_ERROR_IO || result == VFS_ERROR_NO_MEDIUM) && device != NULL)
+    {
+        printf("ERROR %s on %s\n", vfs_error_string(result), device->name);
+    }
+    else
+    {
+        printf("ERROR %s\n", vfs_error_string(result));
+    }
+}
+
+static void print_time(const struct vfs_time * time)
+{
+    if (time->year == 0)
+    {
+        printf("-");
+        return;
+    }
+
+    printf("%04u-%02u-%02u %02u:%02u:%02u", time->year, time->month, time->day, time->hour, time->minute,
+           time->second);
+}
+
+static struct vfs_dir_entry entry;
+static struct vfs_dir_entry child;
+static char text[PATH_SIZE * 2];
+
+static uint8_t list_directory(const char * input, uint8_t recursive);
+
+static uint8_t list_node(struct vfs_volume * volume, struct vfs_node * directory, const char * path,
+                         uint8_t recursive, uint32_t depth)
+{
+    uint32_t position = 0;
+    uint8_t result = 0;
+
+    if (depth > 32)
+    {
+        return VFS_ERROR_PATH_TOO_LONG;
+    }
+
+    while ((result = volume->operations->read_directory(volume, directory, &position, &child)) == VFS_OK)
+    {
+        printf("%c\t%llu\t", child.node.is_directory ? 'D' : 'F', (unsigned long long) child.node.size);
+        print_time(&child.modified);
+        printf("\t%s\t%s%s%s\n", child.short_name[0] ? child.short_name : "-", path,
+               (path[0] != '\0' && path[strlen(path) - 1] != '/') ? "/" : "", child.name);
+
+        if (recursive && child.node.is_directory)
+        {
+            char sub[PATH_SIZE * 4];
+            struct vfs_node node = child.node;
+
+            snprintf(sub, sizeof(sub), "%s%s%s", path, (path[strlen(path) - 1] != '/') ? "/" : "", child.name);
+
+            uint32_t saved = position;
+            result = list_node(volume, &node, sub, recursive, depth + 1);
+
+            if (result != VFS_OK)
+            {
+                return result;
+            }
+
+            position = saved;
+        }
+    }
+
+    return (result == VFS_END) ? VFS_OK : result;
+}
+
+static uint8_t list_directory(const char * input, uint8_t recursive)
+{
+    struct vfs_volume * volume = NULL;
+    char actual[PATH_SIZE];
+    uint8_t result = vfs_open(input, &volume, &entry, actual, sizeof(actual));
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (!entry.node.is_directory)
+    {
+        return VFS_ERROR_NOT_DIRECTORY;
+    }
+
+    struct vfs_node node = entry.node;
+
+    return list_node(volume, &node, actual, recursive, 0);
+}
+
+static uint8_t type_file(const char * input)
+{
+    struct vfs_volume * volume = NULL;
+    static uint8_t buffer[3000];
+    uint8_t result = vfs_open(input, &volume, &entry, NULL, 0);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (entry.node.is_directory)
+    {
+        return VFS_ERROR_IS_DIRECTORY;
+    }
+
+    uint64_t offset = 0;
+    struct vfs_node node = entry.node;
+
+    while (1)
+    {
+        uint32_t done = 0;
+
+        result = volume->operations->read(volume, &node, offset, buffer, sizeof(buffer), &done);
+        fwrite(buffer, 1, done, stdout);
+        offset += done;
+
+        if (result != VFS_OK || done == 0)
+        {
+            break;
+        }
+    }
+
+    if (offset > 0)
+    {
+        printf("\n");
+    }
+
+    return result;
+}
+
+static void list_drives(void)
+{
+    for (uint32_t i = 0; i < vfs_volume_count(); i++)
+    {
+        struct vfs_volume * volume = vfs_volume_at(i);
+        char where[16];
+        uint64_t total = 0;
+        uint64_t free = 0;
+
+        partition_describe(&volume->partition, where);
+
+        uint8_t result = (volume->letter != 0) ? vfs_space(volume, &total, &free) : volume->last_error;
+
+        printf("%c\tdevice=%u\t%s\ttype=%02X\t%s\tstate=%u\tro=%u\tlabel=%s\ttotal=%llu\tfree=%llu\t%s\n",
+               volume->letter ? volume->letter : '-', volume->device, where, volume->partition.type,
+               vfs_fs_name(volume->fs_type), volume->state, volume->read_only, volume->label,
+               (unsigned long long) total, (unsigned long long) free, vfs_error_string(result));
+    }
+}
+
+static void list_partitions(uint8_t device)
+{
+    static struct partition_table table;
+    uint8_t result = partition_scan(device, &table);
+
+    printf("result=%u scheme=%u problems=0x%X count=%u\n", result, table.scheme, table.problems, table.count);
+
+    for (uint32_t i = 0; i < table.count; i++)
+    {
+        char where[16];
+
+        partition_describe(&table.entries[i], where);
+        printf("%s\tstart=%llu\tcount=%llu\ttype=%02X\n", where, (unsigned long long) table.entries[i].start,
+               (unsigned long long) table.entries[i].count, table.entries[i].type);
+    }
+}
+
+int main(int argc, char * argv[])
+{
+    int index = 1;
+
+    vfs_set_clock(fixed_clock);
+
+    while (index + 1 < argc && argv[index][0] == '-' && strlen(argv[index]) == 2)
+    {
+        if (!add_image(argv[index + 1], argv[index][1]))
+        {
+            return 2;
+        }
+        index += 2;
+    }
+
+    vfs_init();
+
+    while (index < argc)
+    {
+        const char * command = argv[index++];
+        const char * argument = (index < argc) ? argv[index] : "";
+        uint8_t takes_argument = 1;
+        uint8_t result = VFS_OK;
+
+        printf("> %s", command);
+
+        if (strcmp(command, "drives") == 0 || strcmp(command, "pwd") == 0 || strcmp(command, "change") == 0 ||
+            strcmp(command, "eject") == 0 || strcmp(command, "insert") == 0 || strcmp(command, "cp437") == 0 ||
+            strcmp(command, "upcase") == 0)
+        {
+            takes_argument = 0;
+            printf("\n");
+        }
+        else
+        {
+            printf(" %s\n", argument);
+            index++;
+        }
+
+        if (strcmp(command, "drives") == 0)
+        {
+            list_drives();
+        }
+        else if (strcmp(command, "partitions") == 0)
+        {
+            list_partitions((uint8_t) atoi(argument));
+        }
+        else if (strcmp(command, "dir") == 0)
+        {
+            result = list_directory(argument, 0);
+        }
+        else if (strcmp(command, "tree") == 0)
+        {
+            result = list_directory(argument, 1);
+        }
+        else if (strcmp(command, "type") == 0)
+        {
+            result = type_file(argument);
+        }
+        else if (strcmp(command, "cd") == 0)
+        {
+            result = vfs_change_directory(argument);
+        }
+        else if (strcmp(command, "pwd") == 0)
+        {
+            struct vfs_volume * volume = vfs_current_drive();
+
+            if (volume == NULL)
+            {
+                result = VFS_ERROR_NO_DRIVE;
+            }
+            else
+            {
+                vfs_format_path(volume, volume->current, text, sizeof(text));
+                printf("%s\n", text);
+            }
+        }
+        else if (strcmp(command, "drive") == 0)
+        {
+            result = vfs_set_current_drive(argument[0]);
+        }
+        else if (strcmp(command, "mkdir") == 0)
+        {
+            result = vfs_make_directory(argument);
+        }
+        else if (strcmp(command, "rmdir") == 0)
+        {
+            result = vfs_remove_directory(argument);
+        }
+        else if (strcmp(command, "space") == 0)
+        {
+            struct vfs_volume * volume = vfs_find_drive(argument[0]);
+            uint64_t total = 0;
+            uint64_t free = 0;
+
+            result = (volume == NULL) ? VFS_ERROR_INVALID_DRIVE : vfs_space(volume, &total, &free);
+            printf("total=%llu free=%llu\n", (unsigned long long) total, (unsigned long long) free);
+        }
+        else if (strcmp(command, "change") == 0)
+        {
+            images[0].changed = 1;
+        }
+        else if (strcmp(command, "cp437") == 0)
+        {
+            for (uint32_t byte = 0; byte < 256; byte++)
+            {
+                uint16_t character = fs_cp437_to_unicode((uint8_t) byte);
+
+                printf("%02X %04X %02X\n", byte, character, fs_unicode_to_cp437(character));
+            }
+        }
+        else if (strcmp(command, "upcase") == 0)
+        {
+            for (uint32_t character = 0; character < 0x500; character++)
+            {
+                printf("%04X %04X %04X\n", character, fs_upcase((uint16_t) character),
+                       fs_downcase((uint16_t) character));
+            }
+        }
+        else if (strcmp(command, "swap") == 0)
+        {
+            FILE * file = fopen(argument, "r+b");
+
+            if (file == NULL)
+            {
+                perror(argument);
+                return 2;
+            }
+
+            fclose(images[0].file);
+            images[0].file = file;
+            images[0].changed = 1;
+        }
+        else if (strcmp(command, "eject") == 0)
+        {
+            images[0].present = 0;
+        }
+        else if (strcmp(command, "insert") == 0)
+        {
+            images[0].present = 1;
+            images[0].changed = 1;
+        }
+        else
+        {
+            printf("Unknown command\n");
+            return 2;
+        }
+
+        (void) takes_argument;
+        print_result(result);
+    }
+
+    for (uint32_t i = 0; i < image_count; i++)
+    {
+        fclose(images[i].file);
+    }
+
+    return 0;
+}

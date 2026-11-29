@@ -6,13 +6,19 @@
 
 #include "path.h"
 
+// '/' and '\\' both separate the names of a path
+static uint8_t is_separator(char character)
+{
+    return character == '/' || character == '\\';
+}
+
 // Adds the components of path to the absolute path in result, whose length
 // is *length. "." is skipped and ".." removes the last component.
 static uint8_t add_components(const char * path, char * result, uint32_t * length, uint32_t result_size)
 {
     while (1)
     {
-        while (*path == '/')
+        while (is_separator(*path))
         {
             path++;
         }
@@ -23,7 +29,7 @@ static uint8_t add_components(const char * path, char * result, uint32_t * lengt
         }
 
         uint32_t component_length = 0;
-        while (path[component_length] != '\0' && path[component_length] != '/')
+        while (path[component_length] != '\0' && !is_separator(path[component_length]))
         {
             component_length++;
         }
@@ -81,7 +87,7 @@ uint8_t path_resolve(const char * current, const char * path, char * result, uin
     result[0] = '/';
     result[1] = '\0';
 
-    if (path[0] != '/')
+    if (!is_separator(path[0]))
     {
         uint8_t status = add_components(current, result, &length, result_size);
 

@@ -24,6 +24,7 @@ static uint8_t volume_mounted = 0;
 static uint8_t volume_drive = 0;
 static uint32_t volume_blocks = 0;
 static iso9660_file_t root_directory;
+static char volume_label[33];
 
 // Read-ahead cache of consecutive sectors
 static uint8_t cache_data[ISO9660_CACHE_SECTORS * CDROM_SECTOR_SIZE];
@@ -229,6 +230,20 @@ static uint8_t mount_drive(uint8_t drive)
 
             root_directory = file_from_record((const iso9660_dir_record_t *) primary->root_directory_record);
             volume_blocks = primary->volume_space_size_le;
+
+            // The volume identifier, padded with spaces
+            uint32_t length = sizeof(primary->volume_id);
+
+            while (length > 0 && (primary->volume_id[length - 1] == ' ' || primary->volume_id[length - 1] == 0))
+            {
+                length--;
+            }
+
+            for (uint32_t i = 0; i < length; i++)
+            {
+                volume_label[i] = (char) primary->volume_id[i];
+            }
+            volume_label[length] = '\0';
             volume_drive = drive;
             volume_mounted = 1;
 
@@ -270,6 +285,38 @@ uint8_t iso9660_is_mounted(void)
 uint8_t iso9660_get_drive(void)
 {
     return volume_drive;
+}
+
+uint8_t iso9660_get_root(iso9660_file_t * root)
+{
+    if (!volume_mounted)
+    {
+        return ISO9660_ERROR_NOT_MOUNTED;
+    }
+
+    *root = root_directory;
+    return ISO9660_OK;
+}
+
+uint32_t iso9660_get_blocks(void)
+{
+    return volume_mounted ? volume_blocks : 0;
+}
+
+void iso9660_get_label(char * label, uint32_t size)
+{
+    uint32_t i = 0;
+
+    while (volume_mounted && volume_label[i] != '\0' && i + 1 < size)
+    {
+        label[i] = volume_label[i];
+        i++;
+    }
+
+    if (size > 0)
+    {
+        label[i] = '\0';
+    }
 }
 
 uint8_t iso9660_open(const char * path, iso9660_file_t * file)
@@ -437,6 +484,8 @@ uint8_t iso9660_read_directory(const iso9660_file_t * directory, uint32_t * posi
 
     entry->size = record->data_length_le;
     entry->is_directory = (record->file_flags & ISO9660_FILE_FLAG_DIRECTORY) != 0;
+    entry->file = file_from_record(record);
+    entry->recorded = record->recording_date_and_time;
 
     return ISO9660_OK;
 }
