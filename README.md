@@ -10,7 +10,7 @@ Erdem Ersoy's (eersoy93's) hobby operating system for old PCs.
 ## System Requirements
 
 - **CPU:** Intel 80386 or a compatible CPU. A floating point unit is not needed.
-- **Memory:** 2 MB of RAM. With 1 MB, GRUB cannot load E93 ("Error 28: Selected item cannot fit into memory").
+- **Memory:** 2 MB of RAM. With 1 MB, GRUB cannot load E93.
 - **Video:** A VGA compatible video card. E93 stops at startup with other video cards (MDA, CGA, EGA).
 - **Booting:** A BIOS that can boot from a CD (El Torito). Many 386 and 486 BIOSes cannot do this; then a boot loader on a floppy or a hard disk is needed to start the CD.
 - **CD-ROM drive:** An ATAPI (IDE) CD-ROM drive.
