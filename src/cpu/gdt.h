@@ -15,7 +15,19 @@
 #define REALMODE_CODE16_SELECTOR (uint16_t)0x18  // Used by realmode_call.asm
 #define REALMODE_DATA16_SELECTOR (uint16_t)0x20
 
-#define GDT_ENTRIES_COUNT 5
+// The segments of the programs in user mode (cpu/usermode.h): the shell's
+// and the application's code and data, with their bases at the start of
+// the program's memory and with ring 3 (RPL 3) in the selectors
+#define USER_SHELL_CODE_SELECTOR (uint16_t)0x2B
+#define USER_SHELL_DATA_SELECTOR (uint16_t)0x33
+#define USER_APP_CODE_SELECTOR (uint16_t)0x3B
+#define USER_APP_DATA_SELECTOR (uint16_t)0x43
+
+// The task state segment, which has the kernel stack for interrupts in
+// user mode
+#define TSS_SELECTOR (uint16_t)0x48
+
+#define GDT_ENTRIES_COUNT 10
 
 // Segment descriptor struct
 typedef struct
@@ -46,5 +58,12 @@ typedef struct
 
 // GDT Functions
 void gdt_install(void);
+
+// Sets the code and data segments of the selectors (USER_..._SELECTOR) to
+// size bytes from base, for ring 3; size is at most 1 MB
+void gdt_set_user_segments(uint16_t code_selector, uint16_t data_selector, uint32_t base, uint32_t size);
+
+// Sets the descriptor of the task state segment of size bytes at base
+void gdt_set_tss(uint32_t base, uint32_t size);
 
 #endif

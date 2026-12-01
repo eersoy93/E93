@@ -6,7 +6,7 @@
 
 #include "mem_libc.h"
 
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "io.h"
 #include "memory.h"
 #include "pager.h"
@@ -21,8 +21,8 @@ extern uint8_t kernel_start[];
 extern uint8_t kernel_rodata_start[];
 extern uint8_t kernel_data_start[];
 extern uint8_t kernel_end[];
-extern uint8_t shell_stack[];
-extern uint8_t shell_stack_end[];
+extern uint8_t kernel_stack[];
+extern uint8_t kernel_stack_end[];
 
 // Kept in the BSS, so that it stays after the boot loader's memory is used
 static struct memory_map memory_map;
@@ -380,7 +380,7 @@ static boolean print_kernel(void)
         || !print_image_line("  Read-only data:", (uint32_t) kernel_rodata_start, (uint32_t) kernel_data_start,
                              NULL)
         || !print_image_line("  Data and BSS:", (uint32_t) kernel_data_start, end, NULL)
-        || !print_image_line("  Stack:", (uint32_t) shell_stack, (uint32_t) shell_stack_end, ", in the BSS"))
+        || !print_image_line("  Stack:", (uint32_t) kernel_stack, (uint32_t) kernel_stack_end, ", in the BSS"))
     {
         return FALSE;
     }

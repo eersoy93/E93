@@ -18,6 +18,7 @@
 #include "../src/drivers/sb16_decode.h"
 #include "../src/drivers/video_decode.h"
 #include "../src/fs/path.h"
+#include "../src/kernel/app_elf.h"
 #include "../src/libc/line_edit.h"
 #include "../src/libc/shell_history.h"
 #include "../src/libc/memory.h"
@@ -4381,8 +4382,160 @@ static void test_floppy_specify(void)
     CHECK(bytes[0] == 0xF1 && bytes[1] == 0x02);
 }
 
+// Writes a little-endian number of 2 or 4 bytes
+static void put_le(uint8_t * bytes, uint32_t value, int size)
+{
+    for (int i = 0; i < size; i++)
+    {
+        bytes[i] = (uint8_t) (value >> (8 * i));
+    }
+}
+
+// Makes the headers of a user-mode program: an i386 executable with the
+// program headers after the ELF header, and the segments of the arguments
+// (type, offset, address, file size, memory size, flags each)
+static void make_elf(uint8_t * file, uint32_t entry, int count, const uint32_t segments[][6])
+{
+    for (int i = 0; i < APP_ELF_HEADER_SIZE; i++)
+    {
+        file[i] = 0;
+    }
+
+    file[0] = 0x7F;
+    file[1] = 'E';
+    file[2] = 'L';
+    file[3] = 'F';
+    file[4] = 1;                    // 32-bit
+    file[5] = 1;                    // Little-endian
+    file[6] = 1;
+    put_le(file + 16, 2, 2);        // An executable
+    put_le(file + 18, 3, 2);        // i386
+    put_le(file + 20, 1, 4);
+    put_le(file + 24, entry, 4);
+    put_le(file + 28, 52, 4);       // The program headers follow
+    put_le(file + 40, 52, 2);
+    put_le(file + 42, 32, 2);
+    put_le(file + 44, (uint32_t) count, 2);
+
+    for (int i = 0; i < count; i++)
+    {
+        uint8_t * program = file + 52 + 32 * i;
+        put_le(program, segments[i][0], 4);
+        put_le(program + 4, segments[i][1], 4);
+        put_le(program + 8, segments[i][2], 4);
+        put_le(program + 12, segments[i][2], 4);
+        put_le(program + 16, segments[i][3], 4);
+        put_le(program + 20, segments[i][4], 4);
+        put_le(program + 24, segments[i][5], 4);
+    }
+}
+
+static void test_app_elf(void)
+{
+    static uint8_t file[APP_ELF_HEADER_SIZE];
+    struct app_elf_image image;
+
+    // Code (read and execute), and data with its BSS
+    const uint32_t two[][6] = {
+        { 1, 0x80, 0, 0x2111, 0x2111, 5 },
+        { 1, 0x21A0, 0x2120, 0x258, 0x26A0, 6 }
+    };
+    make_elf(file, 0, 2, two);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_OK);
+    CHECK(image.entry == 0 && image.segment_count == 2);
+    CHECK(image.segments[1].offset == 0x21A0 && image.segments[1].address == 0x2120);
+    CHECK(image.segments[1].file_size == 0x258 && image.segments[1].memory_size == 0x26A0);
+    CHECK(image.end == 0x47C0);
+    // The stack follows at a 16-byte boundary
+    CHECK(image.size == 0x47C0 + 16384);
+
+    // Other program headers are left out
+    const uint32_t with_note[][6] = {
+        { 4, 0x80, 0x100, 0x10, 0x10, 4 },
+        { 1, 0x80, 0, 0x100, 0x105, 5 }
+    };
+    make_elf(file, 0x10, 2, with_note);
+    CHECK(app_elf_read(file, sizeof(file), 0x200, 65536, 4096, &image) == APP_ELF_OK);
+    CHECK(image.segment_count == 1 && image.end == 0x105 && image.size == 0x110 + 4096);
+
+    // Only as much of the header as the file has is read
+    make_elf(file, 0, 2, two);
+    CHECK(app_elf_read(file, 40, 40, 65536, 16384, &image) == APP_ELF_NOT_ELF);
+    CHECK(app_elf_read(file, sizeof(file), 0x70, 65536, 16384, &image) == APP_ELF_BAD_HEADERS);
+
+    // Not ELF, or another kind of ELF file
+    file[1] = 'X';
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_NOT_ELF);
+    const struct
+    {
+        int position;
+        uint8_t value;
+    } kinds[] = {
+        { 4, 2 },       // 64-bit
+        { 5, 2 },       // Big-endian
+        { 16, 3 },      // A shared object
+        { 18, 62 },     // x86-64
+    };
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+    {
+        make_elf(file, 0, 2, two);
+        file[kinds[i].position] = kinds[i].value;
+        CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_WRONG_KIND);
+    }
+
+    // The data is beyond the end of the file
+    make_elf(file, 0, 2, two);
+    CHECK(app_elf_read(file, sizeof(file), 0x23F0, 65536, 16384, &image) == APP_ELF_BAD_HEADERS);
+
+    // More data in the file than in the memory
+    const uint32_t file_larger[][6] = { { 1, 0x80, 0, 0x200, 0x100, 5 } };
+    make_elf(file, 0, 1, file_larger);
+    CHECK(app_elf_read(file, sizeof(file), 0x400, 65536, 4096, &image) == APP_ELF_BAD_HEADERS);
+
+    // Overlapping segments
+    const uint32_t overlap[][6] = {
+        { 1, 0x80, 0, 0x100, 0x100, 5 },
+        { 1, 0x180, 0xF0, 0x10, 0x10, 6 }
+    };
+    make_elf(file, 0, 2, overlap);
+    CHECK(app_elf_read(file, sizeof(file), 0x400, 65536, 4096, &image) == APP_ELF_BAD_HEADERS);
+
+    // The entry must be in a segment of code
+    make_elf(file, 0x2200, 2, two);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_BAD_HEADERS);
+    make_elf(file, 0x3000, 2, two);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_BAD_HEADERS);
+
+    // The program headers must be in the bytes read
+    make_elf(file, 0, 2, two);
+    put_le(file + 28, 500, 4);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_BAD_HEADERS);
+    make_elf(file, 0, 2, two);
+    put_le(file + 42, 40, 2);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 65536, 16384, &image) == APP_ELF_BAD_HEADERS);
+
+    // Too many segments
+    const uint32_t many[][6] = {
+        { 1, 0x80, 0x000, 0x10, 0x10, 5 }, { 1, 0x80, 0x100, 0x10, 0x10, 6 }, { 1, 0x80, 0x200, 0x10, 0x10, 6 },
+        { 1, 0x80, 0x300, 0x10, 0x10, 6 }, { 1, 0x80, 0x400, 0x10, 0x10, 6 }
+    };
+    make_elf(file, 0, 5, many);
+    CHECK(app_elf_read(file, sizeof(file), 0x400, 65536, 4096, &image) == APP_ELF_BAD_HEADERS);
+
+    // It must fit in the memory with its stack; an address near the end of
+    // the 32-bit space does not wrap around
+    make_elf(file, 0, 2, two);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 0x47C0 + 16384, 16384, &image) == APP_ELF_OK);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 0x47C0 + 16383, 16384, &image) == APP_ELF_TOO_LARGE);
+    CHECK(app_elf_read(file, sizeof(file), 0x2400, 0x4000, 16384, &image) == APP_ELF_TOO_LARGE);
+    const uint32_t high[][6] = { { 1, 0x80, 0xFFFFFF00, 0x10, 0x200, 5 } };
+    make_elf(file, 0xFFFFFF00, 1, high);
+    CHECK(app_elf_read(file, sizeof(file), 0x400, 65536, 4096, &image) == APP_ELF_TOO_LARGE);
+}
+
 int main(void)
 {
+    test_app_elf();
     test_int_to_ascii();
     test_shell_history();
     test_line_edit();

@@ -9,7 +9,7 @@
 #include "../cpu/timer.h"
 #include "../drivers/isa_decode.h"
 #include "../drivers/sb16.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "io.h"
 #include "pager.h"
 #include "sound.h"

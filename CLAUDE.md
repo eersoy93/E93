@@ -8,7 +8,26 @@ E93 is a hobby operating system for old PCs (i386 and later), written in C and
 NASM assembly and booted by GRUB 2 from a CD image (`E93.iso`) or a hard disk
 image (`E93.img`).
 
-- `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/`, `win32/`.
+- `src/` holds the kernel (`cpu/`, `drivers/`, `fs/`, `kernel/`, `libc/`,
+  `win32/`) and the programs that run in user mode: the shell (`shell/`),
+  the applications (`apps/`, a directory each) and their library (`user/`).
+- The kernel starts at `src/kernel/kernel_entry.asm` and `kernel_main.c`,
+  sets up the devices and then runs the shell in user mode (ring 3,
+  `src/cpu/usermode.c`). The shell and an application each have code,
+  data and stack segments of their own memory (selectors in
+  `src/cpu/gdt.h`; without paging, the segment limits keep them out of
+  the kernel), IOPL 0 and no I/O bitmap in the TSS. They call the kernel
+  with `INT 80h` (`src/user/syscalls.h`, `src/kernel/syscall.c`), which
+  checks every address against the program's memory. An exception in
+  ring 3 stops the program (the shell is started again).
+- User-mode programs are ELF files linked at address 0 (`src/user/user.ld`,
+  `start.asm`, `e93.h`), loaded by `src/kernel/app_loader.c` with the pure
+  `app_elf.c`. The shell's ELF file is built first and put into the kernel
+  image (`kernel/shell_image.asm`); its memory is 64 KB in the BSS. The
+  applications are copied to `/apps` on both images, and `RUN` loads one
+  at a time into 256 KB that the heap gives at the first `RUN`; `RUN` adds
+  `.ELF` to a name without an extension. The Hello, World! application is
+  `src/apps/E93HELLO` (`E93HELLO.elf`).
 - GRUB 2 for BIOS PCs is taken from the host (`/usr/lib/grub/i386-pc`,
   `grub-pc-bin`) by `src/Makefile`; it is not in the repository. Both
   images use the menu `src/grub.cfg` (`/boot/grub/grub.cfg`), whose paths
@@ -45,10 +64,16 @@ image (`E93.img`).
   sources, `E93.elf`, `E93.iso`, `E93.img`, the files of the CD (`iso/`),
   the host tests (`tests/`) and `gen/`, the files made during the build:
   `font_data.c` and `git_hash.h` (written by `src/Makefile` itself when make
-  reads it, shown by the `VER` command). `make clean` removes `build/`. The version number is in `src/shell/version.h`.
+  reads it, shown by the `VER` command), and the user-mode programs
+  (`shell/shell.elf`, `apps/*.elf`). `make clean` removes `build/`. The
+  version number is in `src/kernel/version.h`.
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage
-  and argument help for `HELP`. Output that can be longer than a screen goes
+  and argument help for `HELP`. The shell runs `HELP` and `RUN` itself; the
+  others run in the kernel, so they also need an entry in `services[]` of
+  `src/kernel/command_service.c` (`tests/test_commands.py` checks that the
+  two tables agree). The shell reaches the console only through system
+  calls (`src/shell/console.c`). Output that can be longer than a screen goes
   through the pager (`src/libc/pager.h`); switches such as `/V` are parsed
   with `src/libc/switches.h`.
 - Storage drivers register their devices through the block device layer
@@ -93,7 +118,7 @@ image (`E93.img`).
   hard disk), and is the current drive at startup.
 - The decoding code that has no hardware access (`cpu_decode.c`,
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
-  `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `src/fs/`) is tested on
+  `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`, `src/fs/`) is tested on
   the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
   which must stay below 16 MB. E93 must still boot with 4 MB of RAM
@@ -104,13 +129,14 @@ image (`E93.img`).
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library
   and the decoding code, `test_font.c` for the font data, `test_iso9660.c`
   for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
-  `test_fs.py` with `fs_tool.c` for the partition and file system code on
+  `test_commands.py` for the command tables, `test_fs.py` with `fs_tool.c` for the partition and file system code on
   disk images; `exfat_image.py` and `fatx_image.py` make and check exFAT,
   FATX and XTAF images; `test_cd.py` for the CD-ROM file systems, with
   `udf_image.py` making UDF images; `exfat_image.py check` finds allocation
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
-  devices, hard disks, floppy disks and a Sound Blaster 16 (its AUDIOTEST
+  devices, hard disks, floppy disks, test applications in user mode and a
+  Sound Blaster 16 (its AUDIOTEST
   tones are recorded to a WAV file and checked; QEMU's sb16 also plays the
   Sound Blaster 1.x, 2.0 and Pro 2 with other DSP versions and jumpers),
   and boots `E93.img` and

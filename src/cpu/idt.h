@@ -42,6 +42,10 @@ extern idt_register_type idt_register;
 
 // IDT Functions
 void set_idt_gate(int n, uint32_t handler);
+
+// A trap gate that ring 3 may call with INT n (system calls); interrupts
+// stay enabled in its handler
+void set_idt_user_gate(int n, uint32_t handler);
 void set_idt(void);
 
 #endif

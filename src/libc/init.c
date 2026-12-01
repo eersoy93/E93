@@ -8,6 +8,7 @@
 
 #include "../cpu/cpu.h"
 #include "../cpu/isr.h"
+#include "../cpu/usermode.h"
 #include "../drivers/ide.h"
 #include "../drivers/sb16.h"
 #include "ending.h"
@@ -36,6 +37,7 @@ void init(void)
     }
 
     isr_install();
+    usermode_init();
     irq_install();
     cpu_init();
     ide_init();

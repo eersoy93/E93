@@ -13,6 +13,7 @@
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,7 @@ HELP_LINES = [
     "PWD: Prints the current directory.",
     "RD: Removes an empty directory (short for RMDIR).",
     "RMDIR: Removes an empty directory.",
+    "RUN: Runs an application in user mode.",
     "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
     "TYPE: Prints a text file.",
     "VER: Shows the version of E93.",
@@ -437,7 +439,7 @@ def check_pager(monitor, dump_path):
 
 def read_version():
     """Returns E93_VERSION from src/shell/version.h."""
-    with open(os.path.join(REPOSITORY_DIRECTORY, "src", "shell", "version.h")) as header:
+    with open(os.path.join(REPOSITORY_DIRECTORY, "src", "kernel", "version.h")) as header:
         match = re.search(r'^#define E93_VERSION "([^"]+)"$', header.read(), re.MULTILINE)
     assert match, "E93_VERSION is not in src/shell/version.h"
     return match.group(1)
@@ -1876,6 +1878,126 @@ def check_disk_images(temp_dir, disk0, disk1, disk3, made, removed):
         assert path not in paths[volume], "%s is still on %s" % (path, volume)
 
 
+def user_program(code):
+    """Makes an E93 application (an i386 ELF executable linked at 0, see
+    src/user/user.ld) of the machine code, with one segment."""
+    header = struct.pack("<4sBBBB8xHHIIIIIHHHHHH", b"\x7fELF", 1, 1, 1, 0, 2, 3, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+    program = struct.pack("<8I", 1, 84, 0, 0, len(code), len(code), 5, 1)
+    return header + program + code
+
+
+# The end of a test application: exits with EAX as its exit code
+USER_EXIT = b"\x89\xc3\xb8\x00\x00\x00\x00\xcd\x80"
+
+# Test applications that try what ring 3 must not do, or call the kernel
+# wrongly, and what RUN prints for them
+USER_MODE_PROGRAMS = [
+    # CLI: a privileged instruction
+    ("CLI.ELF", b"\xfa" + USER_EXIT, ["CLI.ELF was stopped: General Protection Fault at 0x0"]),
+    # HLT
+    ("HLT.ELF", b"\xf4" + USER_EXIT, ["HLT.ELF was stopped: General Protection Fault at 0x0"]),
+    # IN AL, 60h: the I/O ports are closed to ring 3
+    ("PORT.ELF", b"\xe4\x60" + USER_EXIT, ["PORT.ELF was stopped: General Protection Fault at 0x0"]),
+    # INT 21h: only INT 80h may be called from ring 3; GP with the IDT entry
+    ("INT21.ELF", b"\xcd\x21" + USER_EXIT,
+     ["INT21.ELF was stopped: General Protection Fault at 0x0, error code 0x10A"]),
+    # Exit code 7
+    ("EXIT7.ELF", b"\xb8\x07\x00\x00\x00" + USER_EXIT, ["The application ended with exit code 7."]),
+    # E93_SYS_WRITE from an address outside the application: refused
+    ("BADPTR.ELF", b"\xb8\x01\x00\x00\x00\xbb\x00\x00\x10\x00\xb9\x05\x00\x00\x00\xcd\x80" + USER_EXIT,
+     ["The application ended with exit code -1."]),
+    # E93_SYS_COMMAND and E93_SYS_RUN are for the shell only
+    ("COMMAND.ELF", b"\xb8\x07\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
+    ("NESTED.ELF", b"\xb8\x08\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
+    # An unknown system call
+    ("UNKNOWN.ELF", b"\xb8\x63\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
+]
+
+
+def run_user_mode_boot(iso_path, temp_dir):
+    """Runs E93HELLO.elf from the CD with RUN, and test applications from a
+    floppy disk that do what ring 3 must not do: an exception stops them,
+    and the shell goes on."""
+    if find_host_tool("mkfs.fat") is None or find_host_tool("mcopy") is None:
+        print("Skipping the user mode boot: mkfs.fat or mtools not installed")
+        return
+    floppy = os.path.join(temp_dir, "user_mode.img")
+    checked_tool("mkfs.fat", "-C", "-F", "12", "-n", "E93APPS", floppy, "1440")
+    for name, code, _ in USER_MODE_PROGRAMS:
+        source = os.path.join(temp_dir, name)
+        with open(source, "wb") as file:
+            file.write(user_program(code))
+        checked_tool("mcopy", "-i", floppy, source, "::/" + name)
+    with open(os.path.join(temp_dir, "TEXT.ELF"), "w") as file:
+        file.write("Not an application\n")
+    checked_tool("mcopy", "-i", floppy, os.path.join(temp_dir, "TEXT.ELF"), "::/TEXT.ELF")
+    # JMP $: runs until QEMU is stopped
+    with open(os.path.join(temp_dir, "LOOP.ELF"), "wb") as file:
+        file.write(user_program(b"\xeb\xfe"))
+    checked_tool("mcopy", "-i", floppy, os.path.join(temp_dir, "LOOP.ELF"), "::/LOOP.ELF")
+
+    monitor_path = os.path.join(temp_dir, "monitor_user_mode.sock")
+    dump_path = os.path.join(temp_dir, "screen_user_mode.bin")
+    qemu = start_qemu(iso_path, monitor_path, ["-drive", "file=%s,if=floppy,format=raw" % floppy])
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking RUN and user mode...")
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        # The application of the CD, with and without its extension
+        for command in ("run \\apps\\E93HELLO.elf", "RUN d:/APPS/e93hello", 'run "\\apps\\e93hello.elf"'):
+            run_and_expect(monitor, dump_path, command, ["Hello, World!"])
+        run_and_expect(monitor, dump_path, "cd \\apps", [])
+        run_and_expect(monitor, dump_path, "run e93hello", ["Hello, World!"])
+        run_and_expect(monitor, dump_path, "cd \\", [])
+        for command, message in (("run", "Usage: RUN <file>"),
+                                 ("run \\apps\\missing.elf", "File not found: \\apps\\missing.elf"),
+                                 ("run \\apps", "This is a directory: \\apps"),
+                                 ("run \\docs\\license.txt", "Not an E93 application: \\docs\\license.txt"),
+                                 ("run a:\\text.elf", "Not an E93 application: a:\\text.elf"),
+                                 ('run "\\apps\\e93hello.elf', "The closing \" is missing.")):
+            run_and_expect(monitor, dump_path, command, [message])
+        # Exceptions stop the applications, the kernel refuses what they may
+        # not do, and the shell goes on
+        for name, _, lines in USER_MODE_PROGRAMS:
+            run_and_expect(monitor, dump_path, "run a:\\" + name.lower(), lines)
+        run_and_expect(monitor, dump_path, "run a:\\cli", USER_MODE_PROGRAMS[0][2])
+        run_and_expect(monitor, dump_path, "run \\apps\\e93hello", ["Hello, World!"])
+        run_and_expect(monitor, dump_path, "pwd", ["D:\\"])
+        type_text(monitor, "cls\n")
+        type_text(monitor, "help run\n")
+        wait_for_text(monitor, dump_path,
+                      ">help run\n"
+                      "RUN: Runs an application in user mode.\n"
+                      "Usage: RUN <file>\n"
+                      "  file: The application, such as \\APPS\\E93HELLO.elf. Without an extension,\n"
+                      "  RUN also tries the name with .ELF. E93's applications are in \\APPS.\n"
+                      ">", COMMAND_TIMEOUT)
+        print("  %d test applications" % len(USER_MODE_PROGRAMS))
+
+        # An application that runs: in ring 3, with IOPL 0, and with code,
+        # data and stack segments that cover only its memory: its 2 bytes
+        # and the 16 KB stack after them, at a 16-byte boundary. (QEMU's
+        # emulator does not check the segment limits of memory accesses, so
+        # an access beyond them cannot be tried here.)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "run a:\\loop\n")
+        time.sleep(1)
+        registers = monitor.command("info registers").decode("ascii", "replace")
+        match = re.search(r"EFL=([0-9a-f]{8}) .*CPL=3", registers)
+        assert match and int(match.group(1), 16) & 0x3200 == 0x0200, registers
+        bases = set()
+        for name, selector, kind in (("CS", 0x3B, "fa"), ("DS", 0x43, "f3"), ("SS", 0x43, "f3"), ("ES", 0x43, "f3")):
+            match = re.search(r"^%s =([0-9a-f]{4}) ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8}) DPL=3" % name, registers,
+                              re.M)
+            assert match and int(match.group(1), 16) == selector, registers
+            assert int(match.group(3), 16) == 0x10 + 16384 - 1 and match.group(4)[4:6] == kind, registers
+            bases.add(int(match.group(2), 16))
+        assert len(bases) == 1 and bases.pop() >= 0x100000, registers
+    finally:
+        stop_qemu(qemu, monitor)
+
+
 def run_disk_boot(iso_path, temp_dir):
     """Boots with hard disks that have partitions and FAT, exFAT and FATX
     volumes, uses them with DRIVES, DIR, TYPE, CD, MKDIR, MD, RMDIR and RD,
@@ -2867,6 +2989,7 @@ def run_img_boot(img_path, iso_path, temp_dir, kind):
         screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
         for name in ("license.txt", "gplv3.txt", "bsd3.txt", "cc0.txt"):
             assert name in screen, screen
+        run_and_expect(monitor, dump_path, "run c:\\apps\\e93hello.elf", ["Hello, World!"])
         if kind == "hd":
             # Without a CD, PCIDEVS reads the names from C:\etc\pci.ids
             type_text(monitor, "cls\n")
@@ -3185,6 +3308,8 @@ def run(iso_path, img_path=None):
             if "sb16" in qemu_devices():
                 for boot in SB_OLD_BOOTS:
                     run_old_sound_boot(iso_path, temp_dir, *boot)
+
+            run_user_mode_boot(iso_path, temp_dir)
 
             run_disk_boot(iso_path, temp_dir)
 

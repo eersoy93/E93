@@ -9,7 +9,7 @@
 #include "../fs/fs_name.h"
 #include "../fs/path.h"
 #include "../fs/vfs.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "boolean.h"
 #include "file_libc.h"
 #include "io.h"

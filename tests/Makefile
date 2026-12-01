@@ -53,6 +53,7 @@ all: test
 
 test: $(OUT)/test_libc $(OUT)/test_font $(OUT)/test_iso9660 $(OUT)/fs_tool
 	$(OUT)/test_libc
+	python3 test_commands.py $(SRC)
 	$(OUT)/test_font $(SRC)/data/fonts
 	$(OUT)/test_iso9660 $(BUILD)/E93.iso $(SRC)/data/pci.ids
 	python3 test_fs.py $(OUT)/fs_tool
@@ -79,11 +80,11 @@ $(OUT)/test_libc_sanitized: test_libc.c
 	    $(SRC)/libc/memory_map.c $(SRC)/fs/path.c $(SRC)/libc/utf8.c $(SRC)/libc/shell_history.c $(SRC)/libc/line_edit.c \
 	    $(SRC)/libc/switches.c $(SRC)/cpu/cpu_decode.c $(SRC)/drivers/isa_decode.c $(SRC)/drivers/isapnp.c \
 	    $(SRC)/drivers/pci_decode.c $(SRC)/drivers/ata_identify.c $(SRC)/drivers/floppy_decode.c \
-	    $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/video_decode.c -o $@
+	    $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/video_decode.c $(SRC)/kernel/app_elf.c -o $@
 
 LIBC_OBJECTS = $(addprefix $(OUT)/,string.o memory.o memory_map.o path.o utf8.o shell_history.o line_edit.o \
                switches.o cpu_decode.o isa_decode.o isapnp.o pci_decode.o ata_identify.o floppy_decode.o \
-               sb16_decode.o video_decode.o)
+               sb16_decode.o video_decode.o app_elf.o)
 
 $(OUT)/test_libc: test_libc.c $(LIBC_OBJECTS)
 	$(CC) $(CFLAGS) $^ -o $@
@@ -137,6 +138,9 @@ $(OUT)/pci_decode.o: $(SRC)/drivers/pci_decode.c $(SRC)/drivers/pci_decode.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/isapnp.o: $(SRC)/drivers/isapnp.c $(SRC)/drivers/isapnp.h $(SRC)/drivers/isa_decode.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/app_elf.o: $(SRC)/kernel/app_elf.c $(SRC)/kernel/app_elf.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/utf8.o: $(SRC)/libc/utf8.c $(SRC)/libc/utf8.h

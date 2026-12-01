@@ -10,10 +10,13 @@
 #include "idt.h"
 #include "ports.h"
 #include "timer.h"
+#include "usermode.h"
 #include "drvutils.h"
 #include "../drivers/ide.h"
 #include "../drivers/keyboard.h"
 #include "../drivers/screen.h"
+#include "../kernel/syscall.h"
+#include "../user/syscalls.h"
 
 isr_t interrupt_handlers[256];
 
@@ -53,6 +56,9 @@ void isr_install()
     set_idt_gate(29, (uint32_t) isr29);
     set_idt_gate(30, (uint32_t) isr30);
     set_idt_gate(31, (uint32_t) isr31);
+
+    // Programs in user mode call the kernel with INT 80h
+    set_idt_user_gate(E93_SYSCALL_INTERRUPT, (uint32_t) isr128);
 
     // Remap the PIC
     port_byte_out(0x20, 0x11);
@@ -126,6 +132,18 @@ char * isr_exception_messages[] =
 void isr_handler(registers_struct_type * registers)
 {
     uint32_t interrupt_no = registers->interrupt_no;
+
+    if (interrupt_no == E93_SYSCALL_INTERRUPT)
+    {
+        syscall_handler(registers);
+        return;
+    }
+
+    // An exception in user mode stops the program, and E93 goes on
+    if ((registers->cs & 3) == 3)
+    {
+        usermode_exception(registers, interrupt_no < 32 ? isr_exception_messages[interrupt_no] : "Exception");
+    }
 
     printl_color("Received interrupt: ", ERROR_COLOR);
     char interrupt_no_str[12] = "";

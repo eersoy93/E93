@@ -20,6 +20,12 @@ void set_idt_gate(int n, uint32_t handler)
     idt[n].offset_handler_function_address_high = high16(handler);
 }
 
+void set_idt_user_gate(int n, uint32_t handler)
+{
+    set_idt_gate(n, handler);
+    idt[n].flags = 0xEF; // 1110 1111: present, ring 3, 32-bit trap gate
+}
+
 void set_idt(void)
 {
     idt_register.base = (uint32_t) &idt;

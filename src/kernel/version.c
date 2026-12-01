@@ -10,7 +10,7 @@
 #include "../libc/io.h"
 #include "../libc/pager.h"
 #include "../libc/switches.h"
-#include "command.h"
+#include "command_service.h"
 
 #include <stdint.h>
 

@@ -4,13 +4,30 @@
 BUILD = ../build
 GEN = $(BUILD)/gen
 
-SOURCES_ASM = $(wildcard cpu/*.asm shell/*.asm)
-SOURCES_C = $(wildcard cpu/*.c drivers/*.c fs/*.c shell/*.c libc/*.c)
+# The kernel. The shell is not in it: it is a program in user mode, whose
+# ELF file goes into the kernel image (kernel/shell_image.asm).
+SOURCES_ASM = $(wildcard cpu/*.asm kernel/*.asm)
+SOURCES_C = $(wildcard cpu/*.c drivers/*.c fs/*.c kernel/*.c libc/*.c)
 # The font data is made from src/data/fonts by tools/fontgen.py
 FONT_DATA = $(GEN)/font_data.c
 FONT_FILES = $(wildcard data/fonts/*.hex)
 OBJECTS = $(addprefix $(BUILD)/,$(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)) $(FONT_DATA:.c=.o)
-DEPS = $(OBJECTS:.o=.d)
+
+# The programs in user mode: the shell (src/shell) and the applications
+# (a directory of src/apps each), linked at address 0 with the user-mode
+# library (src/user). They share some of the C library with the kernel.
+# The shell runs the applications from /apps on the CD and on E93.img.
+USER_LIBRARY = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm)) \
+               $(patsubst %.c,%.o,$(wildcard user/*.c)) libc/builtins.o)
+USER_LDFLAGS = -T user/user.ld -melf_i386 -z noexecstack -z max-page-size=16
+SHELL_ELF = $(BUILD)/shell/shell.elf
+SHELL_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard shell/*.c)) libc/string.o libc/pager.o \
+                libc/line_edit.o libc/shell_history.o)
+APP_NAMES = $(patsubst apps/%/,%,$(wildcard apps/*/))
+APP_FILES = $(APP_NAMES:%=$(BUILD)/apps/%.elf)
+APP_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/*/*.c)))
+
+DEPS = $(OBJECTS:.o=.d) $(SHELL_OBJECTS:.o=.d) $(USER_LIBRARY:.o=.d) $(APP_OBJECTS:.o=.d)
 
 KERNEL = $(BUILD)/E93.elf
 ISO = $(BUILD)/E93.iso
@@ -50,12 +67,30 @@ LDFLAGS = -T link.ld -melf_i386 -z noexecstack
 AS = nasm
 ASFLAGS = -f elf32
 
-.PHONY: all iso img run run-iso run-img test clean
+.PHONY: all apps iso img run run-iso run-img test clean
 
 all: $(KERNEL)
 
 $(KERNEL): $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
+
+$(SHELL_ELF): $(SHELL_OBJECTS) $(USER_LIBRARY) user/user.ld
+	@mkdir -p $(@D)
+	$(LD) $(USER_LDFLAGS) $(SHELL_OBJECTS) $(USER_LIBRARY) -o $@
+
+# The ELF file of the shell goes into the kernel image
+$(BUILD)/kernel/shell_image.o: kernel/shell_image.asm $(SHELL_ELF)
+	@mkdir -p $(@D)
+	$(AS) $(ASFLAGS) -DSHELL_ELF='"$(SHELL_ELF)"' $< -o $@
+
+# An application of the objects of its directory in src/apps
+app_objects = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)))
+.SECONDEXPANSION:
+$(BUILD)/apps/%.elf: $$(call app_objects,$$*) $(USER_LIBRARY) user/user.ld
+	@mkdir -p $(@D)
+	$(LD) $(USER_LDFLAGS) $(filter %.o,$^) -o $@
+
+apps: $(APP_FILES)
 
 $(FONT_DATA): ../tools/fontgen.py $(FONT_FILES)
 	mkdir -p $(GEN)
@@ -83,14 +118,15 @@ $(GRUB2_ELTORITO): Makefile
 	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc-eltorito -d $(GRUB2_DIRECTORY) -o $@ -p /boot/grub $(GRUB2_ELTORITO_MODULES)
 
-$(ISO): $(KERNEL) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+$(ISO): $(KERNEL) $(APP_FILES) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -rf $(ISO_DIRECTORY)
-	mkdir -p $(ISO_DIRECTORY)/boot/grub/i386-pc $(ISO_DIRECTORY)/docs $(ISO_DIRECTORY)/etc
+	mkdir -p $(ISO_DIRECTORY)/boot/grub/i386-pc $(ISO_DIRECTORY)/docs $(ISO_DIRECTORY)/etc $(ISO_DIRECTORY)/apps
 	cp $(KERNEL) $(ISO_DIRECTORY)/boot/E93.elf
 	cp grub.cfg $(ISO_DIRECTORY)/boot/grub/grub.cfg
 	cp $(GRUB2_ELTORITO) $(ISO_DIRECTORY)/boot/grub/i386-pc/eltorito.img
 	cp $(GRUB2_DIRECTORY)/*.mod $(GRUB2_DIRECTORY)/*.lst $(ISO_DIRECTORY)/boot/grub/i386-pc/
 	cp data/pci.ids $(ISO_DIRECTORY)/etc/pci.ids
+	cp $(APP_FILES) $(ISO_DIRECTORY)/apps/
 	cp ../LICENSE $(ISO_DIRECTORY)/docs/license.txt
 	cp ../LICENSE.GPLv3 $(ISO_DIRECTORY)/docs/gplv3.txt
 	cp ../LICENSE.BSD-3-Clause $(ISO_DIRECTORY)/docs/bsd3.txt
@@ -126,14 +162,15 @@ $(GRUB2_CORE): Makefile
 	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc -d $(GRUB2_DIRECTORY) -o $@ -p '(,msdos1)/boot/grub' $(GRUB2_MODULES)
 
-$(IMG): $(KERNEL) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+$(IMG): $(KERNEL) $(APP_FILES) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -f $@
 	python3 ../tools/mkimg.py $(GRUB2_DIRECTORY)/boot.img $(GRUB2_CORE) $(IMG_START) $(IMG_SECTORS) $@
 	$(MKFS_FAT) -F 32 -n E93 -i E9300001 -h $(IMG_START) --offset=$(IMG_START) $@ $(IMG_PARTITION_KB) > /dev/null
-	$(MTOOLS) mmd -i $(IMG_VOLUME) ::/boot ::/boot/grub ::/docs ::/etc
+	$(MTOOLS) mmd -i $(IMG_VOLUME) ::/boot ::/boot/grub ::/docs ::/etc ::/apps
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(KERNEL) ::/boot/E93.elf
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) grub.cfg ::/boot/grub/grub.cfg
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) data/pci.ids ::/etc/pci.ids
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(APP_FILES) ::/apps/
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE ::/docs/license.txt
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.GPLv3 ::/docs/gplv3.txt
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.BSD-3-Clause ::/docs/bsd3.txt

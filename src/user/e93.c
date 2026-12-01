@@ -1,0 +1,100 @@
+/* DESCRIPTION: E93 User-Mode Library Source File
+ * AUTHOR: Erdem Ersoy (eersoy93)
+ * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
+ * LICENSE: Licensed with MIT License. See LICENSE file for details.
+ */
+
+#include "e93.h"
+
+// INT 80h with the number in EAX and up to three arguments in EBX, ECX
+// and EDX; the result is in EAX
+static uint32_t system_call(uint32_t number, uint32_t first, uint32_t second, uint32_t third)
+{
+    uint32_t result;
+
+    asm volatile("int $0x80"
+                 : "=a" (result)
+                 : "a" (number), "b" (first), "c" (second), "d" (third)
+                 : "memory");
+
+    return result;
+}
+
+void e93_exit(int code)
+{
+    system_call(E93_SYS_EXIT, (uint32_t) code, 0, 0);
+
+    // The kernel does not come back
+    while (1)
+    {
+    }
+}
+
+void e93_write(const char * text, uint32_t length, uint8_t color)
+{
+    system_call(E93_SYS_WRITE, (uint32_t) text, length, color);
+}
+
+void e93_print(const char * text, uint8_t color)
+{
+    uint32_t length = 0;
+
+    while (text[length] != '\0')
+    {
+        length++;
+    }
+
+    e93_write(text, length, color);
+}
+
+char e93_read_char(void)
+{
+    return (char) system_call(E93_SYS_READ_CHAR, 0, 0, 0);
+}
+
+void e93_move_cursor(int cells)
+{
+    system_call(E93_SYS_MOVE_CURSOR, (uint32_t) cells, 0, 0);
+}
+
+void e93_show_cursor(uint8_t start, uint8_t end)
+{
+    system_call(E93_SYS_SET_CURSOR, start, end, 0);
+}
+
+void e93_hide_cursor(void)
+{
+    system_call(E93_SYS_SET_CURSOR, E93_CURSOR_HIDDEN, 0, 0);
+}
+
+void e93_backspace(void)
+{
+    system_call(E93_SYS_BACKSPACE, 0, 0, 0);
+}
+
+void e93_screen_size(int * cols, int * rows)
+{
+    uint32_t size = system_call(E93_SYS_SCREEN_SIZE, 0, 0, 0);
+
+    *cols = (int) (size & 0xFFFF);
+    *rows = (int) (size >> 16);
+}
+
+int e93_command(const char * name, const char * arguments)
+{
+    return (int) system_call(E93_SYS_COMMAND, (uint32_t) name, (uint32_t) arguments, 0);
+}
+
+int e93_run(const char * path, int * exit_code)
+{
+    uint32_t result;
+    uint32_t code = 0;
+
+    asm volatile("int $0x80"
+                 : "=a" (result), "+d" (code)
+                 : "a" (E93_SYS_RUN), "b" ((uint32_t) path)
+                 : "memory");
+
+    *exit_code = (int) code;
+    return (int) result;
+}

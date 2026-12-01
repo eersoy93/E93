@@ -10,7 +10,7 @@
 #include "../drivers/pci.h"
 #include "../drivers/pci_decode.h"
 #include "../fs/iso9660.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "io.h"
 #include "memory_map.h"
 #include "pager.h"

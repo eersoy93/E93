@@ -8,7 +8,7 @@
 
 #include "../cpu/cpu.h"
 #include "../drivers/screen.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "boolean.h"
 #include "io.h"
 #include "pager.h"

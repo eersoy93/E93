@@ -19,6 +19,7 @@ The sources that E93 was written with.
 - [ECMA-119 (ISO 9660) Standard](https://ecma-international.org/publications-and-standards/standards/ecma-119/)
 - [ECMA-167 Standard (Volume and File Structure of UDF)](https://ecma-international.org/publications-and-standards/standards/ecma-167/)
 - El Torito Bootable CD-ROM Format Specification, Version 1.0 (Phoenix Technologies and IBM)
+- Executable and Linking Format (ELF) Specification, Version 1.2 (Tool Interface Standard): the ELF header and the program headers of the user-mode programs
 - [exFAT File System Specification (Microsoft)](https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification)
 - [FATX (Free60 Wiki)](https://free60.org/System-Software/Systems/FATX/)
 - [FATX (Xbox Dev Wiki)](https://xboxdevwiki.net/FATX)

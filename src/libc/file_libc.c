@@ -17,7 +17,7 @@
 #include "../fs/partition.h"
 #include "../fs/path.h"
 #include "../fs/vfs.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "boolean.h"
 #include "io.h"
 #include "memory.h"

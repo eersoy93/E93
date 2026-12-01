@@ -45,6 +45,9 @@ extern void isr29(void);
 extern void isr30(void);
 extern void isr31(void);
 
+// The system calls (INT 80h, kernel/syscall.c)
+extern void isr128(void);
+
 // IRQ definitions
 extern void irq0(void);
 extern void irq1(void);

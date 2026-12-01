@@ -1,20 +1,20 @@
-; DESCRIPTION: E93 Shell Entry Assembly File
+; DESCRIPTION: E93 Kernel Entry Assembly File
 ; AUTHOR: Erdem Ersoy (eersoy93)
 ; COPYRIGHT: Copyright (c) 2024-2026 Erdem Ersoy (eersoy93).
 ; LICENSE: Licensed with MIT License. See LICENSE file for details.
 
 bits 32
-global shell_entry
-global shell_stack
-global shell_stack_end
+global kernel_entry
+global kernel_stack
+global kernel_stack_end
 
 MAGIC_NUMBER       equ 0x1BADB002
 FLAGS              equ 0x00000003  ; Page-align modules (bit 0) and pass memory information (bit 1)
 CHECKSUM           equ -(MAGIC_NUMBER + FLAGS)
-SHELL_STACK_SIZE   equ 16384
+KERNEL_STACK_SIZE  equ 16384
 
 extern gdt_install
-extern shell_main
+extern kernel_main
 
 section .multiboot
 align 4
@@ -24,13 +24,13 @@ align 4
 
 section .text
 align 4
-shell_entry:
+kernel_entry:
     ; At this point:
     ; EAX contains the magic number
     ; EBX contains the pointer to multiboot_info
 
     ; Set up your own stack
-    mov esp, shell_stack_end
+    mov esp, kernel_stack_end
 
     ; Push parameters onto the stack in reverse order (cdecl calling convention)
     push ebx              ; Push multiboot_info pointer
@@ -39,9 +39,9 @@ shell_entry:
     ; Load the kernel's own GDT (takes no arguments, so the pushed values stay intact)
     call gdt_install
 
-    call shell_main
+    call kernel_main
 
-    ; Halt forever if shell_main returns
+    ; Halt forever if kernel_main returns
     cli
 .loop:
     hlt
@@ -49,6 +49,6 @@ shell_entry:
 
 section .bss
 align 4
-shell_stack:
-    resb SHELL_STACK_SIZE
-shell_stack_end:
+kernel_stack:
+    resb KERNEL_STACK_SIZE
+kernel_stack_end:

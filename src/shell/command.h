@@ -18,18 +18,14 @@ struct command
     char * description;     // One short sentence, without the usage
     char * usage;           // The syntax, such as "CD [path]"; more forms go on more lines ('\n')
     char * arguments_help;  // One line per argument or switch, such as "path: ...", or NULL
-    void (* function)(void);                      // For commands without arguments
-    void (* arguments_function)(char * arguments);  // For commands with arguments
+    void (* function)(char * arguments);  // A command of the shell itself, or NULL for the kernel's
 };
 
 // The HELP command: lists the commands, or shows how the named one is used
 void commands_help(char * arguments);
 
-// Prints that the command does not take the argument, and how to see the
-// arguments it takes: "Unknown argument: <argument>", "Type HELP <name>
-// for its usage." Use it with switches_parse() (libc/switches.h).
-void command_argument_error(char * command_name, char * argument);
-
+// Runs the command line: a command of the shell, or one of the kernel
+// through the E93_SYS_COMMAND system call
 void command_execute(char * input_command);
 
 #endif

@@ -8,7 +8,7 @@
 
 #include "../cpu/timer.h"
 #include "../drivers/speaker.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "io.h"
 
 #include <stddef.h>

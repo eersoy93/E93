@@ -37,8 +37,28 @@ void gdt_install(void)
     set_gdt_gate(3, 0, 0xFFFF, 0x9A, 0x00);      // 16-bit code segment (0x18)
     set_gdt_gate(4, 0, 0xFFFF, 0x92, 0x00);      // 16-bit data segment (0x20)
 
+    // The user-mode segments and the TSS are set when they are used
+    for (int i = 5; i < GDT_ENTRIES_COUNT; i++)
+    {
+        set_gdt_gate(i, 0, 0, 0, 0);
+    }
+
     gdt_register.limit = sizeof(gdt_entry_type) * GDT_ENTRIES_COUNT - 1;
     gdt_register.base = (uint32_t) &gdt;
 
     gdt_flush((uint32_t) &gdt_register);
+}
+
+void gdt_set_user_segments(uint16_t code_selector, uint16_t data_selector, uint32_t base, uint32_t size)
+{
+    // Present, ring 3, code (execute and read) or data (read and write);
+    // 32-bit with the limit in bytes
+    set_gdt_gate(code_selector >> 3, base, size - 1, 0xFA, 0x40);
+    set_gdt_gate(data_selector >> 3, base, size - 1, 0xF2, 0x40);
+}
+
+void gdt_set_tss(uint32_t base, uint32_t size)
+{
+    // Present, ring 0, an available 32-bit TSS
+    set_gdt_gate(TSS_SELECTOR >> 3, base, size - 1, 0x89, 0x00);
 }

@@ -10,7 +10,7 @@
 #include "../drivers/ide.h"
 #include "../drivers/isa_decode.h"
 #include "../fs/iso9660.h"
-#include "../shell/command.h"
+#include "../kernel/command_service.h"
 #include "function.h"
 #include "io.h"
 #include "pager.h"

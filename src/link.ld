@@ -1,4 +1,4 @@
-ENTRY(shell_entry)
+ENTRY(kernel_entry)
 
 /* One program header for each kind of access, so that no segment is
    writable and executable at the same time */

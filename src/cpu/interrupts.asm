@@ -95,6 +95,7 @@ global isr28
 global isr29
 global isr30
 global isr31
+global isr128
 
 ; Make IRQs global
 global irq0
@@ -294,6 +295,13 @@ isr30:
 isr31:
     push byte 0
     push byte 31
+    jmp isr_common_stub
+
+; System Call (INT 80h from user mode); the handler writes the result into
+; the saved EAX (and EDX)
+isr128:
+    push byte 0
+    push dword 128
     jmp isr_common_stub
 
 ; IRQ handlers

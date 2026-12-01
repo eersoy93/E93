@@ -19,7 +19,6 @@ void print(char * str, char attribute);
 void println(char * str, char attribute);
 
 char read_char(void);
-char * input(void);
 
 void cls(void);
 
