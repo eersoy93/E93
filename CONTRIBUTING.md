@@ -20,9 +20,9 @@ Run these commands from the `src/` directory:
 - `make iso`: build `E93.iso`
 - `make img`: build `E93.img` (does not start QEMU)
 - `make test`: build both images, run the unit tests and the QEMU boot test
-- `make run`: boot QEMU with both images: the CD (booted) and `E93.img` as
-  the hard disk (opens a window)
-- `make run-iso`, `make run-img`: boot only one of the images
+- `make run` (or `make run-iso`): build `E93.iso` and boot it in QEMU (opens
+  a window)
+- `make run-img`: build `E93.img` and boot it in QEMU as the hard disk
 - `make clean`: remove the build outputs (`build/`)
 
 The build puts everything that it makes in `build/` at the top of the

@@ -115,11 +115,19 @@ char * isa_sound_blaster_name(uint8_t major, uint8_t minor)
         case 1:
             return "Sound Blaster 1.x";
         case 2:
-            return (minor == 0) ? "Sound Blaster 2.0" : "Sound Blaster 2.01";
+            // The DSP 2.00 is on the later Sound Blaster 1.5 cards
+            return (minor == 0) ? "Sound Blaster 1.5" : "Sound Blaster 2.0";
         case 3:
             return (minor == 0) ? "Sound Blaster Pro" : "Sound Blaster Pro 2";
         case 4:
-            return "Sound Blaster 16";
+            // 4.04 to 4.11 on the Sound Blaster 16, 4.12 and 4.13 on the
+            // AWE32 and the ViBRA16 (and later SB16s), 4.16 on the AWE64
+            if (minor >= 16)
+            {
+                return "Sound Blaster AWE64";
+            }
+
+            return (minor >= 12) ? "Sound Blaster 16 or AWE32" : "Sound Blaster 16";
         default:
             return "Sound Blaster compatible";
     }

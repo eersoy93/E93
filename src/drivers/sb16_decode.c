@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 Sound Blaster 16 Decoding Source File
+/* DESCRIPTION: E93 Sound Blaster Decoding Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -15,6 +15,20 @@
 
 // The mode byte: bit 4 for signed samples, bit 5 for stereo
 #define MODE_SIGNED         0x10
+
+// The 8-bit output commands of the DSPs before 4.00, and the ones that
+// end the auto-initialize mode and pause an 8-bit transfer
+#define COMMAND_OLD_SINGLE  0x14
+#define COMMAND_OLD_AUTO    0x1C
+#define COMMAND_EXIT_AUTO8  0xDA
+#define COMMAND_PAUSE8      0xD0
+
+// The IRQs and DMA channels of the jumpers of the Sound Blaster 1.x, 2.0
+// and Pro: IRQ 2, 3, 5 and 7 on the first ones, 2, 5, 7 and 10 on the
+// Pro; DMA 1 on all of them, 0 and 3 on the Pro too. IRQ 7 comes last, as
+// a PIC may give a spurious IRQ 7.
+const uint8_t sb16_old_irqs[SB16_OLD_IRQ_COUNT] = { 5, 2, 10, 3, 7 };
+const uint8_t sb16_old_dmas[SB16_OLD_DMA_COUNT] = { 1, 3, 0 };
 
 // The value of the lowest set bit among the first count bits, from the
 // table of the values of the bits
@@ -75,12 +89,15 @@ boolean sb16_output_commands(uint8_t bits, boolean auto_init, struct sb16_comman
 {
     uint8_t extra = (uint8_t) (COMMAND_FIFO | (auto_init ? COMMAND_AUTO_INIT : 0));
 
+    commands->has_mode = TRUE;
+    commands->auto_init = auto_init;
+
     if (bits == 8)
     {
         commands->start = (uint8_t) (COMMAND_8BIT | extra);
         commands->mode = 0;             // Mono, unsigned
-        commands->exit_auto = 0xDA;
-        commands->pause = 0xD0;
+        commands->exit_auto = COMMAND_EXIT_AUTO8;
+        commands->pause = COMMAND_PAUSE8;
         commands->ack_offset = 0x0E;
         commands->status_bit = SB16_STATUS_8BIT;
         return TRUE;
@@ -100,9 +117,83 @@ boolean sb16_output_commands(uint8_t bits, boolean auto_init, struct sb16_comman
     return FALSE;
 }
 
-boolean sb16_format_ok(uint8_t bits, uint32_t rate)
+boolean sb16_dsp_commands(uint8_t dsp_major, uint8_t bits, struct sb16_commands * commands)
 {
-    return (bits == 8 || bits == 16) && rate >= SB16_RATE_MIN && rate <= SB16_RATE_MAX;
+    if (dsp_major >= SB16_DSP_SB16)
+    {
+        return sb16_output_commands(bits, TRUE, commands);
+    }
+
+    if (bits != 8)
+    {
+        return FALSE;
+    }
+
+    commands->has_mode = FALSE;
+    commands->auto_init = dsp_major >= SB16_DSP_AUTO_INIT;
+    commands->start = commands->auto_init ? COMMAND_OLD_AUTO : COMMAND_OLD_SINGLE;
+    commands->mode = 0;
+    commands->exit_auto = COMMAND_EXIT_AUTO8;
+    commands->pause = COMMAND_PAUSE8;
+    commands->ack_offset = 0x0E;
+    commands->status_bit = SB16_STATUS_8BIT;
+    return TRUE;
+}
+
+boolean sb16_format_ok(uint8_t dsp_major, uint8_t bits, uint32_t rate)
+{
+    if (rate < SB16_RATE_MIN)
+    {
+        return FALSE;
+    }
+
+    if (dsp_major >= SB16_DSP_SB16)
+    {
+        return (bits == 8 || bits == 16) && rate <= SB16_RATE_MAX;
+    }
+
+    return bits == 8 && rate <= SB16_RATE_MAX_OLD;
+}
+
+uint8_t sb16_time_constant(uint32_t rate)
+{
+    if (rate < 3922)
+    {
+        return 0;   // The lowest rate: 1000000 / 256
+    }
+
+    uint32_t divisor = (1000000 + rate / 2) / rate;
+
+    return (uint8_t) (256 - divisor);
+}
+
+uint32_t sb16_time_constant_rate(uint8_t time_constant)
+{
+    return 1000000 / (256u - time_constant);
+}
+
+boolean sb16_pnp_audio_id(const char * id)
+{
+    static const char * const ids[] = { "CTL0001", "CTL0031", "CTL0041", "CTL0042", "CTL0043", "CTL0044", "CTL0045" };
+
+    for (uint8_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
+    {
+        const char * a = ids[i];
+        const char * b = id;
+
+        while (*a != '\0' && *a == *b)
+        {
+            a++;
+            b++;
+        }
+
+        if (*a == '\0' && *b == '\0')
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
 }
 
 uint32_t sb16_block_samples(uint32_t buffer_size, uint8_t bits)
@@ -246,21 +337,21 @@ char * sb16_error_text(uint8_t error)
         case SB16_OK:
             return "OK";
         case SB16_ERROR_NOT_FOUND:
-            return "no Sound Blaster 16 was found";
+            return "no Sound Blaster was found";
         case SB16_ERROR_NOT_SB16:
-            return "the DSP is older than 4.00 (not a Sound Blaster 16)";
+            return "16-bit samples need a DSP of version 4.00 or later (a Sound Blaster 16)";
         case SB16_ERROR_NO_IRQ:
-            return "the mixer of the Sound Blaster 16 selects no IRQ";
+            return "no IRQ of the Sound Blaster is known";
         case SB16_ERROR_NO_DMA:
-            return "the mixer of the Sound Blaster 16 selects no DMA channel for it";
+            return "no DMA channel of the Sound Blaster is known for it";
         case SB16_ERROR_DSP:
-            return "the DSP of the Sound Blaster 16 does not answer";
+            return "the DSP of the Sound Blaster does not answer";
         case SB16_ERROR_DMA_BUFFER:
             return "no DMA buffer that ISA DMA can reach";
         case SB16_ERROR_NO_INTERRUPT:
-            return "no interrupt from the Sound Blaster 16";
+            return "no interrupt from the Sound Blaster";
         case SB16_ERROR_FORMAT:
-            return "the Sound Blaster 16 cannot play that format";
+            return "the Sound Blaster cannot play that format";
         default:
             return "unknown error";
     }

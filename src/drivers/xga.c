@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 IBM XGA Driver Source File
+/* DESCRIPTION: E93 IBM XGA and INMOS XGA Driver Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -20,6 +20,18 @@
 #define MCA_POS_ID_HIGH    0x101
 #define MCA_POS_2          0x102
 #define MCA_SLOTS          8
+
+// The INMOS XGA, an ISA card, has the same POS registers at the same
+// ports. Port 96h selects an instance (bits 0-2) for setup (bit 3); the
+// card answers at 100h-101h with its adapter ID only for its instance. If
+// it is not enabled yet, E93 enables it as instance 1 (I/O ports
+// 2110h-211Fh, as instance 0 is not for the AT bus), with its ROM at
+// C0000h, where its VGA BIOS is: POS register 2 gets the ROM address in
+// bits 6-7, the instance in bits 1-3 and the enable bit 0.
+#define ISA_XGA_INSTANCES  8
+#define ISA_XGA_INSTANCE   1
+#define POS2_ENABLE        0x01
+#define POS2_ROM_MASK      0xC0
 
 // The registers of an XGA, from its I/O base
 #define XGA_OPERATING_MODE   0x0
@@ -152,13 +164,43 @@ static boolean micro_channel_present(void)
     return (feature & 0x02) != 0;
 }
 
-boolean xga_detect(struct xga_info * info)
+// Looks for an INMOS XGA on the ISA bus. Nothing else is written to
+// unless an XGA adapter ID was read for an instance.
+static boolean isa_xga_detect(struct xga_info * info)
 {
-    if (!micro_channel_present())
+    boolean found = FALSE;
+
+    for (uint8_t instance = 0; instance < ISA_XGA_INSTANCES && !found; instance++)
     {
-        return FALSE;
+        uint32_t eflags = interrupts_off();
+
+        port_byte_out(MCA_ADAPTER_SETUP, (uint8_t) (MCA_SETUP_ENABLE | instance));
+        uint16_t adapter_id = (uint16_t) (port_byte_in(MCA_POS_ID_LOW) | (port_byte_in(MCA_POS_ID_HIGH) << 8));
+
+        if (xga_adapter_id_ok(adapter_id))
+        {
+            uint8_t pos2 = port_byte_in(MCA_POS_2);
+
+            if (!(pos2 & POS2_ENABLE))
+            {
+                port_byte_out(MCA_POS_2, (uint8_t) ((pos2 & POS2_ROM_MASK) | (ISA_XGA_INSTANCE << 1) | POS2_ENABLE));
+                pos2 = port_byte_in(MCA_POS_2);
+            }
+
+            found = xga_decode_pos(adapter_id, pos2, info);
+        }
+
+        port_byte_out(MCA_ADAPTER_SETUP, 0x00);
+        interrupts_restore(eflags);
     }
 
+    info->isa = found;
+    return found;
+}
+
+// Looks for an XGA or an XGA-2 in the Micro Channel slots
+static boolean mca_xga_detect(struct xga_info * info)
+{
     boolean found = FALSE;
 
     for (uint8_t slot = 0; slot < MCA_SLOTS && !found; slot++)
@@ -175,6 +217,13 @@ boolean xga_detect(struct xga_info * info)
         found = xga_decode_pos(adapter_id, pos2, info);
     }
 
+    return found;
+}
+
+boolean xga_detect(struct xga_info * info)
+{
+    boolean found = micro_channel_present() ? mca_xga_detect(info) : isa_xga_detect(info);
+
     if (!found)
     {
         return FALSE;
@@ -190,9 +239,11 @@ void xga_set_bank(uint32_t bank)
     port_byte_out((uint16_t) (io_base + XGA_APERTURE_INDEX), (uint8_t) (bank & 0x3F));
 }
 
+// The pixel size of display control 2 and the memory access mode: 2 for
+// 4 bits, 3 for 8 bits
 static uint8_t pixel_size_code(uint8_t bpp)
 {
-    return (bpp == 1) ? 0 : (bpp == 4) ? 2 : 3;
+    return (bpp == 4) ? 2 : 3;
 }
 
 static void set_display_control(uint8_t value)

@@ -712,21 +712,38 @@ uint8_t ibm8514_build_modes(const struct ibm8514_info * info, struct video_mode 
 
 // IBM XGA
 
+boolean xga_adapter_id_ok(uint16_t adapter_id)
+{
+    return adapter_id >= XGA_ADAPTER_ID_FIRST && adapter_id <= XGA_ADAPTER_ID_LAST;
+}
+
 boolean xga_decode_pos(uint16_t adapter_id, uint8_t pos2, struct xga_info * info)
 {
-    if (adapter_id < XGA_ADAPTER_ID_FIRST || adapter_id > XGA_ADAPTER_ID_LAST || !(pos2 & 0x01))
+    if (!xga_adapter_id_ok(adapter_id) || !(pos2 & 0x01))
     {
         return FALSE;
     }
 
     info->adapter_id = adapter_id;
+    info->xga2 = adapter_id == XGA2_ADAPTER_ID;
+    info->isa = FALSE;
     info->instance = (uint8_t) ((pos2 >> 1) & 0x07);
     info->io_base = (uint16_t) (0x2100 + 0x10 * info->instance);
     info->monitor_id = 0x0F;
-    info->memory_kb = 512;
+    info->memory_kb = info->xga2 ? 1024 : 512;
     info->mono = FALSE;
     info->high_resolution = TRUE;
     return TRUE;
+}
+
+char * xga_adapter_name(const struct xga_info * info)
+{
+    if (info->isa)
+    {
+        return info->xga2 ? "INMOS XGA-2" : "INMOS XGA";
+    }
+
+    return info->xga2 ? "XGA-2" : "XGA";
 }
 
 void xga_decode_display(uint8_t monitor_id, uint8_t memory_config, struct xga_info * info)
@@ -734,7 +751,7 @@ void xga_decode_display(uint8_t monitor_id, uint8_t memory_config, struct xga_in
     info->monitor_id = monitor_id & 0x0F;
 
     // A 32-bit serializer means two banks of video memory: 1 MB
-    info->memory_kb = ((memory_config & 0x03) == 0x02) ? 1024 : 512;
+    info->memory_kb = (info->xga2 || (memory_config & 0x03) == 0x02) ? 1024 : 512;
     info->mono = info->monitor_id == 0x09 || info->monitor_id == 0x0D;
     info->high_resolution = info->monitor_id != 0x0D && info->monitor_id != 0x0E;
 }
@@ -762,8 +779,8 @@ char * xga_monitor_name(uint8_t monitor_id)
 
 uint8_t xga_build_modes(const struct xga_info * info, struct video_mode * modes)
 {
-    static const uint16_t widths[XGA_MODE_LIMIT] = {640, 640, 640, 1024, 1024, 1024};
-    static const uint8_t bpps[XGA_MODE_LIMIT] = {1, 4, 8, 1, 4, 8};
+    static const uint16_t widths[XGA_MODE_LIMIT] = {640, 640, 1024, 1024};
+    static const uint8_t bpps[XGA_MODE_LIMIT] = {4, 8, 4, 8};
     uint8_t count = 0;
 
     for (uint8_t i = 0; i < XGA_MODE_LIMIT; i++)
@@ -795,11 +812,7 @@ uint8_t xga_build_modes(const struct xga_info * info, struct video_mode * modes)
             mode->flags |= VIDEO_FLAG_LSB_FIRST;
         }
 
-        if (bpps[i] == 1)
-        {
-            mode->flags |= VIDEO_FLAG_MONO;
-        }
-        else if (info->mono)
+        if (info->mono)
         {
             mode->flags |= VIDEO_FLAG_GRAY;
         }

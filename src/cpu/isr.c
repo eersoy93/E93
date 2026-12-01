@@ -169,6 +169,11 @@ void register_interrupt_handler(uint8_t n, isr_t handler)
     interrupt_handlers[n] = handler;
 }
 
+isr_t get_interrupt_handler(uint8_t n)
+{
+    return interrupt_handlers[n];
+}
+
 void irq_handler(registers_struct_type * registers)
 {
     if (registers->interrupt_no >= 40) port_byte_out(0xA0, 0x20);

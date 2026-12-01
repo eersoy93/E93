@@ -515,7 +515,7 @@ static void add_adlib(void)
                 opl2 ? "OPL2 (YM3812)" : "OPL2 or OPL3");
 }
 
-// Sound Blaster DSP, with the functions of the Sound Blaster 16 driver
+// Sound Blaster DSP, with the functions of the Sound Blaster driver
 
 // The IRQ or DMA channel of the mixer, or ISA_NONE
 static uint8_t isa_setting(uint8_t setting)
@@ -543,6 +543,15 @@ static void probe_sound_blaster(uint16_t base)
     uint8_t irq = 5;
     uint8_t dma = 1;
     uint8_t dma16 = ISA_NONE;
+    const struct sb16_info * driver = sb16_get_info();
+    boolean tested = version && major < 4 && driver->found && driver->base == base && driver->irq_probed;
+
+    if (tested)
+    {
+        // The driver found the IRQ and the DMA channel of the jumpers
+        irq = isa_setting(driver->irq);
+        dma = isa_setting(driver->dma8);
+    }
 
     if (version && major >= 4)
     {
@@ -579,6 +588,11 @@ static void probe_sound_blaster(uint16_t base)
     if (version && major >= 4)
     {
         text_append(device->details, ISA_DETAILS_SIZE, ", IRQ/DMA from its mixer");
+    }
+
+    if (tested)
+    {
+        text_append(device->details, ISA_DETAILS_SIZE, ", IRQ/DMA found by a test");
     }
 }
 
@@ -835,4 +849,34 @@ struct isa_scan_result * isa_scan(void)
     scan_pnp();
     sort_devices();
     return &scan_result;
+}
+
+void isa_pnp_activate(struct isapnp_card * card, uint8_t number, const struct isapnp_device * settings)
+{
+    if (number >= card->device_count || number >= ISAPNP_MAX_DEVICES)
+    {
+        return;
+    }
+
+    struct isapnp_bus bus = { pnp_out, pnp_in, pnp_delay, NULL };
+    struct isapnp_device * device = &card->devices[number];
+
+    isapnp_activate(&bus, card->csn, number, settings);
+
+    for (uint8_t i = 0; i < ISAPNP_IO_COUNT; i++)
+    {
+        device->io[i] = settings->io[i];
+    }
+
+    for (uint8_t i = 0; i < ISAPNP_IRQ_COUNT; i++)
+    {
+        device->irq[i] = settings->irq[i];
+    }
+
+    for (uint8_t i = 0; i < ISAPNP_DMA_COUNT; i++)
+    {
+        device->dma[i] = settings->dma[i];
+    }
+
+    device->active = TRUE;
 }

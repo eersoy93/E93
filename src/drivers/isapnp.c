@@ -608,3 +608,34 @@ void isapnp_scan(struct isapnp_bus * bus, const struct isa_port_range * used, ui
         result->status = ISAPNP_STATUS_BAD_CHECKSUM;
     }
 }
+
+void isapnp_activate(struct isapnp_bus * bus, uint8_t csn, uint8_t number, const struct isapnp_device * settings)
+{
+    // The key takes the cards to Sleep, and Wake[CSN] this one to Config
+    send_initiation_key(bus);
+    write_register(bus, ISAPNP_REG_WAKE, csn);
+    write_register(bus, ISAPNP_REG_LOGICAL_DEVICE, number);
+    write_register(bus, ISAPNP_REG_ACTIVATE, 0x00);
+
+    for (uint8_t i = 0; i < ISAPNP_IO_COUNT; i++)
+    {
+        write_register(bus, (uint8_t) (ISAPNP_REG_IO_BASE + 2 * i), (uint8_t) (settings->io[i] >> 8));
+        write_register(bus, (uint8_t) (ISAPNP_REG_IO_BASE + 2 * i + 1), (uint8_t) (settings->io[i] & 0xFF));
+    }
+
+    for (uint8_t i = 0; i < ISAPNP_IRQ_COUNT; i++)
+    {
+        uint8_t irq = settings->irq[i] & 0x0F;
+
+        write_register(bus, (uint8_t) (ISAPNP_REG_IRQ + 2 * i), irq);
+        write_register(bus, (uint8_t) (ISAPNP_REG_IRQ + 2 * i + 1), (irq != 0) ? ISAPNP_IRQ_TYPE_EDGE_HIGH : 0x00);
+    }
+
+    for (uint8_t i = 0; i < ISAPNP_DMA_COUNT; i++)
+    {
+        write_register(bus, (uint8_t) (ISAPNP_REG_DMA + i), settings->dma[i] & 0x07);
+    }
+
+    write_register(bus, ISAPNP_REG_ACTIVATE, 0x01);
+    write_register(bus, ISAPNP_REG_CONFIG_CONTROL, ISAPNP_CONTROL_WAIT_FOR_KEY);
+}

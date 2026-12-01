@@ -194,6 +194,8 @@ void display_init(boolean vga_present, boolean mono_display)
         uint8_t count = xga_build_modes(&xga, found);
 
         device->found = TRUE;
+        text_add(device->summary, sizeof(device->summary), xga_adapter_name(&xga));
+        text_add(device->summary, sizeof(device->summary), xga.isa ? " (ISA), " : ", ");
         text_add_memory(device->summary, sizeof(device->summary), xga.memory_kb);
         text_add(device->summary, sizeof(device->summary), ", instance ");
         text_add_number(device->summary, sizeof(device->summary), xga.instance);

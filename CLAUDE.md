@@ -62,7 +62,10 @@ image (`E93.img`).
   again; the free counts, FSInfo, the exFAT bitmap and checksums stay right.
 - Video modes are numbered by `src/drivers/display.c` across devices: VGA
   (`vga.c`; 0-8 and the monochrome modes 9-11), Super VGA through VBE
-  (`vbe.c`), 8514/A (`ibm8514.c`) and XGA (`xga.c`); `framebuffer.c` draws
+  (`vbe.c`), 8514/A (`ibm8514.c`) and XGA (`xga.c`: the IBM XGA and XGA-2
+  in a Micro Channel slot, or the INMOS XGA and XGA-2 on the ISA bus, whose
+  POS registers are at the same ports and which E93 enables as instance 1
+  if needed); `framebuffer.c` draws
   the console in packed-pixel modes. The VIDMODE command is in
   `src/libc/vidmode_libc.c`; the GRUB parameters are `video_mode=N`,
   `vga_mode=N` (the older name) and `mono=1`. The console is at most 160x64
@@ -73,11 +76,16 @@ image (`E93.img`).
   first BIOS call (`display_init()`).
 - DEL/DELETE, COPY, MOVE and NEWFILE are in `src/libc/file_ops_libc.c`;
   wildcard matching is `fs_name_matches()` in `src/fs/fs_name.c`.
-- `src/drivers/sb16.c` is the Sound Blaster 16 driver: it finds the DSP at
-  220h-280h, reads the IRQ and DMA channels from the mixer (80h/81h) and
-  plays 8-bit samples on the 8-bit DMA channel and 16-bit samples on the
-  16-bit one (5-7, which `isa_dma.c` supports too) from a static 8 KB DMA
-  buffer in two blocks in the auto-initialize mode. Its pure part is
+- `src/drivers/sb16.c` is the Sound Blaster driver (all the Creative cards
+  that 86Box 6.0 has): it finds the DSP at 220h-280h, or activates the
+  audio device of a Creative Plug and Play card that the BIOS left inactive
+  (`isapnp_activate()` through `isa_pnp_activate()`). On a DSP 4.xx it
+  reads the IRQ and DMA channels from the mixer (80h/81h) and plays 8-bit
+  samples on the 8-bit DMA channel and 16-bit samples on the 16-bit one
+  (5-7, which `isa_dma.c` supports too). Before 4.00 it finds the IRQ with
+  command F2h and the DMA channel with a short transfer, and plays 8-bit
+  samples with the time constant, block by block on a DSP 1.xx. The sound
+  goes from a static 8 KB DMA buffer in two blocks. Its pure part is
   `sb16_decode.c`. AUDIODEVS and AUDIOTEST are in `src/libc/audio_libc.c`.
 - Drive letters: `A:` and `B:` are the floppy drives, the hard disk volumes
   get `C:` onward (disks by IDE slot, volumes in partition table order), and
@@ -103,7 +111,9 @@ image (`E93.img`).
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
   devices, hard disks, floppy disks and a Sound Blaster 16 (its AUDIOTEST
-  tones are recorded to a WAV file and checked), and boots `E93.img` and
+  tones are recorded to a WAV file and checked; QEMU's sb16 also plays the
+  Sound Blaster 1.x, 2.0 and Pro 2 with other DSP versions and jumpers),
+  and boots `E93.img` and
   the ISO written to a disk. Boots that need other kernel parameters start
   `E93.elf` with QEMU's own Multiboot loader (`-kernel`, `-append`), as
   QEMU loses keys typed into GRUB 2's menu editor.
@@ -113,7 +123,7 @@ image (`E93.img`).
 - The build needs `grub-pc-bin` (GRUB 2 for BIOS PCs), `dosfstools` and
   `mtools`. The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
   `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are
-  skipped. `make test` takes about 6 minutes.
+  skipped. `make test` takes about 8 minutes.
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without
@@ -129,9 +139,9 @@ Run these from the `src/` directory:
 - `make iso`: build `E93.iso`
 - `make img`: build `E93.img` (does not start QEMU)
 - `make test`: build both images, run the unit tests and the QEMU boot test
-- `make run`: build both images and boot QEMU with both (CD booted, `build/E93.img`
-  as the hard disk; opens a window)
-- `make run-iso`: boot only `E93.iso`; `make run-img`: boot only `E93.img`
+- `make run` (or `make run-iso`): build `E93.iso` and boot it in QEMU (opens a
+  window)
+- `make run-img`: build `E93.img` and boot it in QEMU as the hard disk
 - `make clean`: remove the build outputs (`build/`)
 
 ## Required checks after every code change

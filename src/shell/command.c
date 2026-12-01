@@ -39,7 +39,7 @@ static struct command commands[] = {
         .name = "AUDIOTEST",
         .description = "Plays a test sound on the audio devices.",
         .usage = "AUDIOTEST [device]",
-        .arguments_help = "device: SPEAKER for the PC speaker or SB16 for the Sound Blaster 16.\n"
+        .arguments_help = "device: SPEAKER for the PC speaker, or SB or SB16 for the Sound Blaster.\n"
                           "Without it, AUDIOTEST tests every audio device that was found.",
         .arguments_function = &audio_test_command
     },

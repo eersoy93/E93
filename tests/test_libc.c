@@ -1207,11 +1207,15 @@ static void test_isa_decode(void)
     CHECK(isa_floppy_controller_name(0x81) == NULL);
 
     CHECK(same(isa_sound_blaster_name(1, 5), "Sound Blaster 1.x"));
-    CHECK(same(isa_sound_blaster_name(2, 0), "Sound Blaster 2.0"));
-    CHECK(same(isa_sound_blaster_name(2, 1), "Sound Blaster 2.01"));
+    CHECK(same(isa_sound_blaster_name(2, 0), "Sound Blaster 1.5"));
+    CHECK(same(isa_sound_blaster_name(2, 1), "Sound Blaster 2.0"));
+    CHECK(same(isa_sound_blaster_name(2, 2), "Sound Blaster 2.0"));
     CHECK(same(isa_sound_blaster_name(3, 0), "Sound Blaster Pro"));
     CHECK(same(isa_sound_blaster_name(3, 2), "Sound Blaster Pro 2"));
     CHECK(same(isa_sound_blaster_name(4, 5), "Sound Blaster 16"));
+    CHECK(same(isa_sound_blaster_name(4, 11), "Sound Blaster 16"));
+    CHECK(same(isa_sound_blaster_name(4, 13), "Sound Blaster 16 or AWE32"));
+    CHECK(same(isa_sound_blaster_name(4, 16), "Sound Blaster AWE64"));
     CHECK(same(isa_sound_blaster_name(0, 0), "Sound Blaster compatible"));
 
     struct isa_equipment equipment;
@@ -1487,6 +1491,7 @@ struct sim_bus
     int noise_after;
     int noise_reads;
     int forbidden_writes;   // Writes that would change a configuration
+    int allow_config;       // Writes of the logical device registers are allowed
     int keys;
     uint32_t delay;
 };
@@ -1549,6 +1554,21 @@ static int sim_card_bit(struct sim_card * card)
 static void sim_write_data(struct sim_bus * bus, uint8_t value)
 {
     uint8_t reg = bus->address;
+
+    if (reg >= 0x30 && bus->allow_config)
+    {
+        for (int i = 0; i < bus->card_count; i++)
+        {
+            struct sim_card * card = &bus->cards[i];
+
+            if (card->state == SIM_CONFIG && card->logical_device < ISAPNP_MAX_DEVICES)
+            {
+                card->registers[card->logical_device][reg] = value;
+            }
+        }
+
+        return;
+    }
 
     if (reg >= 0x30 || (reg == ISAPNP_REG_CONFIG_CONTROL && (value & ISAPNP_CONTROL_RESET)))
     {
@@ -1914,6 +1934,44 @@ static void test_isapnp_scan_one_card(void)
     // Only read, and the cards are back in Wait for Key
     CHECK(bus.forbidden_writes == 0 && bus.keys == 1 && sim_all_waiting_for_key(&bus));
     CHECK(sim_card->registers[0][0x30] == 0x01 && sim_card->registers[1][0x30] == 0x00);
+}
+
+// isapnp_activate() after a scan: only the device of that card changes
+static void test_isapnp_activate(void)
+{
+    static struct sim_bus bus;
+
+    sim_init(&bus);
+
+    struct sim_card * first = sim_add_card(&bus, sim_creative, 0x00000001, isa_test_resources,
+                                           sizeof(isa_test_resources));
+    struct sim_card * second = sim_add_card(&bus, sim_creative, 0x00000002, isa_test_resources,
+                                            sizeof(isa_test_resources));
+
+    sim_scan(&bus, NULL, 0, sizeof(sim_buffer));
+    CHECK(sim_result.card_count == 2 && sim_all_waiting_for_key(&bus));
+
+    struct isapnp_bus pnp = { sim_out, sim_in, sim_delay, &bus };
+    struct isapnp_device settings = sim_result.cards[1].devices[0];
+
+    settings.io[0] = 0x240;
+    settings.io[1] = 0x330;
+    settings.irq[0] = 10;
+    settings.dma[0] = 3;
+    settings.dma[1] = 6;
+    bus.allow_config = 1;
+    isapnp_activate(&pnp, sim_result.cards[1].csn, 0, &settings);
+
+    uint8_t * audio = second->registers[0];
+
+    CHECK(audio[0x30] == 0x01 && audio[0x60] == 0x02 && audio[0x61] == 0x40 && audio[0x62] == 0x03);
+    CHECK(audio[0x63] == 0x30 && audio[0x64] == 0x00 && audio[0x65] == 0x00);
+    CHECK(audio[0x70] == 10 && audio[0x71] == ISAPNP_IRQ_TYPE_EDGE_HIGH && audio[0x72] == 0 && audio[0x73] == 0);
+    CHECK(audio[0x74] == 3 && audio[0x75] == 6);
+    CHECK(second->registers[1][0x30] == 0x00 && first->registers[0][0x30] == 0x00);
+    CHECK(first->registers[0][0x70] == 0 && first->registers[0][0x74] == 4);
+    // The key reached both cards in the scan and again here
+    CHECK(sim_all_waiting_for_key(&bus) && bus.forbidden_writes == 0 && bus.keys == 4);
 }
 
 static void test_isapnp_scan_cards(void)
@@ -3652,33 +3710,52 @@ static void test_xga_decode(void)
     CHECK(!xga_decode_pos(0x8FDB, 0x0C, &info));      // Not enabled
     CHECK(xga_decode_pos(0x8FDB, 0x0D, &info));       // Instance 6
     CHECK(info.instance == 6 && info.io_base == 0x2160 && info.adapter_id == 0x8FDB);
+    CHECK(!info.xga2 && !info.isa && same(xga_adapter_name(&info), "XGA"));
+    CHECK(xga_adapter_id_ok(0x8FD8) && xga_adapter_id_ok(0x8FDB) && !xga_adapter_id_ok(0x8FDC));
+    CHECK(!xga_adapter_id_ok(0xFFFF));
 
     // 512 KB and an 8515: no 1024x768 with 256 colors
     xga_decode_display(0xFB, 0x01, &info);
     CHECK(info.monitor_id == 0x0B && info.memory_kb == 512 && !info.mono && info.high_resolution);
     CHECK(same(xga_monitor_name(info.monitor_id), "IBM 8515"));
-    CHECK(xga_build_modes(&info, modes) == 5);
-    CHECK(modes[0].width == 640 && modes[0].bpp == 1 && modes[0].pitch == 80);
-    CHECK(modes[0].flags == (VIDEO_FLAG_BANKED | VIDEO_FLAG_LSB_FIRST | VIDEO_FLAG_MONO));
-    CHECK(modes[1].bpp == 4 && modes[1].flags == (VIDEO_FLAG_BANKED | VIDEO_FLAG_LSB_FIRST));
-    CHECK(modes[2].bpp == 8 && modes[2].flags == VIDEO_FLAG_BANKED && modes[2].pitch == 640);
-    CHECK(modes[3].width == 1024 && modes[3].bpp == 1 && (modes[3].flags & VIDEO_FLAG_INTERLACED));
-    CHECK(modes[4].width == 1024 && modes[4].bpp == 4 && modes[4].id == 4);
-    CHECK(modes[2].address == 0xA0000 && modes[2].model == VIDEO_MODEL_PACKED && modes[2].device == VIDEO_DEVICE_XGA);
+    CHECK(xga_build_modes(&info, modes) == 3);
+    CHECK(modes[0].width == 640 && modes[0].bpp == 4 && modes[0].pitch == 320);
+    CHECK(modes[0].flags == (VIDEO_FLAG_BANKED | VIDEO_FLAG_LSB_FIRST));
+    CHECK(modes[1].bpp == 8 && modes[1].flags == VIDEO_FLAG_BANKED && modes[1].pitch == 640);
+    CHECK(modes[2].width == 1024 && modes[2].bpp == 4 && (modes[2].flags & VIDEO_FLAG_INTERLACED));
+    CHECK(modes[2].id == 2 && modes[2].pitch == 512);
+    CHECK(modes[1].address == 0xA0000 && modes[1].model == VIDEO_MODEL_PACKED && modes[1].device == VIDEO_DEVICE_XGA);
 
-    // 1 MB: all 6 modes
+    // 1 MB: all 4 modes, none of 1 bit per pixel
     xga_decode_display(0x0A, 0x02, &info);
     CHECK(info.memory_kb == 1024);
-    CHECK(xga_build_modes(&info, modes) == 6);
-    CHECK(modes[5].width == 1024 && modes[5].bpp == 8);
+    CHECK(xga_build_modes(&info, modes) == 4);
+    CHECK(modes[3].width == 1024 && modes[3].bpp == 8 && modes[3].id == 3);
+
+    for (uint8_t i = 0; i < 4; i++)
+    {
+        CHECK(modes[i].bpp != 1 && !(modes[i].flags & VIDEO_FLAG_MONO));
+    }
 
     // An 8503: 640x480 only, in grays
     xga_decode_display(0x0D, 0x02, &info);
     CHECK(info.mono && !info.high_resolution);
-    CHECK(xga_build_modes(&info, modes) == 3);
-    CHECK(modes[1].flags & VIDEO_FLAG_GRAY);
-    CHECK(!(modes[0].flags & VIDEO_FLAG_GRAY) && (modes[0].flags & VIDEO_FLAG_MONO));
+    CHECK(xga_build_modes(&info, modes) == 2);
+    CHECK((modes[0].flags & VIDEO_FLAG_GRAY) && (modes[1].flags & VIDEO_FLAG_GRAY));
     CHECK(same(xga_monitor_name(0x0F), "none"));
+
+    // An XGA-2 always has 1 MB, whatever register 00h says; the INMOS
+    // card as 86Box has it: POS register 2 reads with bits 4-5 set
+    CHECK(xga_decode_pos(0x8FDA, 0x33, &info));
+    CHECK(info.xga2 && info.instance == 1 && info.io_base == 0x2110 && info.memory_kb == 1024);
+    CHECK(same(xga_adapter_name(&info), "XGA-2"));
+    xga_decode_display(0x0B, 0x01, &info);
+    CHECK(info.memory_kb == 1024 && xga_build_modes(&info, modes) == 4);
+    info.isa = TRUE;
+    CHECK(same(xga_adapter_name(&info), "INMOS XGA-2"));
+    CHECK(xga_decode_pos(0x8FDB, 0x33, &info) && !info.isa && !info.xga2);
+    info.isa = TRUE;
+    CHECK(same(xga_adapter_name(&info), "INMOS XGA"));
 }
 
 static void test_isa_dma(void)
@@ -3783,7 +3860,7 @@ static void test_sb16_mixer(void)
     CHECK(sb16_volume_percent(0xFF, 0) == 0);
     CHECK(sb16_volume_percent(0xFF, 9) == 0);
 
-    CHECK(same(sb16_error_text(SB16_ERROR_NO_INTERRUPT), "no interrupt from the Sound Blaster 16"));
+    CHECK(same(sb16_error_text(SB16_ERROR_NO_INTERRUPT), "no interrupt from the Sound Blaster"));
     CHECK(same(sb16_error_text(SB16_OK), "OK"));
     CHECK(same(sb16_error_text(99), "unknown error"));
 }
@@ -3802,12 +3879,40 @@ static void test_sb16_transfers(void)
     CHECK(sb16_output_commands(16, FALSE, &commands) && commands.start == 0xB2);
     CHECK(!sb16_output_commands(12, TRUE, &commands));
 
-    CHECK(sb16_format_ok(8, 22050));
-    CHECK(sb16_format_ok(16, 44100));
-    CHECK(sb16_format_ok(16, 5000));
-    CHECK(!sb16_format_ok(8, 4999));
-    CHECK(!sb16_format_ok(8, 44101));
-    CHECK(!sb16_format_ok(12, 22050));
+    CHECK(commands.has_mode && commands.auto_init);
+
+    // The DSPs before 4.00: 8-bit only, auto-initialize from 2.00 on
+    CHECK(sb16_dsp_commands(4, 16, &commands) && commands.start == 0xB6 && commands.has_mode);
+    CHECK(sb16_dsp_commands(3, 8, &commands) && commands.start == 0x1C && commands.auto_init);
+    CHECK(!commands.has_mode && commands.exit_auto == 0xDA && commands.pause == 0xD0 && commands.ack_offset == 0x0E);
+    CHECK(sb16_dsp_commands(2, 8, &commands) && commands.start == 0x1C && commands.auto_init);
+    CHECK(sb16_dsp_commands(1, 8, &commands) && commands.start == 0x14 && !commands.auto_init);
+    CHECK(!sb16_dsp_commands(3, 16, &commands));
+    CHECK(!sb16_dsp_commands(1, 12, &commands));
+
+    CHECK(sb16_format_ok(4, 8, 22050));
+    CHECK(sb16_format_ok(4, 16, 44100));
+    CHECK(sb16_format_ok(4, 16, 5000));
+    CHECK(!sb16_format_ok(4, 8, 4999));
+    CHECK(!sb16_format_ok(4, 8, 44101));
+    CHECK(!sb16_format_ok(4, 12, 22050));
+    CHECK(sb16_format_ok(1, 8, 22050) && sb16_format_ok(3, 8, 5000));
+    CHECK(!sb16_format_ok(3, 8, 22051) && !sb16_format_ok(2, 16, 22050));
+
+    // The time constants of the older DSPs
+    CHECK(sb16_time_constant(22050) == 211 && sb16_time_constant_rate(211) == 22222);
+    CHECK(sb16_time_constant(11025) == 165 && sb16_time_constant_rate(165) == 10989);
+    CHECK(sb16_time_constant(1000000) == 255 && sb16_time_constant(3000) == 0);
+    CHECK(sb16_time_constant_rate(0) == 3906);
+
+    // The IRQs and DMA channels that are looked for
+    CHECK(sb16_old_irqs[0] == 5 && sb16_old_irqs[SB16_OLD_IRQ_COUNT - 1] == 7);
+    CHECK(sb16_old_dmas[0] == 1);
+
+    // The audio devices of the Creative Plug and Play cards
+    CHECK(sb16_pnp_audio_id("CTL0031") && sb16_pnp_audio_id("CTL0045") && sb16_pnp_audio_id("CTL0001"));
+    CHECK(!sb16_pnp_audio_id("CTL7002") && !sb16_pnp_audio_id("CTL2011") && !sb16_pnp_audio_id("CTL00310"));
+    CHECK(!sb16_pnp_audio_id("CTL003") && !sb16_pnp_audio_id(""));
 
     CHECK(sb16_block_samples(8192, 8) == 4096);
     CHECK(sb16_block_samples(8192, 16) == 2048);
@@ -4331,6 +4436,7 @@ int main(void)
     test_isapnp_scan_one_card();
     test_isapnp_scan_cards();
     test_isapnp_scan_problems();
+    test_isapnp_activate();
     test_pci_bars();
     test_pci_rom();
     test_pci_windows();

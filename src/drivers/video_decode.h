@@ -222,10 +222,13 @@ uint8_t ibm8514_build_modes(const struct ibm8514_info * info, struct video_mode 
 
 #define XGA_ADAPTER_ID_FIRST  0x8FD8
 #define XGA_ADAPTER_ID_LAST   0x8FDB
+#define XGA2_ADAPTER_ID       0x8FDA   // The XGA-2; the others are the XGA (XGA-1)
 
 struct xga_info
 {
     uint16_t adapter_id;
+    boolean xga2;            // An XGA-2 (adapter ID 8FDAh), which always has 1 MB
+    boolean isa;             // An ISA card, such as the INMOS XGA, not a Micro Channel one
     uint8_t instance;        // POS register 2, bits 1-3
     uint16_t io_base;        // 2100h + 10h * instance
     uint8_t monitor_id;      // Display controller register 52h, bits 0-3
@@ -234,21 +237,32 @@ struct xga_info
     boolean high_resolution; // A monitor for 1024x768 (or an unknown one)
 };
 
-// Reads the adapter ID and POS register 2 of a Micro Channel slot.
-// Returns FALSE if it is not an enabled XGA.
+// Whether the adapter ID is that of an XGA or an XGA-2
+boolean xga_adapter_id_ok(uint16_t adapter_id);
+
+// Reads the adapter ID and POS register 2 of a Micro Channel slot (or of
+// the POS registers that an ISA card has at the same ports). Returns
+// FALSE if it is not an enabled XGA. Sets isa to FALSE.
 boolean xga_decode_pos(uint16_t adapter_id, uint8_t pos2, struct xga_info * info);
 
-// Reads the monitor ID and the memory configuration register (00h)
+// The name of the adapter: "XGA" or "XGA-2", with "INMOS " before it for
+// an ISA card
+char * xga_adapter_name(const struct xga_info * info);
+
+// Reads the monitor ID and the memory configuration register (00h). An
+// XGA-2 has 1 MB whatever the register says.
 void xga_decode_display(uint8_t monitor_id, uint8_t memory_config, struct xga_info * info);
 
 // The name of the monitor, such as "IBM 8515", or "unknown"
 char * xga_monitor_name(uint8_t monitor_id);
 
 // The modes that fit the memory and the monitor: 640x480 and 1024x768
-// (interlaced) with 1, 4 and 8 bits per pixel. Returns how many were
-// written (at most XGA_MODE_LIMIT). The id of a mode is its index in
-// this order: 640x480 with 1, 4, 8 bits, then 1024x768 with 1, 4, 8.
-#define XGA_MODE_LIMIT 6
+// (interlaced) with 4 and 8 bits per pixel. Returns how many were written
+// (at most XGA_MODE_LIMIT). The id of a mode is its index in this order:
+// 640x480 with 4 and 8 bits, then 1024x768 with 4 and 8. There are no
+// modes of 1 bit per pixel: 86Box draws an XGA (and the INMOS XGA) only
+// with 4, 8 or 16 bits per pixel, and shows nothing in them.
+#define XGA_MODE_LIMIT 4
 uint8_t xga_build_modes(const struct xga_info * info, struct video_mode * modes);
 
 #endif

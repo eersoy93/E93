@@ -94,4 +94,9 @@ boolean isa_probe_floppy(struct isa_floppy_info * info);
 // is called (in about 0.1 s), and returns what they found then
 struct isa_scan_result * isa_scan(void);
 
+// Configures and activates the logical device (number) of a card of
+// isa_scan() with isapnp_activate(), and keeps the settings in the scan's
+// record of the device, so that ISADEVS shows them
+void isa_pnp_activate(struct isapnp_card * card, uint8_t number, const struct isapnp_device * settings);
+
 #endif

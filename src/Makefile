@@ -146,13 +146,11 @@ img: $(IMG)
 QEMU = qemu-system-i386 -display sdl -audiodev alsa,id=default -machine pcspk-audiodev=default \
        -device sb16,audiodev=default
 
-# Both images: the CD-ROM (D:), which is booted, and the hard disk (C:).
-# What E93 writes to C: stays in E93.img until it is made again.
-run: iso img
-	$(QEMU) -cdrom $(ISO) -drive file=$(IMG),format=raw,if=ide,index=0 -boot order=dc
-
-run-iso: iso
+# make run boots the CD image; run-iso is the same
+run: iso
 	$(QEMU) -cdrom $(ISO) -boot d
+
+run-iso: run
 
 run-img: img
 	$(QEMU) -drive file=$(IMG),format=raw,if=ide,index=0 -boot c

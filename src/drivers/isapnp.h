@@ -15,9 +15,10 @@
 // The ISA Plug and Play protocol, as the Plug and Play ISA Specification
 // 1.0a describes it: the initiation key, the serial isolation of the
 // cards, the card select numbers (CSNs), and reading the resource data and
-// the configuration registers. It only reads: it does not activate,
-// deactivate or configure a logical device, and it leaves the cards in
-// the Wait for Key state.
+// the configuration registers. The scan only reads; isapnp_activate()
+// configures and activates a logical device, for a driver that needs a
+// card that the BIOS did not activate. Both leave the cards in the Wait
+// for Key state.
 //
 // The code does not do port I/O itself; it calls the functions of a
 // struct isapnp_bus. isa.c gives it the real ports, and the host unit
@@ -46,6 +47,10 @@
 #define ISAPNP_REG_IO_BASE          0x60    // 8 bases of 2 bytes, high byte first
 #define ISAPNP_REG_IRQ              0x70    // 2 of 2 bytes: level, type
 #define ISAPNP_REG_DMA              0x74    // 2 of 1 byte
+
+// The IRQ type that isapnp_activate() writes: edge-triggered, active high,
+// as on the ISA bus
+#define ISAPNP_IRQ_TYPE_EDGE_HIGH   0x02
 
 // The bits of the Config Control register. E93 never sets
 // ISAPNP_CONTROL_RESET, which would reset the configuration.
@@ -188,5 +193,12 @@ uint8_t isapnp_choose_read_ports(const struct isa_port_range * used, uint32_t us
 // left for the next one.
 void isapnp_scan(struct isapnp_bus * bus, const struct isa_port_range * used, uint32_t used_count,
                  uint8_t * buffer, uint32_t size, struct isapnp_result * result);
+
+// Configures a logical device (number, from 0) of the card with the CSN
+// that isapnp_scan() gave it: its I/O bases, IRQs and DMA channels from
+// settings (the io, irq and dma fields), and activates it. The device is
+// deactivated while it changes. The cards must be in Wait for Key, and
+// are again afterwards.
+void isapnp_activate(struct isapnp_bus * bus, uint8_t csn, uint8_t number, const struct isapnp_device * settings);
 
 #endif

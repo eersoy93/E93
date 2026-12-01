@@ -2,6 +2,7 @@
 
 The sources that E93 was written with.
 
+- [86Box Source Code (GitHub)](https://github.com/86Box/86Box): facts only (no code), for testing in 86Box 6.0: the POS registers of the INMOS XGA (ISA) at ports 96h and 100h-107h (`src/video/vid_xga.c`), the DSP versions of the Sound Blaster cards and the commands that each version has (`src/sound/snd_sb.c`, `src/sound/snd_sb_dsp.c`), and the logical device IDs of the Creative Plug and Play cards (from the card ROMs that 86Box uses)
 - [Accelerated Graphics Port (Wikipedia)](https://en.wikipedia.org/wiki/Accelerated_Graphics_Port)
 - [ACPI Specification, System Address Map Interfaces](https://uefi.org/specs/ACPI/6.5/15_System_Address_Map_Interfaces.html)
 - [ATA/ATAPI Command Set - 3 (ACS-3), T13/2161-D (INCITS 522-2014)](https://www.t13.org/)
@@ -12,7 +13,7 @@ The sources that E93 was written with.
 - [Code Page 437 (Wikipedia)](https://en.wikipedia.org/wiki/Code_page_437)
 - [CompactFlash Specification (CompactFlash Association)](https://www.compactflash.org/)
 - [CPUID (Wikipedia)](https://en.wikipedia.org/wiki/CPUID)
-- Creative Labs Sound Blaster Series Hardware Programming Guide (DSP commands, CT1745 mixer registers)
+- Creative Labs Sound Blaster Series Hardware Programming Guide (DSP commands and versions, the time constant, the IRQ request command F2h, CT1345 and CT1745 mixer registers)
 - [Cyrix CPU Detection Guide](https://bitsavers.mirrorservice.org/components/cyrix/appnotes/Cyrix_CPU_Detection_Guide_1997.pdf)
 - [Device Hunt](https://devicehunt.com/)
 - [ECMA-119 (ISO 9660) Standard](https://ecma-international.org/publications-and-standards/standards/ecma-119/)
@@ -23,6 +24,7 @@ The sources that E93 was written with.
 - [FATX (Xbox Dev Wiki)](https://xboxdevwiki.net/FATX)
 - [FreeVGA Project](http://www.osdever.net/FreeVGA/home.htm)
 - [GNU GRUB Manual (grub-mkimage, i386-pc images, grub.cfg)](https://www.gnu.org/software/grub/manual/grub/grub.html)
+- [GNU GRUB 2.12 Source, configure.ac (`-march=i386` for i386 targets, so GRUB 2 runs on a 386)](https://git.savannah.gnu.org/cgit/grub.git/tree/configure.ac?h=grub-2.12)
 - [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
 - [GUID Partition Table (Wikipedia)](https://en.wikipedia.org/wiki/GUID_Partition_Table)
 - [IBM PS/2 Hardware Interface Technical Reference, Video Subsystems (bitsavers)](https://bitsavers.org/pdf/ibm/pc/ps2/42G2193_PS2_Hardware_Interface_Technical_Reference_Video_Subsystems_Sep92.pdf)

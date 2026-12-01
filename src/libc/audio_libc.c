@@ -30,8 +30,8 @@
 static const uint16_t scale[8] = { 523, 587, 659, 698, 784, 880, 988, 1047 };
 #define NOTE_MS             150
 
-// The tests of the Sound Blaster 16: a tone of each sample size, with a
-// pause between them
+// The tests of the Sound Blaster: a tone of each sample size that it has
+// (16-bit samples from the Sound Blaster 16 on), with a pause between them
 #define TONE_RATE           22050
 #define TONE_MS             1000
 #define TONE_AMPLITUDE      16384
@@ -94,6 +94,43 @@ static boolean list_speaker(boolean verbose)
     return !verbose || pager_println("  Square waves of 20 to 20000 Hz, one at a time", OUTPUT_COLOR);
 }
 
+// The mixer of the Sound Blaster Pro, for AUDIODEVS /V: the left volume
+// in bits 7-5 and the right one in bits 3-1 of a register
+static void append_pro_volumes(char * text, char * name, uint8_t reg)
+{
+    uint8_t value = sb16_mixer_read(reg);
+
+    strcat(text, name);
+    strcat(text, " ");
+    append_number(text, sb16_volume_percent(value, 3));
+    strcat(text, "%/");
+    append_number(text, sb16_volume_percent((uint8_t) (value << 4), 3));
+    strcat(text, "%");
+}
+
+static boolean list_pro_mixer(void)
+{
+    char text[LINE_SIZE] = "    ";
+
+    append_pro_volumes(text, "Master", 0x22);
+    append_pro_volumes(text, ", voice", 0x04);
+    append_pro_volumes(text, ", FM", 0x26);
+
+    if (!pager_println("  Mixer volumes (left/right):", OUTPUT_COLOR) || !pager_println(text, OUTPUT_COLOR))
+    {
+        return FALSE;
+    }
+
+    // The microphone has 2 bits, bits 2-1
+    text[4] = '\0';
+    append_pro_volumes(text, "CD", 0x28);
+    append_pro_volumes(text, ", line", 0x2E);
+    strcat(text, ", microphone ");
+    append_number(text, sb16_volume_percent((uint8_t) (sb16_mixer_read(0x0A) << 5), 2));
+    strcat(text, "%");
+    return pager_println(text, OUTPUT_COLOR);
+}
+
 // The mixer of the Sound Blaster 16, for AUDIODEVS /V
 static boolean list_mixer(void)
 {
@@ -140,7 +177,7 @@ static boolean list_sound_blaster(const struct sb16_info * info, boolean verbose
 
     if (!info->found)
     {
-        strcat(text, "No Sound Blaster 16 was found at ports ");
+        strcat(text, "No Sound Blaster was found at ports ");
 
         for (uint8_t i = 0; i < SB16_PORT_COUNT; i++)
         {
@@ -153,7 +190,7 @@ static boolean list_sound_blaster(const struct sb16_info * info, boolean verbose
     }
 
     strcat(text, isa_sound_blaster_name(info->dsp_major, info->dsp_minor));
-    strcat(text, info->sb16 ? " (driver: sb16)" : " (no driver)");
+    strcat(text, " (driver: sb16)");
 
     if (!pager_println(text, INPUT_COLOR))
     {
@@ -163,16 +200,6 @@ static boolean list_sound_blaster(const struct sb16_info * info, boolean verbose
     text[0] = '\0';
     strcat(text, "  Port ");
     append_port(text, info->base);
-
-    if (!info->sb16)
-    {
-        strcat(text, ", DSP version ");
-        append_version(text, info->dsp_major, info->dsp_minor);
-
-        return pager_println(text, OUTPUT_COLOR) &&
-               pager_println("  The sb16 driver needs a DSP of version 4.00 or later.", OUTPUT_COLOR);
-    }
-
     strcat(text, ", IRQ ");
 
     if (info->irq == SB16_NONE)
@@ -200,21 +227,44 @@ static boolean list_sound_blaster(const struct sb16_info * info, boolean verbose
         append_number(text, info->dma8);
     }
 
-    strcat(text, ", 16-bit DMA ");
+    if (info->sb16)
+    {
+        strcat(text, ", 16-bit DMA ");
 
-    if (info->dma16 == SB16_NONE)
-    {
-        strcat(text, "none");
-    }
-    else
-    {
-        append_number(text, info->dma16);
+        if (info->dma16 == SB16_NONE)
+        {
+            strcat(text, "none");
+        }
+        else
+        {
+            append_number(text, info->dma16);
+        }
     }
 
     strcat(text, ", DSP ");
     append_version(text, info->dsp_major, info->dsp_minor);
 
     if (!pager_println(text, OUTPUT_COLOR))
+    {
+        return FALSE;
+    }
+
+    if (info->pnp_csn != 0)
+    {
+        text[0] = '\0';
+        strcat(text, "  Plug and Play card ");
+        append_number(text, info->pnp_csn);
+        strcat(text, ", activated by E93");
+
+        if (!pager_println(text, OUTPUT_COLOR))
+        {
+            return FALSE;
+        }
+    }
+
+    // Before the Sound Blaster 16
+    if (info->irq_probed &&
+        !pager_println("  8-bit samples only; the IRQ and the DMA channel were found by a test", OUTPUT_COLOR))
     {
         return FALSE;
     }
@@ -254,7 +304,17 @@ static boolean list_sound_blaster(const struct sb16_info * info, boolean verbose
     append_number(text, sb16_interrupts(16));
     strcat(text, " of 16-bit transfers");
 
-    return pager_println(text, OUTPUT_COLOR) && list_mixer();
+    if (!pager_println(text, OUTPUT_COLOR))
+    {
+        return FALSE;
+    }
+
+    if (info->sb16)
+    {
+        return list_mixer();
+    }
+
+    return !info->mixer || list_pro_mixer();
 }
 
 void audio_devices_command(char * arguments)
@@ -310,21 +370,25 @@ static void test_sound_blaster(void)
 
     if (!info->found)
     {
-        println("No Sound Blaster 16 was found.", OUTPUT_COLOR);
+        println("No Sound Blaster was found.", OUTPUT_COLOR);
         return;
     }
 
-    if (!info->sb16)
-    {
-        print(isa_sound_blaster_name(info->dsp_major, info->dsp_minor), OUTPUT_COLOR);
-        println(": not tested; the sb16 driver needs a DSP of version 4.00 or later.", OUTPUT_COLOR);
-        return;
-    }
+    // Before the Sound Blaster 16 the rate is that of a time constant
+    uint32_t rate = info->sb16 ? TONE_RATE : sb16_time_constant_rate(sb16_time_constant(TONE_RATE));
 
     for (uint8_t i = 0; i < sizeof(tone_tests) / sizeof(tone_tests[0]); i++)
     {
         const struct tone_test * test = &tone_tests[i];
-        char text[LINE_SIZE] = "Sound Blaster 16: ";
+        char text[LINE_SIZE] = "";
+
+        if (test->bits == 16 && !info->sb16)
+        {
+            continue;
+        }
+
+        strcat(text, isa_sound_blaster_name(info->dsp_major, info->dsp_minor));
+        strcat(text, ": ");
 
         // A pause between the tones, so that they can be told apart
         if (i > 0)
@@ -337,17 +401,17 @@ static void test_sound_blaster(void)
         strcat(text, " Hz for 1 s (");
         append_number(text, test->bits);
         strcat(text, "-bit samples at ");
-        append_number(text, TONE_RATE);
+        append_number(text, rate);
         strcat(text, " Hz)... ");
         print(text, OUTPUT_COLOR);
 
         struct tone_context context;
 
         context.bits = test->bits;
-        sb16_tone_start(&context.tone, test->frequency, TONE_RATE, TONE_AMPLITUDE);
+        sb16_tone_start(&context.tone, test->frequency, rate, TONE_AMPLITUDE);
 
-        uint8_t result = sb16_play(test->bits, TONE_RATE, sb16_samples_for_ms(TONE_RATE, TONE_MS), fill_tone,
-                                   &context);
+        // The driver plays at the rate of the time constant of TONE_RATE
+        uint8_t result = sb16_play(test->bits, TONE_RATE, sb16_samples_for_ms(rate, TONE_MS), fill_tone, &context);
 
         if (result == SB16_OK)
         {
@@ -404,7 +468,7 @@ void audio_test_command(char * arguments)
         {
             tests = TEST_SPEAKER;
         }
-        else if (strcmp(name, "SB16") == 0)
+        else if (strcmp(name, "SB") == 0 || strcmp(name, "SB16") == 0)
         {
             tests = TEST_SOUND_BLASTER;
         }

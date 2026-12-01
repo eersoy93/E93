@@ -88,4 +88,7 @@ void irq_install();
 typedef void (*isr_t)(registers_struct_type *);
 void register_interrupt_handler(uint8_t n, isr_t handler);
 
+// The handler of the interrupt, or 0 if it has none
+isr_t get_interrupt_handler(uint8_t n);
+
 #endif

@@ -2466,12 +2466,12 @@ def check_beep(monitor, dump_path):
 
 
 # What AUDIODEVS and AUDIOTEST print for the PC speaker, and without a
-# Sound Blaster 16
+# Sound Blaster
 AUDIODEVS_SPEAKER_LINES = ["PC speaker (driver: speaker)", "  PIT channel 2 (ports 42h and 43h) and port 61h"]
 AUDIODEVS_SPEAKER_DETAIL = "  Square waves of 20 to 20000 Hz, one at a time"
-AUDIODEVS_NO_SB16 = "No Sound Blaster 16 was found at ports 220h, 240h, 260h and 280h."
+AUDIODEVS_NO_SB16 = "No Sound Blaster was found at ports 220h, 240h, 260h and 280h."
 AUDIOTEST_SPEAKER = "PC speaker: a C major scale, 523 to 1047 Hz... done."
-AUDIOTEST_NO_SB16 = "No Sound Blaster 16 was found."
+AUDIOTEST_NO_SB16 = "No Sound Blaster was found."
 # QEMU's sb16 device: its settings, and the tones of AUDIOTEST
 AUDIODEVS_SB16_LINES = ["Sound Blaster 16 (driver: sb16)", "  Port 220h, IRQ 5, DMA 1, 16-bit DMA 5, DSP 4.05"]
 AUDIOTEST_SB16_LINES = ["Sound Blaster 16: 440 Hz for 1 s (8-bit samples at 22050 Hz)... OK",
@@ -2492,6 +2492,7 @@ def check_audio(monitor, dump_path):
     assert time.time() - start >= 1.0, "AUDIOTEST took %.2f s" % (time.time() - start)
     run_and_expect(monitor, dump_path, "audiotest Speaker", [AUDIOTEST_SPEAKER])
     run_and_expect(monitor, dump_path, "audiotest sb16", [AUDIOTEST_NO_SB16])
+    run_and_expect(monitor, dump_path, "audiotest SB", [AUDIOTEST_NO_SB16])
     for command, argument in (("audiodevs /x", "/x"), ("audiotest foo", "foo"), ("audiotest sb16 x", "x"),
                               ("audiotest speakers", "speakers")):
         name = command.split()[0].upper()
@@ -2504,7 +2505,7 @@ def check_audio(monitor, dump_path):
     run_and_expect(monitor, dump_path, "help audiotest",
                    ["AUDIOTEST: Plays a test sound on the audio devices.",
                     "Usage: AUDIOTEST [device]",
-                    "  device: SPEAKER for the PC speaker or SB16 for the Sound Blaster 16.",
+                    "  device: SPEAKER for the PC speaker, or SB or SB16 for the Sound Blaster.",
                     "  Without it, AUDIOTEST tests every audio device that was found."])
 
 
@@ -2535,6 +2536,76 @@ def wav_tones(path, gap=0.1):
                 tones.append(((i - 1 - first) / seconds, seconds))
             first = i
     return tones or None
+
+
+# QEMU's sb16 device with the DSP version of an older card, and the IRQ
+# and the 8-bit DMA channel of its jumpers, which E93 must find by a test:
+# (name, version, IRQ, DMA, the name that E93 gives it, whether it has the
+# mixer of the Sound Blaster Pro). The DSP 1.xx plays block by block, the
+# later ones in the auto-initialize mode. The rate is that of the time
+# constant of 22050 Hz.
+SB_OLD_BOOTS = [
+    ("sb1", 0x0105, 7, 1, "Sound Blaster 1.x", False),
+    ("sb2", 0x0201, 3, 3, "Sound Blaster 2.0", False),
+    ("sbpro", 0x0302, 10, 0, "Sound Blaster Pro 2", True),
+]
+SB_OLD_RATE = 22222
+
+
+def run_old_sound_boot(iso_path, temp_dir, kind, version, irq, dma, name, pro_mixer):
+    """Boots with QEMU's Sound Blaster set to an older DSP version and
+    other jumpers: AUDIODEVS shows the IRQ and the DMA channel that E93
+    found, and AUDIOTEST plays the 8-bit tone block by block or in the
+    auto-initialize mode."""
+    monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % kind)
+    dump_path = os.path.join(temp_dir, "screen_%s.bin" % kind)
+    wav_path = os.path.join(temp_dir, "%s.wav" % kind)
+    qemu = start_qemu(iso_path, monitor_path,
+                      ["-audiodev", "wav,id=snd,path=%s" % wav_path,
+                       "-device", "sb16,audiodev=snd,version=%d,irq=%d,dma=%d" % (version, irq, dma)])
+    monitor = None
+    dsp = "%d.%02d" % (version >> 8, version & 0xFF)
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking AUDIODEVS and AUDIOTEST with a %s (DSP %s, IRQ %d, DMA %d)..." % (name, dsp, irq, dma))
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        check_startup_screen(wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT))
+        lines = ["%s (driver: sb16)" % name,
+                 "  Port 220h, IRQ %d%s, DMA %d, DSP %s" % (irq, " (9)" if irq == 2 else "", dma, dsp),
+                 "  8-bit samples only; the IRQ and the DMA channel were found by a test"]
+        run_and_expect(monitor, dump_path, "audiodevs", AUDIODEVS_SPEAKER_LINES + lines)
+        start = time.time()
+        run_and_expect(monitor, dump_path, "audiotest sb",
+                       ["%s: 440 Hz for 1 s (8-bit samples at %d Hz)... OK" % (name, SB_OLD_RATE)])
+        elapsed = time.time() - start
+        assert elapsed >= 1.0, "AUDIOTEST SB took %.2f s" % elapsed
+        rows = command_rows(monitor, dump_path, "audiodevs /v")
+        text = "\n".join(rows)
+        assert rows[3:6] == lines, text
+        assert re.fullmatch(r"  DMA buffer: 8192 bytes at 0x00[0-9A-F]{6}, in two blocks", rows[6]), text
+        # 22222 samples in blocks of 4096
+        assert rows[7] == AUDIOTEST_SB16_INTERRUPTS % (6, 0), text
+        if pro_mixer:
+            assert rows[8] == "  Mixer volumes (left/right):", text
+            assert re.fullmatch(r"    Master \d+%/\d+%, voice \d+%/\d+%, FM \d+%/\d+%", rows[9]), text
+            assert re.fullmatch(r"    CD \d+%/\d+%, line \d+%/\d+%, microphone \d+%", rows[10]), text
+            assert len(rows) == 11, text
+        else:
+            assert len(rows) == 8, text
+        rows = command_rows(monitor, dump_path, "isadevs")
+        assert any(row.startswith("220-22F") and name in row for row in rows), "\n".join(rows)
+        print("  AUDIOTEST SB took %.1f s" % elapsed)
+    finally:
+        stop_qemu(qemu, monitor)
+    tones = wav_tones(wav_path)
+    if tones is None:
+        print("  QEMU wrote no Sound Blaster sound to the WAV file; the tone is not checked")
+        return
+    assert len(tones) == 1, tones
+    frequency, seconds = tones[0]
+    assert abs(frequency - 440) <= 440 * 0.02 and 0.9 <= seconds <= 1.1, tones
+    print("  %.1f Hz for %.2f s" % tones[0])
 
 
 def run_sound_boot(iso_path, temp_dir):
@@ -2744,8 +2815,7 @@ def run_udf_boot(iso_path, temp_dir):
 
 def run_img_boot(img_path, iso_path, temp_dir, kind):
     """Boots E93.img with GRUB 2: as the IDE hard disk ("hd"), as the hard
-    disk with the CD in the CD-ROM drive ("cd", as make run does, booted
-    from the CD) or as a USB stick ("usb"), which E93 cannot read."""
+    disk with the CD in the CD-ROM drive ("cd", booted from the CD) or as a USB stick ("usb"), which E93 cannot read."""
     monitor_path = os.path.join(temp_dir, "monitor_img_%s.sock" % kind)
     dump_path = os.path.join(temp_dir, "screen_img_%s.bin" % kind)
     # The image is not changed: QEMU writes to a temporary copy
@@ -3112,6 +3182,9 @@ def run(iso_path, img_path=None):
             run_isa_boot(iso_path, temp_dir)
 
             run_sound_boot(iso_path, temp_dir)
+            if "sb16" in qemu_devices():
+                for boot in SB_OLD_BOOTS:
+                    run_old_sound_boot(iso_path, temp_dir, *boot)
 
             run_disk_boot(iso_path, temp_dir)
 

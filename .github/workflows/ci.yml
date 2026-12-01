@@ -13,11 +13,22 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install the build and test tools
+        # The Ubuntu mirrors sometimes fail with 503 or a lost connection:
+        # apt tries each download again, and the whole step is tried again
+        # up to three times
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-i686-linux-gnu binutils-i686-linux-gnu \
-            nasm xorriso qemu-system-x86 python3 dosfstools mtools fdisk exfatprogs \
-            genisoimage grub-pc-bin grub-common
+          packages="gcc-i686-linux-gnu binutils-i686-linux-gnu nasm xorriso \
+            qemu-system-x86 python3 dosfstools mtools fdisk exfatprogs \
+            genisoimage grub-pc-bin grub-common"
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::Retries=5 update &&
+               sudo apt-get -o Acquire::Retries=5 install -y --fix-missing $packages; then
+              exit 0
+            fi
+            echo "apt-get failed (attempt $attempt); trying again in 30 s"
+            sleep 30
+          done
+          exit 1
 
       - name: Build the ISO and the hard disk image
         run: make -C src iso img

@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 Sound Blaster 16 Driver Source File
+/* DESCRIPTION: E93 Sound Blaster Driver Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -13,6 +13,7 @@
 #include "isa.h"
 #include "isa_decode.h"
 #include "isa_dma.h"
+#include "isapnp.h"
 
 #include <stddef.h>
 
@@ -24,11 +25,15 @@
 #define DSP_WRITE           0x0C    // Bit 7 is set while the DSP is busy
 #define DSP_READ_STATUS     0x0E    // Bit 7 is set when a byte can be read
 
-// The DSP commands that are not in sb16_output_commands()
-#define DSP_SET_OUTPUT_RATE 0x41
+// The DSP commands that are not in sb16_dsp_commands()
+#define DSP_SET_TIME_CONSTANT 0x40  // Before 4.00
+#define DSP_SET_OUTPUT_RATE 0x41    // 4.00 and later
+#define DSP_SET_BLOCK_SIZE  0x48    // 2.00 and later, for the auto-initialize mode
+#define DSP_OUTPUT_8BIT     0x14    // One block of 8-bit samples, on every DSP
 #define DSP_SPEAKER_ON      0xD1
 #define DSP_SPEAKER_OFF     0xD3
 #define DSP_VERSION         0xE1
+#define DSP_IRQ_REQUEST     0xF2    // Raises the IRQ as at the end of an 8-bit block
 
 // The DSP gives this after its reset
 #define DSP_READY           0xAA
@@ -39,6 +44,22 @@
 
 // A block may end this much later than its length says
 #define BLOCK_SPARE_MS      500
+
+// The search for the IRQ and the DMA channel of the cards before the
+// Sound Blaster 16: how long the IRQ of command F2h and the interrupt of
+// a short transfer are waited for, and the samples of that transfer
+#define PROBE_IRQ_MS        20
+#define PROBE_DMA_MS        50
+#define PROBE_SAMPLES       16
+#define PROBE_RATE          22050
+
+// What a Plug and Play card is given when it has no setting of its own
+#define PNP_BASE            0x220
+#define PNP_MPU_BASE        0x330
+#define PNP_FM_BASE         0x388
+#define PNP_IRQ             5
+#define PNP_DMA8            1
+#define PNP_DMA16           5
 
 // Milliseconds in timer ticks, rounded up, and one more for the tick
 // that is going on
@@ -151,8 +172,11 @@ static void sb16_interrupt(registers_struct_type * registers)
 {
     UNUSED(registers);
 
+    // Before the Sound Blaster 16 every interrupt is of an 8-bit transfer
     if (!info.sb16)
     {
+        port_byte_in((uint16_t) (info.base + 0x0E));
+        interrupts_8bit++;
         return;
     }
 
@@ -171,10 +195,176 @@ static void sb16_interrupt(registers_struct_type * registers)
     }
 }
 
+// The interrupt vector that the search for the IRQ saw first, or 0
+static volatile uint32_t probed_vector = 0;
+
+// It acknowledges the interrupt of the DSP at once: the BIOS of a PCI
+// machine may have set the line to level-triggered (ELCR), and then it
+// would come again and again while the DSP holds it
+static void probe_interrupt(registers_struct_type * registers)
+{
+    port_byte_in((uint16_t) (info.base + DSP_READ_STATUS));
+
+    if (probed_vector == 0)
+    {
+        probed_vector = registers->interrupt_no;
+    }
+}
+
+// Waits up to the milliseconds for the probe handler, with the
+// interrupts on
+static boolean wait_probe(uint32_t ms)
+{
+    for (uint32_t i = 0; i < ms * 10 && probed_vector == 0; i++)
+    {
+        isa_delay_us(100);
+    }
+
+    return probed_vector != 0;
+}
+
+// The IRQ of a card before the Sound Blaster 16: the probe handler goes on
+// each IRQ line that it can have and that has no handler, and command F2h
+// makes the card raise its IRQ. Returns SB16_NONE if no line answers.
+static uint8_t find_old_irq(void)
+{
+    uint8_t irq = SB16_NONE;
+    boolean probed[SB16_OLD_IRQ_COUNT];
+
+    probed_vector = 0;
+
+    for (uint8_t i = 0; i < SB16_OLD_IRQ_COUNT; i++)
+    {
+        uint8_t vector = (uint8_t) (IRQ0 + sb16_irq_line(sb16_old_irqs[i]));
+
+        probed[i] = get_interrupt_handler(vector) == 0;
+
+        if (probed[i])
+        {
+            register_interrupt_handler(vector, probe_interrupt);
+        }
+    }
+
+    if (sb16_dsp_write(info.base, DSP_IRQ_REQUEST))
+    {
+        wait_probe(PROBE_IRQ_MS);
+    }
+
+    // A read of the status port acknowledges the interrupt of the DSP
+    port_byte_in((uint16_t) (info.base + DSP_READ_STATUS));
+
+    for (uint8_t i = 0; i < SB16_OLD_IRQ_COUNT; i++)
+    {
+        uint8_t vector = (uint8_t) (IRQ0 + sb16_irq_line(sb16_old_irqs[i]));
+
+        if (probed[i])
+        {
+            register_interrupt_handler(vector, 0);
+
+            if (probed_vector == vector)
+            {
+                irq = sb16_old_irqs[i];
+            }
+        }
+    }
+
+    return irq;
+}
+
+// The 8-bit DMA channel of a card before the Sound Blaster 16, with its
+// interrupt handler installed: a short transfer of silence on the right
+// channel ends with an interrupt, and on a wrong one the DSP waits for
+// the DMA until it is reset. Returns SB16_NONE if no channel works.
+static uint8_t find_old_dma(void)
+{
+    uint8_t found = SB16_NONE;
+
+    sb16_silence_fill(buffer, PROBE_SAMPLES, 8);
+
+    for (uint8_t i = 0; i < SB16_OLD_DMA_COUNT && found == SB16_NONE; i++)
+    {
+        uint8_t channel = sb16_old_dmas[i];
+
+        if (!sb16_dsp_reset(info.base) || !isa_dma_start(channel, (uint32_t) buffer, PROBE_SAMPLES, FALSE))
+        {
+            continue;
+        }
+
+        uint32_t seen = interrupts_8bit;
+        const uint8_t start[5] = {
+            DSP_SET_TIME_CONSTANT, sb16_time_constant(PROBE_RATE),
+            DSP_OUTPUT_8BIT, (uint8_t) (PROBE_SAMPLES - 1), 0x00
+        };
+
+        boolean started = TRUE;
+
+        for (uint8_t j = 0; j < sizeof(start) && started; j++)
+        {
+            started = sb16_dsp_write(info.base, start[j]);
+        }
+
+        for (uint32_t k = 0; started && k < PROBE_DMA_MS * 10 && interrupts_8bit == seen; k++)
+        {
+            isa_delay_us(100);
+        }
+
+        if (interrupts_8bit != seen)
+        {
+            found = channel;
+        }
+
+        isa_dma_stop(channel);
+    }
+
+    // A transfer that did not end is still waiting
+    sb16_dsp_reset(info.base);
+    return found;
+}
+
+// Activates the audio device of a Creative Plug and Play card that ISA
+// Plug and Play found inactive. Returns its base port, or 0.
+static uint16_t activate_pnp_card(void)
+{
+    struct isa_scan_result * scan = isa_scan();
+
+    for (uint8_t i = 0; i < scan->pnp.card_count; i++)
+    {
+        struct isapnp_card * card = &scan->pnp.cards[i];
+
+        for (uint8_t number = 0; number < card->device_count && number < ISAPNP_MAX_DEVICES; number++)
+        {
+            struct isapnp_device * device = &card->devices[number];
+
+            if (!sb16_pnp_audio_id(device->id) || device->active)
+            {
+                continue;
+            }
+
+            struct isapnp_device settings = *device;
+
+            settings.io[0] = (settings.io[0] != 0) ? settings.io[0] : PNP_BASE;
+            settings.io[1] = (settings.io[1] != 0) ? settings.io[1] : PNP_MPU_BASE;
+            settings.io[2] = (settings.io[2] != 0) ? settings.io[2] : PNP_FM_BASE;
+            settings.irq[0] = (settings.irq[0] != 0) ? settings.irq[0] : PNP_IRQ;
+            settings.dma[0] = (settings.dma[0] != ISAPNP_NO_DMA) ? settings.dma[0] : PNP_DMA8;
+            settings.dma[1] = (settings.dma[1] != ISAPNP_NO_DMA) ? settings.dma[1] : PNP_DMA16;
+
+            isa_pnp_activate(card, number, &settings);
+            info.pnp_csn = card->csn;
+            return settings.io[0];
+        }
+    }
+
+    return 0;
+}
+
 uint8_t sb16_init(void)
 {
     info.found = FALSE;
     info.sb16 = FALSE;
+    info.mixer = FALSE;
+    info.irq_probed = FALSE;
+    info.pnp_csn = 0;
     info.irq = SB16_NONE;
     info.dma8 = SB16_NONE;
     info.dma16 = SB16_NONE;
@@ -191,6 +381,23 @@ uint8_t sb16_init(void)
 
     if (!info.found)
     {
+        uint16_t base = activate_pnp_card();
+
+        // The card may need a moment after its activation
+        for (uint8_t i = 0; base != 0 && i < 10 && !info.found; i++)
+        {
+            info.found = sb16_dsp_reset(base);
+            info.base = base;
+
+            if (!info.found)
+            {
+                isa_delay_us(1000);
+            }
+        }
+    }
+
+    if (!info.found)
+    {
         return SB16_ERROR_NOT_FOUND;
     }
 
@@ -201,18 +408,18 @@ uint8_t sb16_init(void)
         info.dsp_minor = 0;
     }
 
-    if (info.dsp_major < 4)
+    info.sb16 = info.dsp_major >= SB16_DSP_SB16;
+    info.mixer = info.dsp_major >= SB16_DSP_PRO;
+
+    if (info.sb16)
     {
-        return SB16_ERROR_NOT_SB16;
+        info.irq = sb16_decode_irq(sb16_mixer_read_at(info.base, SB16_MIXER_IRQ));
+
+        uint8_t dma_bits = sb16_mixer_read_at(info.base, SB16_MIXER_DMA);
+
+        info.dma8 = sb16_decode_dma8(dma_bits);
+        info.dma16 = sb16_decode_dma16(dma_bits);
     }
-
-    info.sb16 = TRUE;
-    info.irq = sb16_decode_irq(sb16_mixer_read_at(info.base, SB16_MIXER_IRQ));
-
-    uint8_t dma_bits = sb16_mixer_read_at(info.base, SB16_MIXER_DMA);
-
-    info.dma8 = sb16_decode_dma8(dma_bits);
-    info.dma16 = sb16_decode_dma16(dma_bits);
 
     uint32_t offset = isa_dma_place((uint32_t) dma_area, sizeof(dma_area), SB16_BUFFER_SIZE);
 
@@ -222,11 +429,23 @@ uint8_t sb16_init(void)
         info.buffer = (uint32_t) buffer;
     }
 
+    if (!info.sb16)
+    {
+        info.irq_probed = TRUE;
+        info.irq = find_old_irq();
+    }
+
     if (info.irq != SB16_NONE)
     {
         register_interrupt_handler((uint8_t) (IRQ0 + sb16_irq_line(info.irq)), sb16_interrupt);
     }
 
+    if (!info.sb16 && info.irq != SB16_NONE && buffer != NULL)
+    {
+        info.dma8 = find_old_dma();
+    }
+
+    interrupts_8bit = 0;
     return SB16_OK;
 }
 
@@ -324,14 +543,19 @@ static boolean dsp_write_all(const uint8_t * bytes, uint8_t count)
 
 uint8_t sb16_play(uint8_t bits, uint32_t rate, uint32_t samples, sb16_fill_function fill, void * context)
 {
-    if (!info.sb16)
+    if (!info.found)
     {
-        return info.found ? SB16_ERROR_NOT_SB16 : SB16_ERROR_NOT_FOUND;
+        return SB16_ERROR_NOT_FOUND;
+    }
+
+    if (bits == 16 && !info.sb16)
+    {
+        return SB16_ERROR_NOT_SB16;
     }
 
     struct sb16_commands commands;
 
-    if (!sb16_format_ok(bits, rate) || !sb16_output_commands(bits, TRUE, &commands))
+    if (!sb16_format_ok(info.dsp_major, bits, rate) || !sb16_dsp_commands(info.dsp_major, bits, &commands))
     {
         return SB16_ERROR_FORMAT;
     }
@@ -385,19 +609,44 @@ uint8_t sb16_play(uint8_t bits, uint32_t rate, uint32_t samples, sb16_fill_funct
     uint32_t ticks = TICKS(sb16_block_ms(transfer.block_samples, rate) + BLOCK_SPARE_MS);
     uint16_t length = (uint16_t) (transfer.block_samples - 1);
 
-    // The rate goes high byte first; the length of a block (in samples,
-    // less one) low byte first
-    const uint8_t start[8] = {
-        DSP_SPEAKER_ON,
-        DSP_SET_OUTPUT_RATE, (uint8_t) (rate >> 8), (uint8_t) (rate & 0xFF),
-        commands.start, commands.mode, (uint8_t) (length & 0xFF), (uint8_t) (length >> 8)
-    };
+    // DSP 4.xx: the rate goes high byte first; the length of a block (in
+    // samples, less one) low byte first. Before it: the time constant, and
+    // in the auto-initialize mode the block length with its own command.
+    // The speaker goes on first: on a DSP 1.xx command D1h stops a transfer.
+    uint8_t start[9];
+    uint8_t count = 0;
 
-    uint8_t result = dsp_write_all(start, sizeof(start)) ? SB16_OK : SB16_ERROR_DSP;
+    start[count++] = DSP_SPEAKER_ON;
+
+    if (info.sb16)
+    {
+        start[count++] = DSP_SET_OUTPUT_RATE;
+        start[count++] = (uint8_t) (rate >> 8);
+        start[count++] = (uint8_t) (rate & 0xFF);
+        start[count++] = commands.start;
+        start[count++] = commands.mode;
+    }
+    else
+    {
+        start[count++] = DSP_SET_TIME_CONSTANT;
+        start[count++] = sb16_time_constant(rate);
+        start[count++] = commands.auto_init ? DSP_SET_BLOCK_SIZE : commands.start;
+    }
+
+    start[count++] = (uint8_t) (length & 0xFF);
+    start[count++] = (uint8_t) (length >> 8);
+
+    if (!info.sb16 && commands.auto_init)
+    {
+        start[count++] = commands.start;
+    }
+
+    uint8_t result = dsp_write_all(start, count) ? SB16_OK : SB16_ERROR_DSP;
 
     // In the auto-initialize mode the DSP goes on until it is told to stop
     // at the end of the block that it is playing
-    if (result == SB16_OK && transfer.blocks == 1 && !sb16_dsp_write(info.base, commands.exit_auto))
+    if (result == SB16_OK && commands.auto_init && transfer.blocks == 1 &&
+        !sb16_dsp_write(info.base, commands.exit_auto))
     {
         result = SB16_ERROR_DSP;
     }
@@ -420,7 +669,17 @@ uint8_t sb16_play(uint8_t bits, uint32_t rate, uint32_t samples, sb16_fill_funct
             break;
         }
 
-        if (played == transfer.blocks - 1 && !sb16_dsp_write(info.base, commands.exit_auto))
+        if (commands.auto_init && played == transfer.blocks - 1 && !sb16_dsp_write(info.base, commands.exit_auto))
+        {
+            result = SB16_ERROR_DSP;
+            break;
+        }
+
+        // Block by block, the next one starts now; the DMA channel goes on
+        // to the other half of the buffer by itself
+        const uint8_t next[3] = { commands.start, (uint8_t) (length & 0xFF), (uint8_t) (length >> 8) };
+
+        if (!commands.auto_init && !dsp_write_all(next, sizeof(next)))
         {
             result = SB16_ERROR_DSP;
             break;

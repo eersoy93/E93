@@ -8,11 +8,11 @@
 #define AUDIO_LIBC_H
 
 // The AUDIODEVS command: lists the audio devices and their drivers, the
-// PC speaker and the Sound Blaster 16; /V shows the mixer of the latter too
+// PC speaker and the Sound Blaster; /V shows the mixer of the latter too
 void audio_devices_command(char * arguments);
 
 // The AUDIOTEST command: plays a test sound on each audio device that was
-// found, or on the one that the argument (SPEAKER or SB16) names, and
+// found, or on the one that the argument (SPEAKER, or SB or SB16) names, and
 // tells whether it worked
 void audio_test_command(char * arguments);
 
