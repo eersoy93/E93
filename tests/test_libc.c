@@ -15,6 +15,8 @@
 #include "../src/drivers/isa_decode.h"
 #include "../src/drivers/isapnp.h"
 #include "../src/drivers/pci_decode.h"
+#include "../src/drivers/sb16_decode.h"
+#include "../src/drivers/video_decode.h"
 #include "../src/fs/path.h"
 #include "../src/libc/line_edit.h"
 #include "../src/libc/shell_history.h"
@@ -3197,6 +3199,488 @@ static void test_ata_bad_data(void)
     test_ata_stop_after = 0;
 }
 
+// Video modes (video_decode.c)
+
+static void test_video_list(void)
+{
+    static struct video_mode_list list;
+    struct video_mode mode = {0};
+
+    video_list_clear(&list);
+    CHECK(list.count == 0);
+    CHECK(video_list_first(&list, VIDEO_DEVICE_SVGA) == 0);
+
+    mode.device = VIDEO_DEVICE_VGA;
+    CHECK(video_list_add(&list, &mode));
+    CHECK(video_list_add(&list, &mode));
+    mode.device = VIDEO_DEVICE_SVGA;
+    CHECK(video_list_add(&list, &mode));
+    CHECK(video_list_first(&list, VIDEO_DEVICE_VGA) == 0);
+    CHECK(video_list_first(&list, VIDEO_DEVICE_SVGA) == 2);
+    CHECK(video_list_first(&list, VIDEO_DEVICE_XGA) == 3);
+    CHECK(video_list_device_count(&list, VIDEO_DEVICE_VGA) == 2);
+    CHECK(video_list_device_count(&list, VIDEO_DEVICE_8514) == 0);
+
+    while (list.count < VIDEO_MODE_LIMIT)
+    {
+        CHECK(video_list_add(&list, &mode));
+    }
+
+    CHECK(!video_list_add(&list, &mode));
+    CHECK(list.count == VIDEO_MODE_LIMIT);
+}
+
+static void test_video_format(void)
+{
+    struct video_mode mode = {0};
+    char text[16];
+
+    mode.model = VIDEO_MODEL_TEXT;
+    mode.width = 80;
+    mode.height = 25;
+    video_format_resolution(&mode, text);
+    CHECK(same(text, "80x25 text"));
+    video_format_colors(&mode, text);
+    CHECK(same(text, "16 colors"));
+    mode.flags = VIDEO_FLAG_MONO;
+    video_format_colors(&mode, text);
+    CHECK(same(text, "monochrome"));
+
+    mode.model = VIDEO_MODEL_PACKED;
+    mode.flags = 0;
+    mode.width = 1280;
+    mode.height = 1024;
+    video_format_resolution(&mode, text);
+    CHECK(same(text, "1280x1024"));
+
+    static const struct { uint8_t bpp; uint8_t flags; const char * text; } colors[] = {
+        {1, 0, "2 colors"}, {4, 0, "16 colors"}, {8, 0, "256 colors"}, {8, VIDEO_FLAG_GRAY, "256 grays"},
+        {15, 0, "32K colors"}, {16, 0, "64K colors"}, {24, 0, "16M colors"}, {32, 0, "16M colors"},
+        {1, VIDEO_FLAG_MONO, "monochrome"}, {4, VIDEO_FLAG_GRAY, "16 grays"}
+    };
+
+    for (size_t i = 0; i < sizeof(colors) / sizeof(colors[0]); i++)
+    {
+        mode.bpp = colors[i].bpp;
+        mode.flags = colors[i].flags;
+        video_format_colors(&mode, text);
+        CHECK(same(text, colors[i].text));
+    }
+
+    mode.width = 640;
+    mode.height = 350;
+    video_set_console_size(&mode);
+    CHECK(mode.cols == 80 && mode.rows == 43 && mode.char_height == 8);
+    mode.width = 320;
+    mode.height = 200;
+    video_set_console_size(&mode);
+    CHECK(mode.cols == 40 && mode.rows == 25 && mode.char_height == 8);
+    mode.width = VIDEO_WIDTH_LIMIT;
+    mode.height = VIDEO_HEIGHT_LIMIT;
+    video_set_console_size(&mode);
+    CHECK(mode.cols == VIDEO_CONSOLE_COLS_LIMIT && mode.rows == VIDEO_CONSOLE_ROWS_LIMIT);
+}
+
+static void test_video_colors(void)
+{
+    CHECK(video_color_rgb(0x00) == 0x000000);
+    CHECK(video_color_rgb(0x01) == 0x0000AA);
+    CHECK(video_color_rgb(0x06) == 0xAA5500);   // Brown
+    CHECK(video_color_rgb(0x07) == 0xAAAAAA);
+    CHECK(video_color_rgb(0x08) == 0x555555);
+    CHECK(video_color_rgb(0x0E) == 0xFFFF55);
+    CHECK(video_color_rgb(0x0F) == 0xFFFFFF);
+
+    CHECK(video_color_gray(0x00) == 0);
+    CHECK(video_color_gray(0x0F) == 0xFF);
+
+    for (uint8_t color = 1; color < 16; color++)
+    {
+        CHECK(video_color_gray(color) >= 0x40);
+    }
+
+    CHECK(video_color_gray(0x01) < video_color_gray(0x02));  // Blue is darker than green
+    CHECK(video_color_gray(0x07) < video_color_gray(0x0F));
+
+    struct video_mode mode = {0};
+
+    mode.model = VIDEO_MODEL_PACKED;
+    mode.bpp = 8;
+    CHECK(video_color_value(0x0C, &mode) == 0x0C);
+
+    mode.bpp = 16;
+    mode.format = (struct video_pixel_format) {5, 11, 6, 5, 5, 0};
+    CHECK(video_color_value(0x0F, &mode) == 0xFFFF);
+    CHECK(video_color_value(0x04, &mode) == (0x15u << 11));     // 0xAA red in 5 bits
+    CHECK(video_color_value(0x06, &mode) == ((0x15u << 11) | (0x15u << 5)));
+
+    mode.bpp = 15;
+    mode.format = (struct video_pixel_format) {5, 10, 5, 5, 5, 0};
+    CHECK(video_color_value(0x0F, &mode) == 0x7FFF);
+
+    mode.bpp = 32;
+    mode.format = (struct video_pixel_format) {8, 16, 8, 8, 8, 0};
+    CHECK(video_color_value(0x06, &mode) == 0xAA5500);
+    mode.flags = VIDEO_FLAG_GRAY;
+    CHECK(video_color_value(0x0F, &mode) == 0xFFFFFF);
+    CHECK(video_color_value(0x00, &mode) == 0);
+    CHECK((video_color_value(0x02, &mode) & 0xFF) == ((video_color_value(0x02, &mode) >> 8) & 0xFF));
+
+    mode.flags = VIDEO_FLAG_MONO;
+    mode.bpp = 1;
+    CHECK(video_color_value(0x00, &mode) == 0);
+    CHECK(video_color_value(0x07, &mode) == 1);
+    mode.model = VIDEO_MODEL_PLANAR;
+    CHECK(video_color_value(0x0F, &mode) == 0x0F);
+
+    CHECK(video_mono_attribute(0x07) == 0x0F);
+    CHECK(video_mono_attribute(0x02) == 0x0F);
+    CHECK(video_mono_attribute(0x00) == 0x00);
+    CHECK(video_mono_attribute(0x4F) == 0x70);  // A colored background shows in reverse
+    CHECK(video_mono_attribute(0x87) == 0x0F);  // The blink bit is not a background
+
+    mode.model = VIDEO_MODEL_PLANAR;
+    mode.flags = VIDEO_FLAG_MONO;
+    CHECK(video_palette_style(&mode, FALSE) == VIDEO_PALETTE_MONO);
+    mode.model = VIDEO_MODEL_TEXT;
+    CHECK(video_palette_style(&mode, FALSE) == VIDEO_PALETTE_GRAY);
+    mode.flags = 0;
+    CHECK(video_palette_style(&mode, FALSE) == VIDEO_PALETTE_COLOR);
+    CHECK(video_palette_style(&mode, TRUE) == VIDEO_PALETTE_GRAY);
+    mode.flags = VIDEO_FLAG_GRAY;
+    CHECK(video_palette_style(&mode, FALSE) == VIDEO_PALETTE_GRAY);
+
+    CHECK(video_palette_rgb(0x00, VIDEO_PALETTE_MONO) == 0x000000);
+    CHECK(video_palette_rgb(0x01, VIDEO_PALETTE_MONO) == 0xFFFFFF);
+    CHECK(video_palette_rgb(0x06, VIDEO_PALETTE_COLOR) == 0xAA5500);
+    CHECK(video_palette_rgb(0x0F, VIDEO_PALETTE_GRAY) == 0xFFFFFF);
+}
+
+static void put16(uint8_t * bytes, uint32_t offset, uint16_t value)
+{
+    bytes[offset] = (uint8_t) value;
+    bytes[offset + 1] = (uint8_t) (value >> 8);
+}
+
+static void put32(uint8_t * bytes, uint32_t offset, uint32_t value)
+{
+    put16(bytes, offset, (uint16_t) value);
+    put16(bytes, offset + 2, (uint16_t) (value >> 16));
+}
+
+static void test_vbe_controller(void)
+{
+    uint8_t block[VBE_CONTROLLER_INFO_SIZE] = {0};
+    struct vbe_controller controller;
+    char text[48];
+
+    CHECK(vbe_far_to_linear(0xC0001234) == 0xC1234);
+    CHECK(vbe_far_to_linear(0x00A00010) == 0xA10);
+
+    CHECK(!vbe_decode_controller(block, &controller));
+
+    block[0] = 'V';
+    block[1] = 'E';
+    block[2] = 'S';
+    block[3] = 'A';
+    put16(block, 4, 0x0102);
+    put32(block, 6, 0xC0000040);
+    put32(block, 10, 0x00000001);
+    put32(block, 14, 0x00A00100);
+    put16(block, 18, 16);           // 1 MB
+    put32(block, 22, 0xC0000080);   // Not read before VBE 2.0
+    CHECK(vbe_decode_controller(block, &controller));
+    CHECK(controller.version == 0x0102);
+    CHECK(controller.oem_string == 0xC0040);
+    CHECK(controller.capabilities == 1);
+    CHECK(controller.mode_list == 0xB00);
+    CHECK(controller.memory_kb == 1024);
+    CHECK(controller.vendor_name == 0);
+
+    put16(block, 4, 0x0300);
+    put32(block, 26, 0xC0000090);
+    put32(block, 30, 0xC00000A0);
+    CHECK(vbe_decode_controller(block, &controller));
+    CHECK(controller.vendor_name == 0xC0080);
+    CHECK(controller.product_name == 0xC0090);
+    CHECK(controller.product_revision == 0xC00A0);
+
+    vbe_format_version(0x0300, text);
+    CHECK(same(text, "3.0"));
+    vbe_format_version(0x0102, text);
+    CHECK(same(text, "1.2"));
+    vbe_format_version(0x0200, text);
+    CHECK(same(text, "2.0"));
+
+    const uint8_t oem[] = "  SeaBIOS VBE(C) 2011  \0garbage";
+    vbe_copy_string(oem, sizeof(oem), text, sizeof(text));
+    CHECK(same(text, "SeaBIOS VBE(C) 2011"));
+
+    const uint8_t odd[] = {'A', 0x01, 'B', 0xFF, 'C'};
+    vbe_copy_string(odd, sizeof(odd), text, sizeof(text));
+    CHECK(same(text, "A?B?C"));
+    vbe_copy_string(odd, 2, text, sizeof(text));
+    CHECK(same(text, "A?"));
+    vbe_copy_string(odd, sizeof(odd), text, 3);
+    CHECK(same(text, "A?"));
+}
+
+// A mode information block: attributes, size, bits per pixel, memory model
+static void make_mode_info(uint8_t * info, uint16_t attributes, uint16_t width, uint16_t height, uint8_t bpp,
+                           uint8_t model)
+{
+    for (int i = 0; i < VBE_MODE_INFO_SIZE; i++)
+    {
+        info[i] = 0;
+    }
+
+    put16(info, 0, attributes);
+    info[2] = 0x07;                 // Window A exists, readable, writable
+    put16(info, 6, 64);             // 64 KB window
+    put16(info, 8, 0xA000);
+    // Planar modes give the bytes of a line of one plane
+    put16(info, 16, (uint16_t) ((model == 3) ? width / 8 : (width * (bpp == 15 ? 16 : bpp) + 7) / 8));
+    put16(info, 18, width);
+    put16(info, 20, height);
+    info[23] = 16;
+    info[24] = (model == 3) ? bpp : 1;
+    info[25] = (bpp == 15) ? 16 : bpp;
+    info[27] = model;
+    put32(info, 40, 0xFD000000);
+}
+
+static void test_vbe_decode_mode(void)
+{
+    uint8_t info[VBE_MODE_INFO_SIZE];
+    struct video_mode mode;
+
+    // 640x480, 256 colors, linear framebuffer
+    make_mode_info(info, 0x9B, 640, 480, 8, 4);
+    CHECK(vbe_decode_mode(info, 0x101, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.device == VIDEO_DEVICE_SVGA && mode.model == VIDEO_MODEL_PACKED && mode.id == 0x101);
+    CHECK(mode.flags == VIDEO_FLAG_LINEAR && mode.bpp == 8);
+    CHECK(mode.address == 0xFD000000 && mode.pitch == 640);
+    CHECK(mode.cols == 80 && mode.rows == 30 && mode.char_height == 16);
+
+    // VBE 3.0 linear pitch is used when it is given
+    put16(info, 50, 1024);
+    CHECK(vbe_decode_mode(info, 0x101, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.pitch == 1024);
+    CHECK(vbe_decode_mode(info, 0x101, 0x0200, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.pitch == 640);
+
+    // Without VBE 2.0 there is no linear framebuffer
+    CHECK(vbe_decode_mode(info, 0x101, 0x0102, &mode) == VBE_MODE_NO_ACCESS);
+
+    // Not supported by the hardware
+    make_mode_info(info, 0x9A, 640, 480, 8, 4);
+    CHECK(vbe_decode_mode(info, 0x101, 0x0300, &mode) == VBE_MODE_UNSUPPORTED);
+
+    // 64K colors: 5:6:5; 32K colors: 16 bits with 5 green bits
+    make_mode_info(info, 0x9B, 800, 600, 16, 6);
+    info[31] = 5; info[32] = 11; info[33] = 6; info[34] = 5; info[35] = 5; info[36] = 0;
+    CHECK(vbe_decode_mode(info, 0x114, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.bpp == 16 && mode.format.green_size == 6 && mode.format.red_position == 11);
+    info[31] = 5; info[32] = 10; info[33] = 5; info[34] = 5;
+    CHECK(vbe_decode_mode(info, 0x113, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.bpp == 15 && mode.format.red_position == 10);
+
+    // VBE 3.0 linear masks win; missing masks get the usual layout
+    make_mode_info(info, 0x9B, 1024, 768, 32, 6);
+    info[54] = 8; info[55] = 0; info[56] = 8; info[57] = 8; info[58] = 8; info[59] = 16;
+    CHECK(vbe_decode_mode(info, 0x144, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.format.red_position == 0 && mode.format.blue_position == 16);
+    info[54] = 0;
+    CHECK(vbe_decode_mode(info, 0x144, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.format.red_size == 8 && mode.format.red_position == 16 && mode.format.blue_position == 0);
+    CHECK(mode.cols == 128 && mode.rows == 48);
+
+    // 24 bits: 3 bytes per pixel
+    make_mode_info(info, 0x9B, 640, 480, 24, 6);
+    CHECK(vbe_decode_mode(info, 0x112, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.bpp == 24 && mode.pitch == 1920);
+    put16(info, 16, 1000);  // A pitch too short for the width
+    CHECK(vbe_decode_mode(info, 0x112, 0x0300, &mode) == VBE_MODE_FORMAT);
+
+    // Too small and too large for the console
+    make_mode_info(info, 0x9B, 1600, 1200, 8, 4);
+    CHECK(vbe_decode_mode(info, 0x11C, 0x0300, &mode) == VBE_MODE_TOO_LARGE);
+    make_mode_info(info, 0x9B, 1280, 1024, 8, 4);
+    CHECK(vbe_decode_mode(info, 0x107, 0x0300, &mode) == VBE_MODE_USABLE);
+    make_mode_info(info, 0x9B, 160, 100, 8, 4);
+    CHECK(vbe_decode_mode(info, 0x150, 0x0300, &mode) == VBE_MODE_TOO_SMALL);
+
+    // 16 color planar modes whose planes fit in the 64 KB window
+    make_mode_info(info, 0x1B, 800, 600, 4, 3);
+    CHECK(vbe_decode_mode(info, 0x102, 0x0102, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.model == VIDEO_MODEL_PLANAR && mode.address == 0xA0000 && mode.pitch == 100);
+    CHECK(mode.cols == 100 && mode.rows == 37 && !(mode.flags & VIDEO_FLAG_LINEAR));
+    make_mode_info(info, 0x1B, 1024, 768, 4, 3);
+    CHECK(vbe_decode_mode(info, 0x104, 0x0300, &mode) == VBE_MODE_NO_ACCESS);
+    make_mode_info(info, 0x3B, 800, 600, 4, 3);   // Not VGA compatible
+    CHECK(vbe_decode_mode(info, 0x102, 0x0300, &mode) == VBE_MODE_NO_ACCESS);
+    make_mode_info(info, 0x1B, 800, 600, 4, 3);
+    info[2] = 0x03;                                // Window A cannot be written
+    CHECK(vbe_decode_mode(info, 0x102, 0x0300, &mode) == VBE_MODE_NO_ACCESS);
+
+    // A monochrome planar mode, and 1 bit packed pixels
+    make_mode_info(info, 0x13, 640, 480, 1, 3);
+    CHECK(vbe_decode_mode(info, 0x170, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.model == VIDEO_MODEL_PLANAR && (mode.flags & VIDEO_FLAG_MONO));
+    make_mode_info(info, 0x9B, 640, 480, 1, 4);
+    CHECK(vbe_decode_mode(info, 0x171, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.model == VIDEO_MODEL_PACKED && mode.bpp == 1 && (mode.flags & VIDEO_FLAG_MONO));
+    CHECK(mode.pitch == 80);
+
+    // YUV and CGA graphics are not drawn
+    make_mode_info(info, 0x9B, 640, 480, 16, 7);
+    CHECK(vbe_decode_mode(info, 0x180, 0x0300, &mode) == VBE_MODE_FORMAT);
+    make_mode_info(info, 0x9B, 640, 200, 1, 1);
+    CHECK(vbe_decode_mode(info, 0x181, 0x0300, &mode) == VBE_MODE_FORMAT);
+
+    // 132x25 text
+    make_mode_info(info, 0x0F, 132, 25, 4, 0);
+    put16(info, 8, 0xB800);
+    CHECK(vbe_decode_mode(info, 0x109, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.model == VIDEO_MODEL_TEXT && mode.cols == 132 && mode.rows == 25 && mode.bpp == 0);
+    CHECK(mode.address == 0xB8000 && mode.pitch == 264 && mode.char_height == 16 && mode.flags == 0);
+    make_mode_info(info, 0x07, 132, 43, 4, 0);
+    put16(info, 8, 0xB000);
+    CHECK(vbe_decode_mode(info, 0x10A, 0x0300, &mode) == VBE_MODE_USABLE);
+    CHECK(mode.flags == VIDEO_FLAG_MONO && mode.address == 0xB0000);
+    make_mode_info(info, 0x0F, 200, 60, 4, 0);
+    put16(info, 8, 0xB800);
+    CHECK(vbe_decode_mode(info, 0x10B, 0x0300, &mode) == VBE_MODE_TOO_LARGE);
+
+    // VBE 1.0 without the optional information
+    make_mode_info(info, 0x19, 640, 480, 4, 3);
+    CHECK(vbe_decode_mode(info, 0x102, 0x0100, &mode) == VBE_MODE_UNSUPPORTED);
+}
+
+static void test_vbe_insert_mode(void)
+{
+    struct video_mode modes[4];
+    struct video_mode mode = {0};
+    uint16_t count = 0;
+
+    mode.model = VIDEO_MODEL_PACKED;
+    mode.width = 800;
+    mode.height = 600;
+    mode.bpp = 8;
+    mode.id = 1;
+    CHECK(vbe_insert_mode(modes, &count, 4, &mode));
+    mode.width = 640;
+    mode.height = 480;
+    mode.id = 2;
+    CHECK(vbe_insert_mode(modes, &count, 4, &mode));
+    mode.bpp = 32;
+    mode.id = 3;
+    CHECK(vbe_insert_mode(modes, &count, 4, &mode));
+    CHECK(count == 3);
+    CHECK(modes[0].id == 2 && modes[1].id == 3 && modes[2].id == 1);
+
+    // The same mode again is left out
+    mode.id = 4;
+    CHECK(!vbe_insert_mode(modes, &count, 4, &mode));
+    CHECK(count == 3);
+
+    // Text modes come first
+    mode.model = VIDEO_MODEL_TEXT;
+    mode.width = 132;
+    mode.height = 25;
+    mode.bpp = 0;
+    mode.id = 5;
+    CHECK(vbe_insert_mode(modes, &count, 4, &mode));
+    CHECK(count == 4 && modes[0].id == 5 && modes[3].id == 1);
+
+    // Full: a mode that sorts last is left out, another drops the last
+    mode.model = VIDEO_MODEL_PACKED;
+    mode.width = 1024;
+    mode.height = 768;
+    mode.bpp = 8;
+    mode.id = 6;
+    CHECK(!vbe_insert_mode(modes, &count, 4, &mode));
+    mode.width = 320;
+    mode.height = 200;
+    mode.id = 7;
+    CHECK(vbe_insert_mode(modes, &count, 4, &mode));
+    CHECK(count == 4);
+    CHECK(modes[0].id == 5 && modes[1].id == 7 && modes[2].id == 2 && modes[3].id == 3);
+}
+
+static void test_ibm8514_decode(void)
+{
+    struct ibm8514_info info;
+    struct video_mode modes[2];
+
+    // 8514 color monitor, 1 MB
+    ibm8514_decode_status(0x00A0, &info);
+    CHECK(info.monitor_id == 2 && info.eight_planes && !info.mono && info.high_resolution);
+    CHECK(same(ibm8514_monitor_name(info.monitor_id), "IBM 8514"));
+    CHECK(ibm8514_build_modes(&info, modes) == 2);
+    CHECK(modes[0].width == 640 && modes[0].height == 480 && modes[0].bpp == 8);
+    CHECK(modes[0].model == VIDEO_MODEL_ENGINE && modes[0].device == VIDEO_DEVICE_8514);
+    CHECK(modes[0].cols == 80 && modes[0].rows == 30 && modes[0].flags == 0);
+    CHECK(modes[1].width == 1024 && modes[1].id == IBM8514_MODE_1024x768);
+    CHECK(modes[1].flags == VIDEO_FLAG_INTERLACED && modes[1].rows == 48);
+
+    // 8503 monochrome monitor, 512 KB: 640x480 in 16 grays only
+    ibm8514_decode_status(0x0050, &info);
+    CHECK(info.monitor_id == 5 && !info.eight_planes && info.mono && !info.high_resolution);
+    CHECK(ibm8514_build_modes(&info, modes) == 1);
+    CHECK(modes[0].bpp == 4 && modes[0].flags == VIDEO_FLAG_GRAY);
+
+    // 8507 monochrome, 1024x768
+    ibm8514_decode_status(0x0010, &info);
+    CHECK(info.mono && info.high_resolution);
+    CHECK(ibm8514_build_modes(&info, modes) == 2);
+    CHECK(modes[1].flags == (VIDEO_FLAG_GRAY | VIDEO_FLAG_INTERLACED));
+
+    // 8512/8513 color, no monitor
+    ibm8514_decode_status(0x0060, &info);
+    CHECK(!info.mono && !info.high_resolution);
+    CHECK(same(ibm8514_monitor_name(7), "none"));
+    CHECK(same(ibm8514_monitor_name(0), "unknown"));
+}
+
+static void test_xga_decode(void)
+{
+    struct xga_info info;
+    struct video_mode modes[XGA_MODE_LIMIT];
+
+    CHECK(!xga_decode_pos(0x8FD7, 0x01, &info));
+    CHECK(!xga_decode_pos(0x8FDB, 0x0C, &info));      // Not enabled
+    CHECK(xga_decode_pos(0x8FDB, 0x0D, &info));       // Instance 6
+    CHECK(info.instance == 6 && info.io_base == 0x2160 && info.adapter_id == 0x8FDB);
+
+    // 512 KB and an 8515: no 1024x768 with 256 colors
+    xga_decode_display(0xFB, 0x01, &info);
+    CHECK(info.monitor_id == 0x0B && info.memory_kb == 512 && !info.mono && info.high_resolution);
+    CHECK(same(xga_monitor_name(info.monitor_id), "IBM 8515"));
+    CHECK(xga_build_modes(&info, modes) == 5);
+    CHECK(modes[0].width == 640 && modes[0].bpp == 1 && modes[0].pitch == 80);
+    CHECK(modes[0].flags == (VIDEO_FLAG_BANKED | VIDEO_FLAG_LSB_FIRST | VIDEO_FLAG_MONO));
+    CHECK(modes[1].bpp == 4 && modes[1].flags == (VIDEO_FLAG_BANKED | VIDEO_FLAG_LSB_FIRST));
+    CHECK(modes[2].bpp == 8 && modes[2].flags == VIDEO_FLAG_BANKED && modes[2].pitch == 640);
+    CHECK(modes[3].width == 1024 && modes[3].bpp == 1 && (modes[3].flags & VIDEO_FLAG_INTERLACED));
+    CHECK(modes[4].width == 1024 && modes[4].bpp == 4 && modes[4].id == 4);
+    CHECK(modes[2].address == 0xA0000 && modes[2].model == VIDEO_MODEL_PACKED && modes[2].device == VIDEO_DEVICE_XGA);
+
+    // 1 MB: all 6 modes
+    xga_decode_display(0x0A, 0x02, &info);
+    CHECK(info.memory_kb == 1024);
+    CHECK(xga_build_modes(&info, modes) == 6);
+    CHECK(modes[5].width == 1024 && modes[5].bpp == 8);
+
+    // An 8503: 640x480 only, in grays
+    xga_decode_display(0x0D, 0x02, &info);
+    CHECK(info.mono && !info.high_resolution);
+    CHECK(xga_build_modes(&info, modes) == 3);
+    CHECK(modes[1].flags & VIDEO_FLAG_GRAY);
+    CHECK(!(modes[0].flags & VIDEO_FLAG_GRAY) && (modes[0].flags & VIDEO_FLAG_MONO));
+    CHECK(same(xga_monitor_name(0x0F), "none"));
+}
+
 static void test_isa_dma(void)
 {
     CHECK(isa_dma_buffer_ok(0x10000, 0x10000));
@@ -3235,6 +3719,239 @@ static void test_isa_dma(void)
               isa_dma_buffer_ok(address + offset, 0x4800);
     }
     CHECK(all);
+
+    // The 16-bit channels: even addresses and sizes, 128 KB pages
+    CHECK(isa_dma16_buffer_ok(0x20000, 0x20000));
+    CHECK(!isa_dma16_buffer_ok(0x20000, 0x20002));
+    CHECK(isa_dma16_buffer_ok(0xFFFE, 4));
+    CHECK(!isa_dma16_buffer_ok(0x1FFFE, 4));
+    CHECK(!isa_dma16_buffer_ok(0x10001, 2));
+    CHECK(!isa_dma16_buffer_ok(0x10000, 3));
+    CHECK(!isa_dma16_buffer_ok(0x10000, 0));
+    CHECK(isa_dma16_buffer_ok(0xFFFFFE, 2));
+    CHECK(!isa_dma16_buffer_ok(0x1000000, 2));
+    CHECK(!isa_dma16_buffer_ok(0xFFFFFFFE, 2));
+
+    // A Sound Blaster 16 buffer of 8 KB in an area of 16 KB at an even
+    // address suits a 16-bit channel too
+    all = 1;
+
+    for (uint32_t address = 0x100000; address < 0x140000; address += 0x22)
+    {
+        uint32_t offset = isa_dma_place(address, 0x4000, 0x2000);
+
+        all = all && offset != ISA_DMA_NO_PLACE && isa_dma16_buffer_ok(address + offset, 0x2000);
+    }
+    CHECK(all);
+}
+
+static void test_sb16_mixer(void)
+{
+    CHECK(sb16_decode_irq(0x01) == 2);
+    CHECK(sb16_decode_irq(0x02) == 5);
+    CHECK(sb16_decode_irq(0x04) == 7);
+    CHECK(sb16_decode_irq(0x08) == 10);
+    CHECK(sb16_decode_irq(0x06) == 5);
+    CHECK(sb16_decode_irq(0x00) == SB16_NONE);
+    CHECK(sb16_decode_irq(0xF0) == SB16_NONE);
+
+    CHECK(sb16_decode_dma8(0x01) == 0);
+    CHECK(sb16_decode_dma8(0x22) == 1);
+    CHECK(sb16_decode_dma8(0x08) == 3);
+    CHECK(sb16_decode_dma8(0x04) == SB16_NONE);
+    CHECK(sb16_decode_dma8(0xE0) == SB16_NONE);
+    CHECK(sb16_decode_dma16(0x22) == 5);
+    CHECK(sb16_decode_dma16(0x40) == 6);
+    CHECK(sb16_decode_dma16(0xC0) == 6);
+    CHECK(sb16_decode_dma16(0x80) == 7);
+    CHECK(sb16_decode_dma16(0x10) == SB16_NONE);
+    CHECK(sb16_decode_dma16(0x0B) == SB16_NONE);
+
+    CHECK(sb16_irq_line(2) == 9);
+    CHECK(sb16_irq_line(5) == 5);
+    CHECK(sb16_irq_line(10) == 10);
+
+    // 5-bit volumes in bits 7-3, 4-bit and 2-bit ones
+    CHECK(sb16_volume_percent(0xF8, 5) == 100);
+    CHECK(sb16_volume_percent(0xFF, 5) == 100);
+    CHECK(sb16_volume_percent(0x00, 5) == 0);
+    CHECK(sb16_volume_percent(0xC0, 5) == 77);
+    CHECK(sb16_volume_percent(0x20, 5) == 13);
+    CHECK(sb16_volume_percent(0x80, 4) == 53);
+    CHECK(sb16_volume_percent(0xC0, 2) == 100);
+    CHECK(sb16_volume_percent(0x40, 2) == 33);
+    CHECK(sb16_volume_percent(0xFF, 0) == 0);
+    CHECK(sb16_volume_percent(0xFF, 9) == 0);
+
+    CHECK(same(sb16_error_text(SB16_ERROR_NO_INTERRUPT), "no interrupt from the Sound Blaster 16"));
+    CHECK(same(sb16_error_text(SB16_OK), "OK"));
+    CHECK(same(sb16_error_text(99), "unknown error"));
+}
+
+static void test_sb16_transfers(void)
+{
+    struct sb16_commands commands;
+
+    CHECK(sb16_output_commands(8, TRUE, &commands));
+    CHECK(commands.start == 0xC6 && commands.mode == 0x00 && commands.exit_auto == 0xDA && commands.pause == 0xD0);
+    CHECK(commands.ack_offset == 0x0E && commands.status_bit == SB16_STATUS_8BIT);
+    CHECK(sb16_output_commands(16, TRUE, &commands));
+    CHECK(commands.start == 0xB6 && commands.mode == 0x10 && commands.exit_auto == 0xD9 && commands.pause == 0xD5);
+    CHECK(commands.ack_offset == 0x0F && commands.status_bit == SB16_STATUS_16BIT);
+    CHECK(sb16_output_commands(8, FALSE, &commands) && commands.start == 0xC2);
+    CHECK(sb16_output_commands(16, FALSE, &commands) && commands.start == 0xB2);
+    CHECK(!sb16_output_commands(12, TRUE, &commands));
+
+    CHECK(sb16_format_ok(8, 22050));
+    CHECK(sb16_format_ok(16, 44100));
+    CHECK(sb16_format_ok(16, 5000));
+    CHECK(!sb16_format_ok(8, 4999));
+    CHECK(!sb16_format_ok(8, 44101));
+    CHECK(!sb16_format_ok(12, 22050));
+
+    CHECK(sb16_block_samples(8192, 8) == 4096);
+    CHECK(sb16_block_samples(8192, 16) == 2048);
+    CHECK(sb16_block_samples(8192, 12) == 0);
+    CHECK(sb16_block_count(22050, 4096) == 6);
+    CHECK(sb16_block_count(22050, 2048) == 11);
+    CHECK(sb16_block_count(4096, 4096) == 1);
+    CHECK(sb16_block_count(4097, 4096) == 2);
+    CHECK(sb16_block_count(0, 4096) == 0);
+    CHECK(sb16_block_count(5, 0) == 0);
+
+    CHECK(sb16_block_ms(4096, 22050) == 186);
+    CHECK(sb16_block_ms(2048, 22050) == 93);
+    CHECK(sb16_block_ms(22050, 22050) == 1000);
+    CHECK(sb16_block_ms(4000000000u, 44100) == 90702948);
+    CHECK(sb16_block_ms(100, 0) == 0);
+    CHECK(sb16_samples_for_ms(22050, 1000) == 22050);
+    CHECK(sb16_samples_for_ms(22050, 1) == 23);
+    CHECK(sb16_samples_for_ms(8000, 125) == 1000);
+    CHECK(sb16_samples_for_ms(44100, 10000) == 441000);
+    CHECK(sb16_samples_for_ms(44100, 0) == 0);
+}
+
+// The rises of 16-bit samples through zero, or of 8-bit ones through 80h
+static uint32_t sb16_rises(const uint8_t * buffer, uint32_t samples, uint8_t bits)
+{
+    uint32_t rises = 0;
+    int32_t before = 0;
+
+    for (uint32_t i = 0; i < samples; i++)
+    {
+        int32_t value = (bits == 8) ? (int32_t) buffer[i] - 128
+                                    : (int16_t) (uint16_t) (buffer[2 * i] | (buffer[2 * i + 1] << 8));
+
+        if (i > 0 && before <= 0 && value > 0)
+        {
+            rises++;
+        }
+
+        before = value;
+    }
+
+    return rises;
+}
+
+static void test_sb16_tone(void)
+{
+    // The quarters of a turn, and between two steps of the table
+    CHECK(sb16_sine(0) == 0);
+    CHECK(sb16_sine(0x40000000) == 32767);
+    CHECK(sb16_sine(0x80000000) == 0);
+    CHECK(sb16_sine(0xC0000000) == -32767);
+    CHECK(sb16_sine(0x20000000) == 23170);
+    CHECK(sb16_sine(0x00800000) == 402);
+
+    // Rises in the first quarter, falls in the second as it rose (but for
+    // the rounding of the interpolation), the second half is the first
+    // one below zero
+    int good = 1;
+
+    for (uint32_t phase = 0; phase < 0x40000000; phase += 0x00100000)
+    {
+        good = good && sb16_sine(phase + 0x00100000) >= sb16_sine(phase) &&
+               sb16_sine(0x80000000 - phase) - sb16_sine(phase) >= -1 &&
+               sb16_sine(0x80000000 - phase) - sb16_sine(phase) <= 1 &&
+               sb16_sine(phase + 0x80000000) == -sb16_sine(phase);
+    }
+    CHECK(good);
+
+    // The phase step is frequency * 2^32 / rate, rounded down
+    struct sb16_tone tone;
+    static const uint32_t frequencies[5] = { 1, 440, 880, 11024, 22049 };
+
+    good = 1;
+
+    for (int i = 0; i < 5; i++)
+    {
+        sb16_tone_start(&tone, frequencies[i], 22050, 16384);
+        good = good && tone.step == (uint32_t) (((uint64_t) frequencies[i] << 32) / 22050) && tone.phase == 0;
+    }
+    CHECK(good);
+    sb16_tone_start(&tone, 22050, 22050, 16384);
+    CHECK(tone.step == 0);
+    sb16_tone_start(&tone, 0, 22050, 16384);
+    CHECK(tone.step == 0);
+    sb16_tone_start(&tone, 440, 22050, 40000);
+    CHECK(tone.amplitude == 32767);
+
+    // A second of 440 Hz in 8-bit samples, of 880 Hz in 16-bit ones
+    static uint8_t samples[2 * 22050 + 2];
+    uint8_t lowest = 0xFF;
+    uint8_t highest = 0;
+
+    sb16_tone_start(&tone, 440, 22050, 16384);
+    sb16_tone_fill(&tone, samples, 22050, 8);
+
+    for (uint32_t i = 0; i < 22050; i++)
+    {
+        lowest = (samples[i] < lowest) ? samples[i] : lowest;
+        highest = (samples[i] > highest) ? samples[i] : highest;
+    }
+    CHECK(samples[0] == 0x80);
+    CHECK(lowest >= 0x40 && lowest <= 0x41 && highest >= 0xBE && highest <= 0xC0);
+    CHECK(sb16_rises(samples, 22050, 8) >= 439 && sb16_rises(samples, 22050, 8) <= 440);
+
+    samples[2 * 22050] = 0x5A;
+    sb16_tone_start(&tone, 880, 22050, 16384);
+    sb16_tone_fill(&tone, samples, 22050, 16);
+    CHECK(sb16_rises(samples, 22050, 16) >= 879 && sb16_rises(samples, 22050, 16) <= 880);
+    CHECK(samples[2 * 22050] == 0x5A);
+
+    int16_t peak = 0;
+
+    for (uint32_t i = 0; i < 22050; i++)
+    {
+        int16_t value = (int16_t) (uint16_t) (samples[2 * i] | (samples[2 * i + 1] << 8));
+
+        peak = (value > peak) ? value : peak;
+    }
+    CHECK(peak > 16300 && peak <= 16384);
+
+    // Block by block, the tone goes on where it was
+    static uint8_t whole[400];
+    static uint8_t parts[400];
+
+    sb16_tone_start(&tone, 1000, 22050, 30000);
+    sb16_tone_fill(&tone, whole, 200, 16);
+    sb16_tone_start(&tone, 1000, 22050, 30000);
+    sb16_tone_fill(&tone, parts, 77, 16);
+    sb16_tone_fill(&tone, parts + 2 * 77, 123, 16);
+    good = 1;
+
+    for (int i = 0; i < 400; i++)
+    {
+        good = good && whole[i] == parts[i];
+    }
+    CHECK(good);
+
+    // Silence
+    parts[10] = 0x5A;
+    sb16_silence_fill(parts, 10, 8);
+    CHECK(parts[0] == 0x80 && parts[9] == 0x80 && parts[10] == 0x5A);
+    sb16_silence_fill(parts, 5, 16);
+    CHECK(parts[0] == 0 && parts[9] == 0 && parts[10] == 0x5A);
 }
 
 static void test_floppy_types(void)
@@ -3597,6 +4314,9 @@ int main(void)
     test_isa_ranges();
     test_isa_decode();
     test_isa_dma();
+    test_sb16_mixer();
+    test_sb16_transfers();
+    test_sb16_tone();
     test_floppy_types();
     test_floppy_chs();
     test_floppy_split();
@@ -3627,6 +4347,14 @@ int main(void)
     test_ata_atapi();
     test_ata_compact_flash();
     test_ata_bad_data();
+    test_video_list();
+    test_video_format();
+    test_video_colors();
+    test_vbe_controller();
+    test_vbe_decode_mode();
+    test_vbe_insert_mode();
+    test_ibm8514_decode();
+    test_xga_decode();
 
     printf("%d checks, %d failures\n", checks, failures);
 

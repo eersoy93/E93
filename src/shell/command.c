@@ -6,9 +6,11 @@
 
 #include "command.h"
 
+#include "../libc/audio_libc.h"
 #include "../libc/cpu_libc.h"
 #include "../libc/ending.h"
 #include "../libc/file_libc.h"
+#include "../libc/file_ops_libc.h"
 #include "../libc/io.h"
 #include "../libc/ide_libc.h"
 #include "../libc/isa_libc.h"
@@ -17,7 +19,7 @@
 #include "../libc/pci_libc.h"
 #include "../libc/sound.h"
 #include "../libc/string.h"
-#include "../libc/vga_libc.h"
+#include "../libc/vidmode_libc.h"
 #include "shell_main.h"
 #include "paging.h"
 #include "version.h"
@@ -26,6 +28,21 @@
 // command, add an entry here; give it function if it takes no arguments,
 // or arguments_function if it does.
 static struct command commands[] = {
+    {
+        .name = "AUDIODEVS",
+        .description = "Lists the audio devices and their drivers.",
+        .usage = "AUDIODEVS [/V]",
+        .arguments_help = "/V: Also shows the DMA buffer, the interrupts and the mixer volumes.",
+        .arguments_function = &audio_devices_command
+    },
+    {
+        .name = "AUDIOTEST",
+        .description = "Plays a test sound on the audio devices.",
+        .usage = "AUDIOTEST [device]",
+        .arguments_help = "device: SPEAKER for the PC speaker or SB16 for the Sound Blaster 16.\n"
+                          "Without it, AUDIOTEST tests every audio device that was found.",
+        .arguments_function = &audio_test_command
+    },
     {
         .name = "BEEP",
         .description = "Beeps from the PC speaker.",
@@ -47,6 +64,31 @@ static struct command commands[] = {
         .description = "Clears the screen.",
         .usage = "CLS",
         .function = &cls
+    },
+    {
+        .name = "COPY",
+        .description = "Copies files.",
+        .usage = "COPY [/Y] <source> [destination]",
+        .arguments_help = "source: The file to copy; * and ? in its name choose more files.\n"
+                          "destination: A directory (the current one without it), or a new name.\n"
+                          "/Y: Replaces files without asking.",
+        .arguments_function = &copy_command
+    },
+    {
+        .name = "DEL",
+        .description = "Deletes files.",
+        .usage = "DEL <file>",
+        .arguments_help = "file: The file to delete; * and ? in its name choose more files.\n"
+                          "A directory, or *.*, deletes all files in it after asking.",
+        .arguments_function = &delete_command
+    },
+    {
+        .name = "DELETE",
+        .description = "Deletes files (same as DEL).",
+        .usage = "DELETE <file>",
+        .arguments_help = "file: The file to delete; * and ? in its name choose more files.\n"
+                          "A directory, or *.*, deletes all files in it after asking.",
+        .arguments_function = &delete_command_long
     },
     {
         .name = "DIR",
@@ -116,6 +158,24 @@ static struct command commands[] = {
         .arguments_function = &make_directory
     },
     {
+        .name = "MOVE",
+        .description = "Moves or renames files and directories.",
+        .usage = "MOVE [/Y] <source> <destination>",
+        .arguments_help = "source: The file or directory to move; * and ? in its name choose files.\n"
+                          "destination: A directory to move it into, or a new name.\n"
+                          "Only files can be moved to another drive.\n"
+                          "/Y: Replaces files without asking.",
+        .arguments_function = &move_command
+    },
+    {
+        .name = "NEWFILE",
+        .description = "Makes a new file.",
+        .usage = "NEWFILE <file> [text]",
+        .arguments_help = "file: The new file; it must not exist.\n"
+                          "text: A line to put in the file. Without it, the file is empty.",
+        .arguments_function = &new_file_command
+    },
+    {
         .name = "PAGE",
         .description = "Requests a kernel allocation.",
         .usage = "PAGE",
@@ -170,11 +230,12 @@ static struct command commands[] = {
         .arguments_function = &version_command
     },
     {
-        .name = "VGAMODE",
-        .description = "Lists or sets the VGA modes.",
-        .usage = "VGAMODE [number]",
-        .arguments_help = "number: The VGA mode to set. Without it, VGAMODE lists the VGA modes.",
-        .arguments_function = &vga_mode_command
+        .name = "VIDMODE",
+        .description = "Lists or sets the video modes.",
+        .usage = "VIDMODE [number | device]",
+        .arguments_help = "number: The video mode to set. Without arguments, VIDMODE lists all modes.\n"
+                          "device: VGA, SVGA, 8514 or XGA lists the modes of that device only.",
+        .arguments_function = &video_mode_command
     }
 };
 

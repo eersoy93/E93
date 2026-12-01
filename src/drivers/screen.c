@@ -6,6 +6,7 @@
 
 #include "screen.h"
 
+#include "display.h"
 #include "font.h"
 #include "vga.h"
 #include "../cpu/drvutils.h"
@@ -14,18 +15,22 @@
 
 #include <stdint.h>
 
-#define CELL_COUNT_LIMIT (VGA_CONSOLE_COLS_LIMIT * VGA_CONSOLE_ROWS_LIMIT)
+#define CELL_COUNT_LIMIT (VIDEO_CONSOLE_COLS_LIMIT * VIDEO_CONSOLE_ROWS_LIMIT)
 
-struct cell {
-    uint32_t character;  // Unicode code point
-    uint8_t attribute;   // Colors, as in text modes
-};
+// A cell is the Unicode code point (bits 0-23) and the attribute (bits
+// 24-31): the colors, as in text modes
+typedef uint32_t cell_type;
 
-// The characters of the console, row by row. Text modes show them at
-// 0xB8000 with code page 437; graphics modes draw them with the Unicode
-// font. They are also used to keep the text when the mode changes.
-static struct cell cells[CELL_COUNT_LIMIT];
-static struct cell cells_copy[CELL_COUNT_LIMIT];
+#define CELL(character, attribute) (((uint32_t) (attribute) << 24) | ((character) & 0xFFFFFF))
+#define CELL_CHARACTER(cell) ((cell) & 0xFFFFFF)
+#define CELL_ATTRIBUTE(cell) ((uint8_t) ((cell) >> 24))
+#define BLANK_CELL CELL(' ', CLRSCR_COLOR)
+
+// The characters of the console, row by row. Text modes show them in the
+// text memory with code page 437; graphics modes draw them with the
+// Unicode font. They are also used to keep the text when the mode changes.
+static cell_type cells[CELL_COUNT_LIMIT];
+static cell_type cells_copy[CELL_COUNT_LIMIT];
 
 // The printed text is UTF-8; a character may come in more than one call
 static struct utf8_decoder decoder;
@@ -34,7 +39,6 @@ static int screen_cols = BOOT_COLS;
 static int screen_rows = BOOT_ROWS;
 static uint8_t screen_text_mode = 1;
 static uint8_t screen_char_height = 16;
-static int screen_mode_index = -1;
 
 static int cursor_col = 0;
 static int cursor_row = 0;
@@ -48,10 +52,10 @@ static uint8_t cursor_drawn = 0;  // Graphics modes: the cursor cell has the und
 
 static void write_text_memory(int index)
 {
-    uint8_t * video_memory = (uint8_t *) VIDEO_ADDRESS;
+    volatile uint8_t * video_memory = display_text_memory();
 
-    video_memory[index * 2] = font_unicode_to_cp437(cells[index].character);
-    video_memory[index * 2 + 1] = cells[index].attribute;
+    video_memory[index * 2] = font_unicode_to_cp437(CELL_CHARACTER(cells[index]));
+    video_memory[index * 2 + 1] = CELL_ATTRIBUTE(cells[index]);
 }
 
 static void copy_cells_to_text_memory(void)
@@ -66,8 +70,7 @@ static void blank_cells(int first_cell, int cell_count)
 {
     for (int i = first_cell; i < first_cell + cell_count; i++)
     {
-        cells[i].character = ' ';
-        cells[i].attribute = CLRSCR_COLOR;
+        cells[i] = BLANK_CELL;
     }
 }
 
@@ -82,7 +85,7 @@ static void show_cell(int col, int row, uint8_t cursor)
     }
     else
     {
-        vga_draw_char(col, row, cells[index].character, cells[index].attribute, cursor);
+        display_draw_char(col, row, CELL_CHARACTER(cells[index]), CELL_ATTRIBUTE(cells[index]), cursor);
     }
 }
 
@@ -90,17 +93,18 @@ static void put_cell(int col, int row, uint32_t character, char attribute)
 {
     int index = row * screen_cols + col;
 
-    cells[index].character = character;
-    cells[index].attribute = (uint8_t) attribute;
+    cells[index] = CELL(character, (uint8_t) attribute);
     show_cell(col, row, VGA_CURSOR_NONE);
 }
 
 static void set_hardware_cursor_position(int position)
 {
-    port_byte_out(PORT_SCREEN_CTRL, 14);
-    port_byte_out(PORT_SCREEN_DATA, (unsigned char) (position >> 8));
-    port_byte_out(PORT_SCREEN_CTRL, 15);
-    port_byte_out(PORT_SCREEN_DATA, (unsigned char) (position & 0xff));
+    uint16_t port = display_crtc_port();
+
+    port_byte_out(port, 14);
+    port_byte_out((uint16_t) (port + 1), (unsigned char) (position >> 8));
+    port_byte_out(port, 15);
+    port_byte_out((uint16_t) (port + 1), (unsigned char) (position & 0xff));
 }
 
 static void set_hardware_cursor_shape(void)
@@ -110,10 +114,12 @@ static void set_hardware_cursor_shape(void)
     uint8_t start = (cursor_start_line > last_line) ? last_line : cursor_start_line;
     uint8_t end = (cursor_end_line > last_line) ? last_line : cursor_end_line;
 
-    port_byte_out(PORT_SCREEN_CTRL, 0x0a);
-    port_byte_out(PORT_SCREEN_DATA, (port_byte_in(PORT_SCREEN_DATA) & 0xc0) | start);
-    port_byte_out(PORT_SCREEN_CTRL, 0x0b);
-    port_byte_out(PORT_SCREEN_DATA, (port_byte_in(PORT_SCREEN_DATA) & 0xe0) | end);
+    uint16_t port = display_crtc_port();
+
+    port_byte_out(port, 0x0a);
+    port_byte_out((uint16_t) (port + 1), (port_byte_in((uint16_t) (port + 1)) & 0xc0) | start);
+    port_byte_out(port, 0x0b);
+    port_byte_out((uint16_t) (port + 1), (port_byte_in((uint16_t) (port + 1)) & 0xe0) | end);
 }
 
 static void hide_cursor(void)
@@ -146,21 +152,46 @@ static void show_cursor(void)
 
 static void scroll_up(void)
 {
-    memory_copy((uint8_t *) (cells + screen_cols), (uint8_t *) cells,
-                (uint32_t) (sizeof(struct cell) * screen_cols * (screen_rows - 1)));
-    blank_cells((screen_rows - 1) * screen_cols, screen_cols);
+    int last_row = (screen_rows - 1) * screen_cols;
 
-    if (screen_text_mode)
+    if (screen_text_mode || display_scroll_up())
     {
-        copy_cells_to_text_memory();
-    }
-    else
-    {
-        vga_scroll_up();
+        memory_copy((uint8_t *) (cells + screen_cols), (uint8_t *) cells,
+                    (uint32_t) (sizeof(cell_type) * screen_cols * (screen_rows - 1)));
+        blank_cells(last_row, screen_cols);
+
+        if (screen_text_mode)
+        {
+            copy_cells_to_text_memory();
+            return;
+        }
 
         for (int col = 0; col < screen_cols; col++)
         {
             show_cell(col, screen_rows - 1, VGA_CURSOR_NONE);
+        }
+
+        return;
+    }
+
+    // Without a quick way to move the picture, only the cells that change
+    // are drawn again; most of a console is blank. The rows are moved up
+    // one by one, so each row is read before it is written.
+    for (int index = 0; index < last_row; index++)
+    {
+        if (cells[index] != cells[index + screen_cols])
+        {
+            cells[index] = cells[index + screen_cols];
+            show_cell(index % screen_cols, index / screen_cols, VGA_CURSOR_NONE);
+        }
+    }
+
+    for (int index = last_row; index < last_row + screen_cols; index++)
+    {
+        if (cells[index] != BLANK_CELL)
+        {
+            cells[index] = BLANK_CELL;
+            show_cell(index % screen_cols, screen_rows - 1, VGA_CURSOR_NONE);
         }
     }
 }
@@ -219,7 +250,7 @@ void clear_screen(void)
     }
     else
     {
-        vga_fill_screen((CLRSCR_COLOR >> 4) & 0x07);
+        display_fill((CLRSCR_COLOR >> 4) & 0x07);
     }
 
     cursor_col = 0;
@@ -234,8 +265,8 @@ void disable_cursor(void)
 
     if (screen_text_mode)
     {
-        port_byte_out(PORT_SCREEN_CTRL, 0x0a);
-        port_byte_out(PORT_SCREEN_DATA, 0x20);
+        port_byte_out(display_crtc_port(), 0x0a);
+        port_byte_out((uint16_t) (display_crtc_port() + 1), 0x20);
     }
     else
     {
@@ -353,40 +384,41 @@ void set_cursor_column_and_row(int col, int row)
     show_cursor();
 }
 
-uint8_t screen_set_mode(uint8_t mode_index)
+uint8_t screen_set_mode(uint16_t mode_number)
 {
-    const struct vga_mode * mode = vga_get_mode(mode_index);
-
-    if (mode == NULL)
+    if (display_find_mode(mode_number) == NULL)
     {
         return 0;
     }
 
     hide_cursor();
 
-    // Keep the lines up to the cursor; drop the oldest ones that do not fit
     int old_cols = screen_cols;
-    int kept_rows = cursor_row + 1;
-    int first_row = 0;
-
-    if (kept_rows > mode->rows)
-    {
-        first_row = kept_rows - mode->rows;
-        kept_rows = mode->rows;
-    }
-
-    int copied_cols = (old_cols < mode->cols) ? old_cols : mode->cols;
+    int old_cursor_row = cursor_row;
 
     memory_copy((uint8_t *) cells, (uint8_t *) cells_copy,
-                (uint32_t) (sizeof(struct cell) * screen_cols * screen_rows));
+                (uint32_t) (sizeof(cell_type) * screen_cols * screen_rows));
 
-    vga_set_mode(mode_index);
+    // On failure, the display has the default mode
+    uint8_t set = display_set_mode(mode_number);
+    const struct video_mode * mode = display_find_mode(display_current_mode());
 
     screen_cols = mode->cols;
     screen_rows = mode->rows;
-    screen_text_mode = (mode->memory_model == VGA_MEMORY_TEXT);
+    screen_text_mode = (mode->model == VIDEO_MODEL_TEXT);
     screen_char_height = mode->char_height;
-    screen_mode_index = mode_index;
+
+    // Keep the lines up to the cursor; drop the oldest ones that do not fit
+    int kept_rows = old_cursor_row + 1;
+    int first_row = 0;
+
+    if (kept_rows > screen_rows)
+    {
+        first_row = kept_rows - screen_rows;
+        kept_rows = screen_rows;
+    }
+
+    int copied_cols = (old_cols < screen_cols) ? old_cols : screen_cols;
 
     blank_cells(0, screen_cols * screen_rows);
 
@@ -394,7 +426,7 @@ uint8_t screen_set_mode(uint8_t mode_index)
     {
         memory_copy((uint8_t *) (cells_copy + (first_row + row) * old_cols),
                     (uint8_t *) (cells + row * screen_cols),
-                    (uint32_t) (sizeof(struct cell) * copied_cols));
+                    (uint32_t) (sizeof(cell_type) * copied_cols));
     }
 
     cursor_row = kept_rows - 1;
@@ -419,14 +451,14 @@ uint8_t screen_set_mode(uint8_t mode_index)
     }
     else
     {
-        // vga_set_mode() cleared the screen to black, draw the other cells
+        // The new mode has a black screen, draw the other cells
         for (int row = 0; row < kept_rows; row++)
         {
             for (int col = 0; col < screen_cols; col++)
             {
                 int index = row * screen_cols + col;
 
-                if (cells[index].character != ' ' || (cells[index].attribute & 0x70) != 0)
+                if (cells[index] != BLANK_CELL)
                 {
                     show_cell(col, row, VGA_CURSOR_NONE);
                 }
@@ -436,12 +468,12 @@ uint8_t screen_set_mode(uint8_t mode_index)
 
     show_cursor();
 
-    return 1;
+    return set;
 }
 
 int screen_get_mode(void)
 {
-    return screen_mode_index;
+    return display_current_mode();
 }
 
 int screen_get_cols(void)

@@ -7,9 +7,9 @@
 #include "shell_main.h"
 
 #include "command.h"
-#include "mb_header.h"
-#include "mb_info.h"
+#include "multiboot.h"
 #include "../cpu/halt.h"
+#include "../drivers/display.h"
 #include "../drivers/screen.h"
 #include "../drivers/vga.h"
 #include "../libc/boolean.h"
@@ -17,13 +17,13 @@
 #include "../libc/io.h"
 #include "../libc/mem_libc.h"
 #include "../libc/string.h"
-#include "../libc/vga_libc.h"
+#include "../libc/vidmode_libc.h"
 #include "../libc/video.h"
 
 void shell_main(uint32_t magic, struct multiboot_info * mb_info)
 {
     // Without the magic number, mb_info is not the Multiboot information
-    if (magic != MULTIBOOT_VALID)
+    if (magic != MULTIBOOT_LOADER_MAGIC)
     {
         cls();
         println("Invalid magic number!", ERROR_COLOR);
@@ -35,27 +35,27 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
     uint32_t map_address = 0;
     uint32_t map_length = 0;
 
-    if (mb_info->flags & MB_INFO_MEM_MAP)
+    if (mb_info->flags & MULTIBOOT_HAS_MEMORY_MAP)
     {
-        map_address = mb_info->mmap_addr;
-        map_length = mb_info->mmap_length;
+        map_address = mb_info->memory_map_address;
+        map_length = mb_info->memory_map_length;
     }
 
-    memory_init(map_address, map_length, (mb_info->flags & MB_INFO_MEMORY) != 0, mb_info->mem_lower,
+    memory_init(map_address, map_length, (mb_info->flags & MULTIBOOT_HAS_MEMORY) != 0, mb_info->mem_lower,
                 mb_info->mem_upper);
 
     cls();
 
     uint32_t win_mode = 0;
 
-    if (!(mb_info->flags & (1 << 2)))
+    if (!(mb_info->flags & MULTIBOOT_HAS_COMMAND))
     {
         println("Multiboot command line is not available!", ERROR_COLOR);
 
         halt();
     }
 
-    char * cmdline = (char *)(mb_info->cmdline);
+    char * cmdline = (char *) (uintptr_t) mb_info->command_line;
     char * win_mode_parameter = "win_mode=";
     char * win_mode_str = strstr(cmdline, win_mode_parameter);
 
@@ -71,32 +71,63 @@ void shell_main(uint32_t magic, struct multiboot_info * mb_info)
         halt();
     }
 
-    // The VGA mode is optional; without it E93 uses 80x25 text
-    int vga_mode = VGA_MODE_DEFAULT;
-    uint8_t vga_mode_valid = TRUE;
-    char * vga_mode_parameter = "vga_mode=";
-    char * vga_mode_str = strstr(cmdline, vga_mode_parameter);
+    // The video mode is optional; without it E93 uses 80x25 text. Its
+    // parameter is video_mode=N, or vga_mode=N, the older name. It is
+    // read before display_init(), whose BIOS calls use low memory.
+    int video_mode = -1;
+    uint8_t video_mode_valid = TRUE;
+    char * video_mode_parameter = "video_mode=";
+    char * video_mode_str = strstr(cmdline, video_mode_parameter);
 
-    if (vga_mode_str != NULL)
+    if (video_mode_str == NULL)
     {
-        vga_mode = parse_vga_mode_number(vga_mode_str + strlen(vga_mode_parameter));
+        video_mode_parameter = "vga_mode=";
+        video_mode_str = strstr(cmdline, video_mode_parameter);
+    }
 
-        if (vga_mode < 0)
-        {
-            vga_mode = VGA_MODE_DEFAULT;
-            vga_mode_valid = FALSE;
-        }
+    if (video_mode_str != NULL)
+    {
+        video_mode = parse_video_mode_number(video_mode_str + strlen(video_mode_parameter));
+        video_mode_valid = (video_mode >= 0);
+    }
+
+    // mono=1 takes the display for a monochrome one
+    if (strstr(cmdline, "mono=1") != NULL)
+    {
+        video_force_mono();
     }
 
     // Without a VGA card the BIOS text mode is kept; init() stops E93 then
-    if (get_video_type() == VIDEO_TYPE_VGA)
+    enum video_types video_type = get_video_type();
+    uint8_t video_mode_set = TRUE;
+
+    if (video_type == VIDEO_TYPE_VGA || video_type == VIDEO_TYPE_VGA_MONO)
     {
-        screen_set_mode((uint8_t) vga_mode);
+        display_init(TRUE, video_type == VIDEO_TYPE_VGA_MONO);
+
+        if (display_find_mode(video_mode) == NULL)
+        {
+            video_mode_valid = (video_mode_str == NULL);
+            video_mode = display_default_mode();
+        }
+
+        // A monochrome display starts in monochrome text for the 80x25
+        // text entry of the GRUB menu too; other modes are shown in grays
+        if (video_mode == VGA_MODE_DEFAULT)
+        {
+            video_mode = display_default_mode();
+        }
+
+        video_mode_set = screen_set_mode((uint16_t) video_mode);
     }
 
-    if (!vga_mode_valid)
+    if (!video_mode_valid)
     {
-        println("Unknown VGA mode in command line, using 80x25 text.", WARNING_COLOR);
+        println("Unknown video mode in command line, using 80x25 text.", WARNING_COLOR);
+    }
+    else if (!video_mode_set)
+    {
+        println("The BIOS could not set the video mode, using 80x25 text.", WARNING_COLOR);
     }
 
     if (win_mode == 0)

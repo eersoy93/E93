@@ -13,6 +13,7 @@
 
 // Video Constants Definitions
 
+// The color text memory; screen.c uses the one of the current mode
 #define VIDEO_ADDRESS (char *) 0xb8000
 #define VIDEO_TYPE_ADDRESS (char *) 0x410
 
@@ -20,7 +21,7 @@
 #define BOOT_ROWS 25
 #define BOOT_COLS 80
 
-// Screen I/O Ports Definitions
+// Screen I/O Ports Definitions (color; screen.c uses the ports of the mode)
 
 #define PORT_SCREEN_CTRL 0x3d4
 #define PORT_SCREEN_DATA 0x3d5
@@ -45,12 +46,13 @@ void screen_move_cursor(int cells);
 
 void set_cursor_column_and_row(int col, int row);
 
-// Changes the VGA mode (see vga.h) and keeps the text on the screen: the
-// lines up to the cursor are kept, the oldest ones are dropped if the new
-// mode has fewer rows. Returns 0 if there is no such mode.
-uint8_t screen_set_mode(uint8_t mode_index);
+// Changes the video mode (the numbers of display.h) and keeps the text on
+// the screen: the lines up to the cursor are kept, the oldest ones are
+// dropped if the new mode has fewer rows. Returns 0 if there is no such
+// mode, or if the BIOS could not set it; the default mode is set then.
+uint8_t screen_set_mode(uint16_t mode_number);
 
-// Returns the current VGA mode, or -1 before the first screen_set_mode() call
+// Returns the current video mode, or -1 before the first screen_set_mode() call
 int screen_get_mode(void);
 
 // The size of the text console of the current mode

@@ -1,33 +1,40 @@
 # Contributing to E93
 
 Thank you for your interest in E93! E93 is a hobby operating system for old
-PCs (i386 and later), written in C and NASM assembly and booted by GRUB 0.97
-from an ISO image. This document explains how to set up the project, what the
+PCs (i386 and later), written in C and NASM assembly and booted by GRUB 2
+from a CD image (`E93.iso`) or a hard disk image (`E93.img`). This document explains how to set up the project, what the
 code must look like and what to check before you send a change.
 
 ## Getting Started
 
 In [Pardus 25](https://www.pardus.org.tr/) or Debian 13, install the GCC x86
-cross compiler, NASM, xorriso, QEMU and Python 3:
+cross compiler, NASM, xorriso, QEMU, Python 3, GRUB 2 for BIOS PCs and the
+FAT tools that make the hard disk image:
 
 ```bash
-sudo apt install build-essential nasm qemu-system-x86 gcc-i686-linux-gnu xorriso python3
+sudo apt install build-essential nasm qemu-system-x86 gcc-i686-linux-gnu xorriso python3 grub-pc-bin grub-common dosfstools mtools
 ```
 
 Run these commands from the `src/` directory:
 
 - `make iso`: build `E93.iso`
-- `make test`: build the ISO, run the C library unit tests and the QEMU boot test
-- `make run`: boot the ISO in QEMU (opens a window)
+- `make img`: build `E93.img` (does not start QEMU)
+- `make test`: build both images, run the unit tests and the QEMU boot test
+- `make run`: boot QEMU with both images: the CD (booted) and `E93.img` as
+  the hard disk (opens a window)
+- `make run-iso`, `make run-img`: boot only one of the images
 - `make clean`: remove the build outputs
 
 ## Repository Layout
 
 - `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/` and
   `win32/`.
-- `src/boot/hybrid_mbr.asm` is the first sector of `E93.iso`, so that the
-  image also boots from a USB stick or a hard disk that it is written to as
-  it is (such as with Rufus in DD mode). Its code must fit in 440 bytes.
+- GRUB 2 is taken from the host (`/usr/lib/grub/i386-pc`) when the images
+  are made. Both use the menu `src/grub.cfg`. `E93.iso` starts with GRUB 2's
+  `boot_hybrid.img`, so it also boots from a USB stick or a hard disk that it
+  is written to as it is (such as with Rufus in DD mode). `tools/mkimg.py`
+  puts `E93.img` together: GRUB 2 in the first 1 MB and a FAT16 partition.
+- E93 needs 4 MB of RAM (GRUB 2 cannot load it with less).
 - `src/data/pci.ids` is the PCI ID database from
   [The PCI ID Repository](https://pci-ids.ucw.cz/), used under the 3-clause
   BSD license (`LICENSE.BSD-3-Clause`). It is copied to the CD as
@@ -39,9 +46,10 @@ Run these commands from the `src/` directory:
   `unscii-8.hex`, public domain) for graphics modes. `tools/fontgen.py` makes
   `src/gen/font_data.c` from them when the kernel is built. Do not add the
   project header to them.
-- The license files are copied to the CD with 8.3 names, so that the shell's
-  `DIR` and `TYPE` commands show the same names: `LICENSE` as
-  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt`,
+- The license files are copied to the CD and to `E93.img` with 8.3 names,
+  so that the shell's `DIR` and `TYPE` commands show the same names:
+  `LICENSE` as `/docs/license.txt`, `LICENSE.GPLv3` (for GRUB 2) as
+  `/docs/gplv3.txt`,
   `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
   `/docs/cc0.txt`.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
@@ -150,13 +158,11 @@ Review every line you added or changed (`git diff` and any new files):
 E93 is licensed under the MIT License (see `LICENSE`). By contributing, you
 agree that your contribution is licensed under the MIT License.
 
-No code may be added under a license incompatible with the MIT License. The
-one exception is the GNU GPLv2 code taken from GNU GRUB 0.97
-(`bin/stage2_eltorito`, `src/shell/mb_header.h` and `src/shell/mb_info.h`).
-Because these files are part of the build, `E93.elf` and `E93.iso` are GPLv2
-licensed, as the README says. Do not add other GPLv2 code without the
-maintainer's approval; if it is approved, list the file in the GPLv2 note of
-`README.md`.
+No code may be added under a license incompatible with the MIT License.
+`E93.elf` has no GPL code. GRUB 2 (GPLv3) is put on the images from the host
+as a separate program, as the README says; do not copy GRUB 2 code or
+binaries into the repository. Do not add GPL code without the maintainer's
+approval; if it is approved, add a license note for it to `README.md`.
 
 ## Using AI Tools
 

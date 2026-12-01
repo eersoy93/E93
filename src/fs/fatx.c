@@ -194,30 +194,6 @@ static uint8_t read_fat(struct vfs_volume * volume, uint32_t cluster, uint32_t *
     return VFS_OK;
 }
 
-static uint8_t write_fat(struct vfs_volume * volume, uint32_t cluster, uint32_t value)
-{
-    struct fatx_state * fatx = state(volume);
-    uint32_t offset = cluster * fatx->entry_bytes;
-    uint32_t number = fatx->fat_start + (offset >> SECTOR_SHIFT);
-    uint8_t result = vfs_read_sector(volume, number, work);
-
-    if (result != VFS_OK)
-    {
-        return result;
-    }
-
-    if (fatx->entry_bytes == 2)
-    {
-        put16(fatx, work + (offset & (BLOCK_SECTOR_SIZE - 1)), (uint16_t) value);
-    }
-    else
-    {
-        put32(fatx, work + (offset & (BLOCK_SECTOR_SIZE - 1)), value);
-    }
-
-    return write_sector(volume, number, work);
-}
-
 // The cluster after this one; 0 at the end of the chain
 static uint8_t next_cluster(struct vfs_volume * volume, uint32_t cluster, uint32_t * next)
 {
@@ -631,7 +607,85 @@ static uint8_t fatx_space(struct vfs_volume * volume, uint64_t * total, uint64_t
 
 // Writing
 
-static uint8_t find_free_cluster(struct vfs_volume * volume, uint32_t skip, uint32_t * found)
+// Clusters, and the values of their FAT entries, that are written together
+#define BATCH_CLUSTERS 32
+static uint32_t batch[BATCH_CLUSTERS + 1];
+static uint32_t batch_values[BATCH_CLUSTERS + 1];
+
+// Writes values[i] into the FAT entry of clusters[i], for count entries; a
+// FAT sector is read and written once for the entries in it that come one
+// after another in the list
+static uint8_t write_fat_entries(struct vfs_volume * volume, const uint32_t * clusters, const uint32_t * values,
+                                 uint32_t count)
+{
+    struct fatx_state * fatx = state(volume);
+    uint32_t loaded = 0xFFFFFFFF;   // The sector in work
+    uint8_t result = VFS_OK;
+
+    for (uint32_t i = 0; i < count; i++)
+    {
+        uint32_t offset = clusters[i] * fatx->entry_bytes;
+        uint32_t number = fatx->fat_start + (offset >> SECTOR_SHIFT);
+
+        if (clusters[i] > fatx->cluster_count)
+        {
+            return damaged(volume);
+        }
+
+        if (number != loaded)
+        {
+            if (loaded != 0xFFFFFFFF)
+            {
+                result = write_sector(volume, loaded, work);
+
+                if (result != VFS_OK)
+                {
+                    return result;
+                }
+            }
+
+            result = vfs_read_sector(volume, number, work);
+
+            if (result != VFS_OK)
+            {
+                return result;
+            }
+
+            loaded = number;
+        }
+
+        if (fatx->entry_bytes == 2)
+        {
+            put16(fatx, work + (offset & (BLOCK_SECTOR_SIZE - 1)), (uint16_t) values[i]);
+        }
+        else
+        {
+            put32(fatx, work + (offset & (BLOCK_SECTOR_SIZE - 1)), values[i]);
+        }
+    }
+
+    return (loaded != 0xFFFFFFFF) ? write_sector(volume, loaded, work) : VFS_OK;
+}
+
+static uint8_t write_fat(struct vfs_volume * volume, uint32_t cluster, uint32_t value)
+{
+    return write_fat_entries(volume, &cluster, &value, 1);
+}
+
+// Writes whole sectors of the data of a file
+static uint8_t write_sectors(struct vfs_volume * volume, uint32_t number, uint32_t count, const uint8_t * buffer)
+{
+    if (sector_volume == volume && sector_number - number < count)
+    {
+        sector_volume = NULL;
+    }
+
+    return vfs_write_sectors(volume, number, count, buffer);
+}
+
+// Finds a free cluster from the search start, other than the ones of skip
+static uint8_t find_free_cluster(struct vfs_volume * volume, const uint32_t * skip, uint32_t skip_count,
+                                 uint32_t * found)
 {
     struct fatx_state * fatx = state(volume);
     uint32_t start = is_cluster(fatx, fatx->next_free) ? fatx->next_free : 1;
@@ -640,8 +694,14 @@ static uint8_t find_free_cluster(struct vfs_volume * volume, uint32_t skip, uint
     {
         uint32_t cluster = 1 + (start - 1 + i) % fatx->cluster_count;
         uint32_t value = 0;
+        uint8_t taken = 0;
 
-        if (cluster == skip)
+        for (uint32_t j = 0; j < skip_count; j++)
+        {
+            taken |= (skip[j] == cluster);
+        }
+
+        if (taken)
         {
             continue;
         }
@@ -745,11 +805,10 @@ static uint8_t is_valid_character(uint8_t character)
     }
 }
 
-static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node * parent, const char * name,
-                                   uint32_t length)
+// Names have 1 to 42 ASCII characters, and do not start with a space or
+// end with a space or a dot
+static uint8_t check_name(const char * name, uint32_t length)
 {
-    struct fatx_state * fatx = state(volume);
-
     if (length == 0 || length > MAX_NAME_LENGTH || name[0] == ' ' || name[length - 1] == ' ' ||
         name[length - 1] == '.')
     {
@@ -764,27 +823,61 @@ static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node *
         }
     }
 
-    uint8_t result = fatx_lookup(volume, parent, name, length, &scratch_entry);
+    return VFS_OK;
+}
 
-    if (result == VFS_OK)
+// Writes the name into an entry: its length, then the name padded with FFh
+static void put_name(uint8_t * entry, const char * name, uint32_t length)
+{
+    entry[0] = (uint8_t) length;
+    fs_fill(entry + 2, 0xFF, MAX_NAME_LENGTH);
+    fs_copy(entry + 2, name, length);
+}
+
+// Writes the time into the stamps of an entry from the one of which on:
+// 0 creation, 1 modification, 2 access
+static void put_times(struct fatx_state * fatx, uint8_t * entry, const struct vfs_time * now, uint32_t which)
+{
+    uint32_t base = year_base(fatx);
+    uint32_t year = (now->year < base) ? base : now->year;
+    uint16_t date = (uint16_t) (((year - base) << 9) | (now->month << 5) | now->day);
+    uint16_t time = (uint16_t) ((now->hour << 11) | (now->minute << 5) | (now->second / 2));
+
+    for (uint32_t i = which; i < 3; i++)
     {
-        return VFS_ERROR_EXISTS;
+        put16(fatx, entry + 52 + i * 4, fatx->big_endian ? date : time);
+        put16(fatx, entry + 54 + i * 4, fatx->big_endian ? time : date);
     }
+}
 
-    if (result != VFS_ERROR_NOT_FOUND)
-    {
-        return result;
-    }
+// Where a new entry goes in a directory
+struct slot_place
+{
+    uint32_t position;
+    uint8_t grow;              // The directory grows by a cluster
+    uint32_t grow_cluster;
+    uint32_t last;             // The last cluster of the directory
+};
 
-    // A free entry: a deleted one, or the end marker and what follows it
-    uint32_t position = 0;
-    uint8_t grow = 1;
+// Finds a free entry in the directory, a deleted one or the end marker,
+// or else a cluster that it grows by (other than those of skip). Checks
+// the directory's chain, and makes sure that the free count is known.
+// Nothing is written.
+static uint8_t plan_slot(struct vfs_volume * volume, struct vfs_node * directory, const uint32_t * skip,
+                         uint32_t skip_count, struct slot_place * place)
+{
+    struct fatx_state * fatx = state(volume);
+    uint32_t count = 0;
+    uint8_t result = VFS_OK;
+
+    place->position = 0;
+    place->grow = 1;
 
     while (1)
     {
         const uint8_t * data = NULL;
 
-        result = read_entry(volume, parent, position, &data);
+        result = read_entry(volume, directory, place->position, &data);
 
         if (result == VFS_END)
         {
@@ -798,39 +891,101 @@ static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node *
 
         if (data[0] == FATX_DELETED || is_end(data[0]))
         {
-            grow = 0;
+            place->grow = 0;
             break;
         }
 
-        position += ENTRY_SIZE;
+        place->position += ENTRY_SIZE;
     }
 
-    if (grow && position + (1U << (fatx->cluster_shift + SECTOR_SHIFT)) > MAX_DIRECTORY_BYTES)
+    if (place->grow && place->position + (1U << (fatx->cluster_shift + SECTOR_SHIFT)) > MAX_DIRECTORY_BYTES)
     {
         return VFS_ERROR_DIRECTORY_FULL;
     }
 
-    uint32_t directory_cluster = 0;
-    uint32_t grow_cluster = 0;
-    uint32_t parent_last = 0;
-    uint32_t parent_count = 0;
+    // The directory's chain must be sound before it is written to
+    result = last_cluster(volume, directory->first, &place->last, &count);
 
-    // The parent's chain must be sound before it is written to
-    result = last_cluster(volume, parent->first, &parent_last, &parent_count);
-
-    if (result == VFS_OK)
+    if (result == VFS_OK && place->grow)
     {
-        result = find_free_cluster(volume, 0, &directory_cluster);
-    }
-
-    if (result == VFS_OK && grow)
-    {
-        result = find_free_cluster(volume, directory_cluster, &grow_cluster);
+        result = find_free_cluster(volume, skip, skip_count, &place->grow_cluster);
     }
 
     if (result == VFS_OK && fatx->free_count == FS_UNKNOWN_COUNT)
     {
         result = count_free(volume);
+    }
+
+    return result;
+}
+
+// Grows the directory as planned, then writes the entry
+static uint8_t write_slot(struct vfs_volume * volume, struct vfs_node * directory, struct slot_place * place,
+                          const uint8_t * entry)
+{
+    struct fatx_state * fatx = state(volume);
+
+    // The new cluster is cleared and marked as used before it is linked
+    if (place->grow)
+    {
+        uint8_t result = clear_cluster(volume, place->grow_cluster);
+
+        if (result == VFS_OK)
+        {
+            result = write_fat(volume, place->grow_cluster, end_of_chain(fatx));
+        }
+
+        if (result == VFS_OK)
+        {
+            result = write_fat(volume, place->last, place->grow_cluster);
+        }
+
+        directory->cursor_cluster = 0;
+
+        if (result != VFS_OK)
+        {
+            return result;
+        }
+
+        fatx->free_count--;
+        fatx->next_free = place->grow_cluster;
+    }
+
+    return write_entry(volume, directory, place->position, entry);
+}
+
+static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node * parent, const char * name,
+                                   uint32_t length)
+{
+    struct fatx_state * fatx = state(volume);
+    struct slot_place place;
+    uint8_t result = check_name(name, length);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    result = fatx_lookup(volume, parent, name, length, &scratch_entry);
+
+    if (result == VFS_OK)
+    {
+        return VFS_ERROR_EXISTS;
+    }
+
+    if (result != VFS_ERROR_NOT_FOUND)
+    {
+        return result;
+    }
+
+    // The cluster that the parent may grow by, then the new directory's
+    uint32_t directory_cluster = 0;
+
+    result = plan_slot(volume, parent, NULL, 0, &place);
+
+    if (result == VFS_OK)
+    {
+        result = find_free_cluster(volume, &place.grow_cluster, place.grow, &directory_cluster);
     }
 
     if (result != VFS_OK)
@@ -841,13 +996,6 @@ static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node *
     struct vfs_time now;
     vfs_now(&now);
 
-    uint32_t base = year_base(fatx);
-
-    if (now.year < base)
-    {
-        now.year = (uint16_t) base;
-    }
-
     // The new clusters are written and marked as used before anything
     // points to them
     result = clear_cluster(volume, directory_cluster);
@@ -857,87 +1005,91 @@ static uint8_t fatx_make_directory(struct vfs_volume * volume, struct vfs_node *
         result = write_fat(volume, directory_cluster, end_of_chain(fatx));
     }
 
-    if (result == VFS_OK && grow)
-    {
-        result = clear_cluster(volume, grow_cluster);
-
-        if (result == VFS_OK)
-        {
-            result = write_fat(volume, grow_cluster, end_of_chain(fatx));
-        }
-
-        if (result == VFS_OK)
-        {
-            result = write_fat(volume, parent_last, grow_cluster);
-        }
-
-        parent->cursor_cluster = 0;
-    }
-
     if (result != VFS_OK)
     {
         return result;
     }
 
     uint8_t entry[ENTRY_SIZE];
-    uint16_t date = (uint16_t) (((now.year - base) << 9) | (now.month << 5) | now.day);
-    uint16_t time = (uint16_t) ((now.hour << 11) | (now.minute << 5) | (now.second / 2));
 
+    fatx->free_count--;
     fs_fill(entry, 0xFF, ENTRY_SIZE);
-    entry[0] = (uint8_t) length;
+    put_name(entry, name, length);
     entry[1] = VFS_ATTRIBUTE_DIRECTORY;
-    fs_copy(entry + 2, name, length);
     put32(fatx, entry + 44, directory_cluster);
     put32(fatx, entry + 48, 0);
+    put_times(fatx, entry, &now, 0);
 
-    for (uint32_t i = 0; i < 3; i++)
-    {
-        put16(fatx, entry + 52 + i * 4, fatx->big_endian ? date : time);
-        put16(fatx, entry + 54 + i * 4, fatx->big_endian ? time : date);
-    }
-
-    result = write_entry(volume, parent, position, entry);
+    result = write_slot(volume, parent, &place, entry);
 
     if (result != VFS_OK)
     {
         return result;
     }
 
-    fatx->free_count -= grow ? 2 : 1;
-    fatx->next_free = grow ? grow_cluster : directory_cluster;
+    fatx->next_free = place.grow ? place.grow_cluster : directory_cluster;
+    return VFS_OK;
+}
+
+// Frees the clusters of the chain from cluster, count of them at most,
+// and adds them to the free count
+static uint8_t free_chain(struct vfs_volume * volume, uint32_t cluster, uint32_t count)
+{
+    struct fatx_state * fatx = state(volume);
+    uint32_t done = 0;
+
+    while (done < count && cluster != 0)
+    {
+        uint32_t taken = 0;
+
+        // Each cluster's next one is read before it is freed
+        while (done + taken < count && cluster != 0 && taken < BATCH_CLUSTERS)
+        {
+            batch[taken] = cluster;
+            batch_values[taken] = 0;
+            taken++;
+
+            uint8_t result = next_cluster(volume, cluster, &cluster);
+
+            if (result != VFS_OK)
+            {
+                return result;
+            }
+        }
+
+        uint8_t result = write_fat_entries(volume, batch, batch_values, taken);
+
+        if (result != VFS_OK)
+        {
+            return result;
+        }
+
+        done += taken;
+        fatx->free_count += taken;
+    }
 
     return VFS_OK;
 }
 
-static uint8_t fatx_remove_directory(struct vfs_volume * volume, struct vfs_node * parent,
-                                     struct vfs_dir_entry * entry)
+// Marks the entry of the node in the parent as deleted, then frees its
+// clusters
+static uint8_t remove_entry(struct vfs_volume * volume, struct vfs_node * parent, struct vfs_node * node)
 {
     struct fatx_state * fatx = state(volume);
-    struct vfs_node directory = entry->node;
-    uint32_t position = 0;
-    uint8_t result = next_entry(volume, &directory, &position, &scratch_entry);
-
-    if (result == VFS_OK)
-    {
-        return VFS_ERROR_NOT_EMPTY;
-    }
-
-    if (result != VFS_END)
-    {
-        return result;
-    }
-
     uint32_t last = 0;
     uint32_t count = 0;
+    uint32_t parent_count = 0;
+    uint8_t result = VFS_OK;
 
-    result = last_cluster(volume, directory.first, &last, &count);
+    // The chains must end properly before any of them is changed
+    if (node->first != 0)
+    {
+        result = last_cluster(volume, node->first, &last, &count);
+    }
 
     if (result == VFS_OK)
     {
-        uint32_t parent_last = 0;
-        uint32_t parent_count = 0;
-
-        result = last_cluster(volume, parent->first, &parent_last, &parent_count);
+        result = last_cluster(volume, parent->first, &last, &parent_count);
     }
 
     if (result == VFS_OK && fatx->free_count == FS_UNKNOWN_COUNT)
@@ -954,7 +1106,7 @@ static uint8_t fatx_remove_directory(struct vfs_volume * volume, struct vfs_node
     const uint8_t * data = NULL;
     uint8_t copy[ENTRY_SIZE];
 
-    result = read_entry(volume, parent, directory.entry_position, &data);
+    result = read_entry(volume, parent, node->entry_position, &data);
 
     if (result != VFS_OK)
     {
@@ -963,22 +1115,56 @@ static uint8_t fatx_remove_directory(struct vfs_volume * volume, struct vfs_node
 
     fs_copy(copy, data, ENTRY_SIZE);
     copy[0] = FATX_DELETED;
-    result = write_entry(volume, parent, directory.entry_position, copy);
+    result = write_entry(volume, parent, node->entry_position, copy);
 
-    uint32_t cluster = directory.first;
-
-    for (uint32_t i = 0; i < count && result == VFS_OK; i++)
+    if (result == VFS_OK && count > 0)
     {
-        uint32_t next = 0;
+        result = free_chain(volume, node->first, count);
+    }
 
-        result = next_cluster(volume, cluster, &next);
+    return result;
+}
 
-        if (result == VFS_OK)
-        {
-            result = write_fat(volume, cluster, 0);
-        }
+static uint8_t fatx_remove_directory(struct vfs_volume * volume, struct vfs_node * parent,
+                                     struct vfs_dir_entry * entry)
+{
+    struct vfs_node directory = entry->node;
+    uint32_t position = 0;
+    uint8_t result = next_entry(volume, &directory, &position, &scratch_entry);
 
-        cluster = next;
+    if (result == VFS_OK)
+    {
+        return VFS_ERROR_NOT_EMPTY;
+    }
+
+    if (result != VFS_END)
+    {
+        return result;
+    }
+
+    return remove_entry(volume, parent, &directory);
+}
+
+// Files
+
+// Copies the entry of the node into copy, and checks that it is still the
+// node's, with first as its first cluster
+static uint8_t read_node_entry(struct vfs_volume * volume, struct vfs_node * node, uint32_t first, uint8_t * copy)
+{
+    struct fatx_state * fatx = state(volume);
+    struct vfs_node parent;
+    const uint8_t * data = NULL;
+
+    fs_fill(&parent, 0, sizeof(struct vfs_node));
+    parent.is_directory = 1;
+    parent.first = node->parent_first;
+    parent.flags = node->parent_flags;
+
+    uint8_t result = read_entry(volume, &parent, node->entry_position, &data);
+
+    if (result == VFS_END)
+    {
+        return damaged(volume);
     }
 
     if (result != VFS_OK)
@@ -986,8 +1172,414 @@ static uint8_t fatx_remove_directory(struct vfs_volume * volume, struct vfs_node
         return result;
     }
 
-    fatx->free_count += count;
+    if (data[0] == 0 || data[0] > MAX_NAME_LENGTH || get32(fatx, data + 44) != first ||
+        ((data[1] & VFS_ATTRIBUTE_DIRECTORY) != 0) != (node->is_directory != 0))
+    {
+        return damaged(volume);
+    }
+
+    fs_copy(copy, data, ENTRY_SIZE);
     return VFS_OK;
+}
+
+static uint8_t fatx_create_file(struct vfs_volume * volume, struct vfs_node * parent, const char * name,
+                                uint32_t length, struct vfs_dir_entry * entry)
+{
+    struct fatx_state * fatx = state(volume);
+    struct slot_place place;
+    uint8_t result = check_name(name, length);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    result = fatx_lookup(volume, parent, name, length, &scratch_entry);
+
+    if (result == VFS_OK)
+    {
+        return VFS_ERROR_EXISTS;
+    }
+
+    if (result != VFS_ERROR_NOT_FOUND)
+    {
+        return result;
+    }
+
+    result = plan_slot(volume, parent, NULL, 0, &place);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    struct vfs_time now;
+    uint8_t data[ENTRY_SIZE];
+
+    vfs_now(&now);
+
+    // No clusters yet: an empty file has cluster 0
+    fs_fill(data, 0xFF, ENTRY_SIZE);
+    put_name(data, name, length);
+    data[1] = 0;
+    put32(fatx, data + 44, 0);
+    put32(fatx, data + 48, 0);
+    put_times(fatx, data, &now, 0);
+
+    result = write_slot(volume, parent, &place, data);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    fs_fill(entry, 0, sizeof(struct vfs_dir_entry));
+    fs_copy(entry->name, name, length);
+    entry->name[length] = '\0';
+    entry->modified = now;
+    entry->node.parent_first = parent->first;
+    entry->node.parent_flags = parent->flags;
+    entry->node.entry_position = place.position;
+    entry->node.entry_count = 1;
+
+    return VFS_OK;
+}
+
+static uint8_t fatx_write(struct vfs_volume * volume, struct vfs_node * file, const void * buffer, uint32_t size)
+{
+    struct fatx_state * fatx = state(volume);
+    const uint8_t * from = (const uint8_t *) buffer;
+    uint32_t cluster_bits = fatx->cluster_shift + SECTOR_SHIFT;
+    uint32_t cluster_size = 1U << cluster_bits;
+    uint8_t data[ENTRY_SIZE];
+
+    if (file->is_directory)
+    {
+        return VFS_ERROR_IS_DIRECTORY;
+    }
+
+    if (size == 0)
+    {
+        return VFS_OK;
+    }
+
+    // File sizes are 32-bit
+    if (file->size + size > 0xFFFFFFFFULL)
+    {
+        return VFS_ERROR_TOO_LARGE;
+    }
+
+    uint32_t old_size = (uint32_t) file->size;
+    uint32_t old_first = file->first;
+    uint32_t allocated = (old_size == 0) ? 0 : ((old_size - 1) >> cluster_bits) + 1;
+    uint32_t last = 0;
+    uint8_t result = read_node_entry(volume, file, old_first, data);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    // The chain must have as many clusters as the size needs
+    if ((allocated == 0 && file->first != 0) || allocated > fatx->cluster_count)
+    {
+        return damaged(volume);
+    }
+
+    if (allocated > 0)
+    {
+        uint32_t next = 0;
+
+        result = cluster_at(volume, file, allocated - 1, &last);
+
+        if (result == VFS_OK)
+        {
+            result = next_cluster(volume, last, &next);
+        }
+
+        if (result == VFS_END || (result == VFS_OK && next != 0))
+        {
+            return damaged(volume);
+        }
+    }
+
+    if (result == VFS_OK && fatx->free_count == FS_UNKNOWN_COUNT)
+    {
+        result = count_free(volume);
+    }
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    uint32_t done = 0;
+
+    while (result == VFS_OK && done < size)
+    {
+        uint32_t position = old_size + done;
+        uint32_t index = position >> cluster_bits;
+
+        if (index >= allocated)
+        {
+            // New clusters for the rest, as many as one batch takes: each
+            // is marked as the next one's, the last ends the chain, and
+            // the file's last cluster gets the first
+            uint32_t needed = ((old_size + size - 1) >> cluster_bits) + 1 - allocated;
+            uint32_t count = 0;
+
+            if (needed > BATCH_CLUSTERS)
+            {
+                needed = BATCH_CLUSTERS;
+            }
+
+            while (count < needed)
+            {
+                result = find_free_cluster(volume, batch, count, &batch[count]);
+
+                if (result != VFS_OK)
+                {
+                    break;
+                }
+
+                fatx->next_free = batch[count] + 1;
+                count++;
+            }
+
+            // The disk is full after count clusters: they are used first
+            if (count == 0 || (result != VFS_OK && result != VFS_ERROR_DISK_FULL))
+            {
+                break;
+            }
+
+            uint32_t links = count;
+
+            for (uint32_t i = 0; i < count; i++)
+            {
+                batch_values[i] = (i + 1 < count) ? batch[i + 1] : end_of_chain(fatx);
+            }
+
+            if (allocated > 0)
+            {
+                batch[links] = last;
+                batch_values[links] = batch[0];
+                links++;
+            }
+
+            result = write_fat_entries(volume, batch, batch_values, links);
+
+            if (result != VFS_OK)
+            {
+                break;
+            }
+
+            if (allocated == 0)
+            {
+                file->first = batch[0];
+                file->cursor_cluster = 0;
+            }
+
+            fatx->free_count = (fatx->free_count > count) ? fatx->free_count - count : 0;
+            last = batch[count - 1];
+            allocated += count;
+        }
+
+        uint32_t sector = 0;
+
+        result = data_sector(volume, file, position, &sector);
+
+        if (result == VFS_END)
+        {
+            result = damaged(volume);
+        }
+
+        if (result != VFS_OK)
+        {
+            break;
+        }
+
+        uint32_t in_cluster = position & (cluster_size - 1);
+        uint32_t in_sector = position & (BLOCK_SECTOR_SIZE - 1);
+        uint32_t part = size - done;
+
+        if (part > cluster_size - in_cluster)
+        {
+            part = cluster_size - in_cluster;
+        }
+
+        if (in_sector == 0 && part >= BLOCK_SECTOR_SIZE)
+        {
+            part &= ~(uint32_t) (BLOCK_SECTOR_SIZE - 1);
+            result = write_sectors(volume, sector, part >> SECTOR_SHIFT, from + done);
+        }
+        else
+        {
+            if (part > BLOCK_SECTOR_SIZE - in_sector)
+            {
+                part = BLOCK_SECTOR_SIZE - in_sector;
+            }
+
+            if (in_sector != 0)
+            {
+                result = vfs_read_sector(volume, sector, work);
+            }
+            else
+            {
+                fs_fill(work, 0, BLOCK_SECTOR_SIZE);
+            }
+
+            if (result == VFS_OK)
+            {
+                fs_copy(work + in_sector, from + done, part);
+                result = write_sector(volume, sector, work);
+            }
+        }
+
+        if (result == VFS_OK)
+        {
+            done += part;
+            file->size = old_size + done;
+            file->valid_size = file->size;
+        }
+    }
+
+    // Clusters that got no data after an error leave the chain
+    uint8_t final = VFS_OK;
+    uint32_t keep = (file->size == 0) ? 0 : (uint32_t) ((file->size - 1) >> cluster_bits) + 1;
+
+    if (allocated > keep)
+    {
+        uint32_t cut = 0;
+
+        if (keep == 0)
+        {
+            cut = file->first;
+            file->first = 0;
+            file->cursor_cluster = 0;
+        }
+        else
+        {
+            uint32_t end = 0;
+
+            final = cluster_at(volume, file, keep - 1, &end);
+
+            if (final == VFS_OK)
+            {
+                final = next_cluster(volume, end, &cut);
+            }
+
+            if (final == VFS_OK)
+            {
+                final = write_fat(volume, end, end_of_chain(fatx));
+            }
+        }
+
+        if (final == VFS_OK)
+        {
+            final = free_chain(volume, cut, allocated - keep);
+        }
+    }
+
+    // The entry gets the first cluster, the size and the time
+    if (final == VFS_OK)
+    {
+        final = read_node_entry(volume, file, old_first, data);
+    }
+
+    if (final == VFS_OK)
+    {
+        struct vfs_time now;
+        struct vfs_node parent;
+
+        fs_fill(&parent, 0, sizeof(struct vfs_node));
+        parent.is_directory = 1;
+        parent.first = file->parent_first;
+        parent.flags = file->parent_flags;
+
+        vfs_now(&now);
+        put32(fatx, data + 44, file->first);
+        put32(fatx, data + 48, (uint32_t) file->size);
+        put_times(fatx, data, &now, 1);
+        final = write_entry(volume, &parent, file->entry_position, data);
+    }
+
+    return (result != VFS_OK) ? result : final;
+}
+
+static uint8_t fatx_remove_file(struct vfs_volume * volume, struct vfs_node * parent, struct vfs_dir_entry * entry)
+{
+    struct vfs_node file = entry->node;
+    uint8_t data[ENTRY_SIZE];
+
+    if (file.is_directory)
+    {
+        return VFS_ERROR_IS_DIRECTORY;
+    }
+
+    // The entry must still be the file's
+    uint8_t result = read_node_entry(volume, &file, file.first, data);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (file.first == 0 && file.size != 0)
+    {
+        return damaged(volume);
+    }
+
+    return remove_entry(volume, parent, &file);
+}
+
+static uint8_t fatx_rename(struct vfs_volume * volume, struct vfs_node * parent, struct vfs_dir_entry * entry,
+                           struct vfs_node * new_parent, const char * name, uint32_t length)
+{
+    struct vfs_node node = entry->node;
+    struct slot_place place;
+    uint8_t data[ENTRY_SIZE];
+    uint32_t last = 0;
+    uint32_t count = 0;
+    uint8_t result = check_name(name, length);
+
+    // The new entry is a copy of the old one with the new name
+    if (result == VFS_OK)
+    {
+        result = read_node_entry(volume, &node, node.first, data);
+    }
+
+    if (result == VFS_OK)
+    {
+        result = plan_slot(volume, new_parent, NULL, 0, &place);
+    }
+
+    if (result == VFS_OK && new_parent != parent)
+    {
+        result = last_cluster(volume, parent->first, &last, &count);
+    }
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    put_name(data, name, length);
+
+    // The new entry first, then the old one is deleted
+    result = write_slot(volume, new_parent, &place, data);
+
+    if (result == VFS_OK)
+    {
+        result = read_node_entry(volume, &node, node.first, data);
+    }
+
+    if (result == VFS_OK)
+    {
+        data[0] = FATX_DELETED;
+        result = write_entry(volume, parent, node.entry_position, data);
+    }
+
+    return result;
 }
 
 static const struct vfs_operations fatx_operations = {
@@ -998,6 +1590,10 @@ static const struct vfs_operations fatx_operations = {
     .make_directory = fatx_make_directory,
     .remove_directory = fatx_remove_directory,
     .space = fatx_space,
+    .create_file = fatx_create_file,
+    .write = fatx_write,
+    .remove_file = fatx_remove_file,
+    .rename = fatx_rename,
 };
 
 uint8_t fatx_mount(struct vfs_volume * volume, const uint8_t * superblock)

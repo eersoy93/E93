@@ -7,6 +7,8 @@
 #ifndef FILE_LIBC_H
 #define FILE_LIBC_H
 
+#include <stdint.h>
+
 // The shell commands for drives, directories and files. Paths are as
 // fs/vfs.h describes them: "C:\DOCS\NEW", "C:NEW", "\DOCS", "DOCS/NEW",
 // with '\' or '/'. A path with spaces may also be put in double quotes.
@@ -44,5 +46,16 @@ void remove_directory_short(char * arguments);
 // DRIVES: lists the volumes with their letters, file systems, sizes,
 // free space, labels and where they are
 void list_drives(void);
+
+// For the file commands (libc/file_ops_libc.c too):
+//
+// Prints "<message>: <path>" for a VFS result. I/O and medium errors name
+// the device, and a read-only drive tells why.
+void print_file_error(char * path, uint8_t result);
+
+// Takes the path from the arguments of a command: the text up to its end,
+// spaces included, or a text in double quotes. Prints an error and returns
+// NULL if more follows the quotes.
+char * path_argument(char * command_name, char * arguments);
 
 #endif

@@ -251,7 +251,7 @@ static void test_read_directory(void)
     CHECK(found);
     CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 4);  // E93.ELF, GRUB, TEST.TXT, UNICODE.TXT
     CHECK(found);
-    CHECK(list_directory("/DOCS", "GPLV2.TXT", 0, &found) == 4);  // BSD3.TXT, CC0.TXT, GPLV2.TXT, LICENSE.TXT
+    CHECK(list_directory("/DOCS", "GPLV3.TXT", 0, &found) == 4);  // BSD3.TXT, CC0.TXT, GPLV3.TXT, LICENSE.TXT
     CHECK(found);
     CHECK(list_directory("/ETC", "PCI.IDS", 0, &found) == 1);
     CHECK(found);
@@ -280,7 +280,7 @@ static void check_license_file(const char * path, const char * start)
 static void test_license_files(void)
 {
     check_license_file("/docs/license.txt", "Copyright 2022-2026 Erdem Ersoy");
-    check_license_file("/docs/gplv2.txt", "\t\t    GNU GENERAL PUBLIC LICENSE");
+    check_license_file("/docs/gplv3.txt", "This license applies to GNU GRUB 2");
     check_license_file("/docs/bsd3.txt", "This license applies to src/data/pci.ids");
     check_license_file("/docs/cc0.txt", "This license applies to the fonts in src/data/fonts");
 }
@@ -401,8 +401,8 @@ static void test_pci_ids_lookup_details(void)
     CHECK(strcmp(details[0].subsystem_name, "Qemu virtual machine") == 0);
 }
 
-// The volume as the shell sees it: the CD-ROM is the current drive, C:
-// without hard disks, and cannot be written
+// The volume as the shell sees it: the CD-ROM is the current drive, D:
+// without hard disks (C: is kept for a hard disk), and cannot be written
 static void test_volume(void)
 {
     static struct vfs_dir_entry entry;
@@ -417,8 +417,8 @@ static void test_volume(void)
     CHECK(cd_mount() == ISO9660_OK);
     CHECK(iso9660_get_names() == ISO9660_NAMES_ROCK_RIDGE);
     vfs_init();
-    CHECK(cd_volume_add() == 'C');
-    CHECK(vfs_current_drive() == vfs_find_drive('c'));
+    CHECK(cd_volume_add() == 'D');
+    CHECK(vfs_current_drive() == vfs_find_drive('d'));
     CHECK(strcmp(vfs_current_drive()->label, "ISOIMAGE") == 0);
 
     CHECK(vfs_open("/boot/test.txt", &volume, &entry, path, sizeof(path)) == VFS_OK);
@@ -429,18 +429,18 @@ static void test_volume(void)
 
     // Either separator, the drive, and case do not matter; the actual
     // path has the names as on the CD
-    CHECK(vfs_open("C:\\BOOT\\Grub", &volume, &entry, path, sizeof(path)) == VFS_OK);
+    CHECK(vfs_open("D:\\BOOT\\Grub", &volume, &entry, path, sizeof(path)) == VFS_OK);
     CHECK(strcmp(path, "/boot/grub") == 0 && entry.node.is_directory);
-    CHECK(vfs_open("D:\\BOOT", &volume, &entry, NULL, 0) == VFS_ERROR_INVALID_DRIVE);
+    CHECK(vfs_open("C:\\BOOT", &volume, &entry, NULL, 0) == VFS_ERROR_INVALID_DRIVE);
     CHECK(vfs_open("/boot/missing.txt", &volume, &entry, NULL, 0) == VFS_ERROR_NOT_FOUND);
     CHECK(vfs_open("/boot/test.txt/x", &volume, &entry, NULL, 0) == VFS_ERROR_NOT_DIRECTORY);
 
     // CD keeps the case of the CD, and relative paths start there
     CHECK(vfs_change_directory("BOOT") == VFS_OK);
     vfs_format_path(vfs_current_drive(), vfs_current_drive()->current, text, sizeof(text));
-    CHECK(strcmp(text, "C:\\boot") == 0);
+    CHECK(strcmp(text, "D:\\boot") == 0);
     CHECK(vfs_open("test.txt", &volume, &entry, NULL, 0) == VFS_OK);
-    CHECK(vfs_open("C:grub", &volume, &entry, NULL, 0) == VFS_OK && entry.node.is_directory);
+    CHECK(vfs_open("D:grub", &volume, &entry, NULL, 0) == VFS_OK && entry.node.is_directory);
     CHECK(vfs_change_directory("..\\docs") == VFS_OK);
     CHECK(strcmp(vfs_current_drive()->current, "/docs") == 0);
     CHECK(vfs_change_directory("/boot/test.txt") == VFS_ERROR_NOT_DIRECTORY);
@@ -460,7 +460,7 @@ static void test_volume(void)
     CHECK(count == 4);
 
     // Read-only
-    CHECK(vfs_make_directory("C:\\NEW") == VFS_ERROR_READ_ONLY);
+    CHECK(vfs_make_directory("D:\\NEW") == VFS_ERROR_READ_ONLY);
     CHECK(vfs_remove_directory("/boot/grub") == VFS_ERROR_READ_ONLY);
     CHECK(vfs_remove_directory("/") == VFS_ERROR_IS_ROOT);
 

@@ -38,6 +38,15 @@ uint16_t fs_downcase(uint16_t character);
 // Compares UTF-8 names without regard to case (with fs_upcase)
 uint8_t fs_names_equal(const char * name_1, uint32_t length_1, const char * name_2, uint32_t length_2);
 
+// Whether the name matches the pattern, without regard to case: '*' in the
+// pattern stands for any characters (none too), '?' for one character. As
+// in DOS, ".*" at the end of the pattern also matches a name without a
+// dot, so "*.*" matches all names. Both are NUL-terminated UTF-8.
+uint8_t fs_name_matches(const char * pattern, const char * name);
+
+// Whether the text has '*' or '?'
+uint8_t fs_has_wildcards(const char * text);
+
 // Makes a name read from a disc usable in a path: '/' and '\\' become '_',
 // control characters '?', and "", "." and ".." become "_"
 void fs_clean_name(char * name);

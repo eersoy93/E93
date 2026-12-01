@@ -9,9 +9,10 @@
 # disk images made by independent tools: mkfs.fat and mtools (dosfstools,
 # mtools) for FAT, sfdisk for partition tables, mkfs.exfat (exfatprogs) and
 # exfat_image.py for exFAT, and fatx_image.py for FATX. After E93 has made
-# and removed directories, the images are checked with fsck.fat -n,
-# fsck.exfat -n, mdir and fatx_image.py. Damaged and random images must
-# not crash E93 or be written.
+# and removed directories and written, renamed, moved and deleted files,
+# the images are checked with fsck.fat -n, fsck.exfat -n, mdir and
+# fatx_image.py, and the files are read back with mcopy, exfat_image.py and
+# fatx_image.py. Damaged and random images must not crash E93 or be written.
 #
 # Usage: test_fs.py path/to/fs_tool
 
@@ -50,7 +51,7 @@ def find_tool(name):
     return None
 
 
-TOOLS = {name: find_tool(name) for name in ("mkfs.fat", "fsck.fat", "mmd", "mcopy", "mdir", "mdel",
+TOOLS = {name: find_tool(name) for name in ("mkfs.fat", "fsck.fat", "mmd", "mcopy", "mdir", "mdel", "mattrib",
                                              "sfdisk", "mkfs.exfat", "fsck.exfat", "exfatlabel")}
 
 
@@ -116,7 +117,8 @@ class Results:
 
 def fs_tool(images, *commands, floppy=None, read_only=(), cds=()):
     """Runs fs_tool with the images as disks; commands are strings
-    "command argument". Returns Results."""
+    "command argument", or "command first|second" for the commands with two
+    arguments. Returns Results."""
     arguments = [FS_TOOL]
     if floppy:
         arguments += ["-f", floppy]
@@ -127,7 +129,10 @@ def fs_tool(images, *commands, floppy=None, read_only=(), cds=()):
     for command in commands:
         name, _, argument = command.partition(" ")
         arguments.append(name)
-        if name not in ("drives", "pwd", "change", "eject", "insert", "cp437", "upcase", "cdinfo"):
+        if name in ("write", "append", "rename", "copy", "match"):
+            first, _, second = argument.partition("|")
+            arguments += [first, second]
+        elif name not in ("drives", "pwd", "change", "eject", "insert", "cp437", "upcase", "cdinfo"):
             arguments.append(argument)
     result = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     text = result.stdout.decode("utf-8", "replace")
@@ -418,6 +423,10 @@ def test_fat_variant(name, fat_bits, size_kb, options, label):
     check_contents([image], "C:", contents)
     print("  FAT%d, %s: %d directories made, %d removed, fsck.fat clean" % (fat_bits, " ".join(options) or "defaults",
                                                                            len(made + growth), len(made + growth)))
+    written = test_file_writing(image, fat_tools(image), fat_layout(image)["cluster"])
+    check_contents([image], "C:", contents)
+    print("  FAT%d, %s: %d files written, added to, renamed, moved and deleted" %
+          (fat_bits, " ".join(options) or "defaults", written))
 
 
 def test_fat():
@@ -447,6 +456,12 @@ def test_fat():
         results = fs_tool([image], "rmdir C:\\D000", "mkdir C:\\A long directory name", "mkdir C:\\D000")
         check([status for _, _, status in results.items] == ["OK", "ERROR The root directory is full", "OK"],
               results.text)
+        # Files need entries too; a rename that needs more entries fails
+        # and leaves the entry as it was
+        results = fs_tool([image], "newfile C:\\NEW.TXT", "rename C:\\D001|C:\\A long name for D001",
+                          "rename C:\\D001|C:\\D1", "dir C:\\D1")
+        check([status for _, _, status in results.items] ==
+              ["ERROR The root directory is full", "ERROR The root directory is full", "OK", "OK"], results.text)
         fsck_fat(image)
     print("  FAT12 and FAT16: a full root directory")
 
@@ -466,6 +481,21 @@ def test_fat():
     check(digest(image) == before, "a full disk was written")
     fsck_fat(image)
     print("  FAT16: a nearly full volume")
+
+    # Files on a full volume, and a read-only file
+    image = make_fat("fullfiles.img", 12, 1440)
+    test_disk_full(image, fat_tools(image))
+    image = make_fat("attributes.img", 12, 1440)
+    tool("mcopy", "-i", image, make_file("source", b"keep me\n"), "::/KEEP.TXT")
+    if have("mattrib"):
+        tool("mattrib", "-i", image, "+r", "::/KEEP.TXT")
+        results = fs_tool([image], "del C:/KEEP.TXT", "rename C:/KEEP.TXT|C:/kept.txt", "del C:/kept.txt")
+        check([status for _, _, status in results.items] == ["ERROR Access denied", "OK", "ERROR Access denied"],
+              results.text)
+        check_files(image, fat_tools(image), {"/kept.txt": b"keep me\n"}, [], gone=["/KEEP.TXT"])
+    else:
+        SKIPPED.append("the read-only attribute test (mattrib is not installed)")
+    print("  FAT12: files on a full volume, a read-only file")
 
 
 # Partitions
@@ -679,6 +709,7 @@ def test_exfat_variant(name, size, options):
         expect(results, len(commands) + len(errors) + index, "OK")
 
     output = fsck_exfat(image)
+    exfat_tool("check", image, "0")
     directories = sum(1 for data in contents.values() if data is None) + len(made + growth + root_growth) - \
         len(removed) + 1
     check("directories %d," % directories in output, "fsck.exfat counts:\n%s" % output)
@@ -689,6 +720,24 @@ def test_exfat_variant(name, size, options):
                                                      if path not in removed}))
     print("  exFAT, %s: %d directories made, %d removed, fsck.exfat clean" %
           (" ".join(options) or "defaults", len(made + growth + root_growth), len(removed)))
+
+    boot = read_bytes(image, 0, 512)
+    written = test_file_writing(image, exfat_tools(image), 1 << (boot[108] + boot[109]))
+    # A file without a FAT chain (NoFatChain) gets one when it grows; a
+    # directory with one is moved
+    added = pattern(9000, 50)
+    results = fs_tool([image], "append C:/contiguous.bin|" + make_file("tail", added),
+                      "rename C:/Contiguous Directory|C:/docs/Contiguous moved",
+                      "rename C:/fragmented.bin|C:/docs/fragmented moved.bin", "space C")
+    all_ok(results)
+    check(free_in(results, 3) == space([image]), "the free count of E93 is wrong after the moves")
+    check_files(image, exfat_tools(image), {"/contiguous.bin": pattern(70000, 7) + added,
+                                            "/docs/Contiguous moved/small.txt": b"small\n",
+                                            "/docs/fragmented moved.bin": pattern(80000, 6)},
+                ["/docs/Contiguous moved", "/docs/Contiguous moved/Sub"],
+                gone=["/Contiguous Directory", "/fragmented.bin"])
+    print("  exFAT, %s: %d files written, added to, renamed, moved and deleted" %
+          (" ".join(options) or "defaults", written))
     return image
 
 
@@ -754,6 +803,10 @@ def test_exfat():
     table = drives([volume])
     check(table[0]["letter"] == "C" and int(table[0]["ro"]) & READ_ONLY_FEATURE, "bad up-case table: %r" % table)
     print("  exFAT: damaged boot regions, VolumeDirty, a bad up-case table")
+
+    image = make_exfat("exfull.img", 8 << 20)
+    test_disk_full(image, exfat_tools(image))
+    print("  exFAT: files on a full volume")
 
 
 # FATX
@@ -821,6 +874,9 @@ def test_fatx_variant(name, size, sectors_per_cluster, expected_fs, *root):
         check(("/" + path in listing) == (path not in removed), "fatx_image.py: /%s" % path)
     print("  %s, %d sectors per cluster: %d directories made, %d removed, checker clean" %
           (expected_fs, sectors_per_cluster, len(made + growth), len(removed)))
+    written = test_file_writing(image, fatx_tools(image), sectors_per_cluster * 512, long_names=False)
+    print("  %s, %d sectors per cluster: %d files written, added to, renamed, moved and deleted" %
+          (expected_fs, sectors_per_cluster, written))
 
 
 def test_fatx():
@@ -831,6 +887,11 @@ def test_fatx():
     test_fatx_variant("xtaf16.img", 32 << 20, 32, "XTAF")
     test_fatx_variant("xtaf32.img", 40 << 20, 1, "XTAF")
     test_fatx_variant("xtafroot.img", 32 << 20, 8, "XTAF", "5")
+    for command in ("mkfs", "mkxtaf"):
+        image = path_in_temp("full%s.img" % command)
+        fatx_tool(command, image, str(8 << 20), "0", "32")
+        test_disk_full(image, fatx_tools(image))
+    print("  FATX and XTAF: files on a full volume")
 
     # The fixed partitions of an original Xbox disk: X and C have FATX
     # superblocks, the others are missing
@@ -922,6 +983,186 @@ def test_floppy():
     expect(results, 12, "ERROR No medium in the drive on Floppy A:")
     expect(results, 14, "OK")
     print("  Floppy drive A:: no partitions, a media change, no disk")
+
+
+# Files: E93 makes, writes, deletes and renames them; the independent tools
+# check the volumes and read the files back
+
+
+def space(images, drive="C"):
+    """E93's free bytes of the drive, counted when it is mounted."""
+    line = expect(fs_tool(images, "space " + drive), 0, "OK")[0]
+    return int(line.split("free=")[1])
+
+
+def free_in(results, index):
+    """The free bytes that the "space" command at index printed."""
+    return int(expect(results, index, "OK")[0].split("free=")[1])
+
+
+def binary_output(command):
+    environment = dict(os.environ, MTOOLS_SKIP_CHECK="1", LC_ALL="C.UTF-8")
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
+    check(result.returncode == 0, "%s failed:\n%s" % (" ".join(command), result.stderr.decode("utf-8", "replace")))
+    return result.stdout
+
+
+def fat_tools(image):
+    """How the independent tools check a FAT volume and read its files."""
+    return {"read": lambda path: binary_output([TOOLS["mcopy"], "-i", image, "::" + path, "-"]),
+            "paths": lambda: mdir_paths(image), "fsck": lambda: fsck_fat(image)}
+
+
+def check_exfat(image):
+    """fsck.exfat, and the allocation check of exfat_image.py, which finds
+    clusters that are marked as used but are not (fsck.exfat does not)."""
+    fsck_exfat(image)
+    exfat_tool("check", image, "0")
+
+
+def exfat_tools(image):
+    script = os.path.join(TESTS_DIRECTORY, "exfat_image.py")
+    return {"read": lambda path: binary_output([sys.executable, script, "cat", image, "0", path]),
+            "paths": lambda: set(exfat_listing(image)), "fsck": lambda: check_exfat(image)}
+
+
+def fatx_check(image):
+    result = fatx_tool("check", image, "0", accept_failure=True)
+    check(result.returncode == 0, "fatx_image.py check:\n%s" % result.stdout)
+
+
+def fatx_tools(image):
+    script = os.path.join(TESTS_DIRECTORY, "fatx_image.py")
+    return {"read": lambda path: binary_output([sys.executable, script, "cat", image, "0", path]),
+            "paths": lambda: set(fatx_listing(image)), "fsck": lambda: fatx_check(image)}
+
+
+def check_files(image, tools, files, directories, gone=()):
+    """The volume is clean, has the files with their data and the
+    directories, and not the paths of gone; E93 reads the files too."""
+    tools["fsck"]()
+    paths = tools["paths"]()
+    for path, data in files.items():
+        check(path in paths, "%s is not on %s: %r" % (path, image, sorted(paths)))
+        got = tools["read"](path)
+        check(got == data, "%s on %s: %d bytes differ from the %d written" % (path, image, len(got), len(data)))
+    for path in directories:
+        check(path in paths, "directory %s is not on %s" % (path, image))
+    for path in gone:
+        check(path not in paths, "%s is still on %s" % (path, image))
+    results = fs_tool([image], *["type C:" + path for path in files])
+    for index, path in enumerate(files):
+        got = "\n".join(expect(results, index, "OK")).encode("utf-8", "surrogateescape")
+        check(got.rstrip(b"\n") == files[path].rstrip(b"\n"), "E93 reads %s differently" % path)
+
+
+def test_file_writing(image, tools, cluster_size, long_names=True):
+    """Makes files of many sizes, adds to them, renames and moves files and
+    directories, deletes files, and checks each step with the tools."""
+    def host(data, index):
+        return make_file("data%d" % index, data)
+
+    files = {
+        "/empty.txt": b"",
+        "/one.txt": b"x",
+        "/sector.bin": pattern(512, 30),
+        "/sector and one.bin": pattern(513, 31),
+        "/cluster.bin": pattern(cluster_size, 32),
+        "/clusters and more.bin": pattern(2 * cluster_size + 100, 33),
+        "/big file.bin": pattern(200000, 34),
+        "/sub/inside.txt": pattern(5000, 35),
+    }
+    if long_names:
+        files["/" + "A long file name " * 13 + "end.txt"] = pattern(1000, 36)
+        files["/\u015eu \u00e7ok \u00f6zel dosya.txt"] = b"unicode name\n"
+        files["/lower.txt"] = b"lower case\n"
+        files["/plus+semi;colon=.txt"] = b"long only characters\n"
+    commands = ["mkdir C:/sub"]
+    for index, (path, data) in enumerate(files.items()):
+        commands.append("write C:%s|%s" % (path, host(data, index)) if data else "newfile C:" + path)
+    results = fs_tool([image], *(commands + ["space C"]))
+    all_ok(results)
+    check(free_in(results, len(commands)) == space([image]), "the free count of E93 is wrong after writing")
+    check_files(image, tools, files, ["/sub"])
+
+    # Adding to files, renaming in a directory (also only the case of the
+    # name), moving files and directories, deleting
+    added = [pattern(3000, 40), pattern(1000, 41), b"no longer empty\n"]
+    commands = ["append C:/one.txt|" + host(added[0], 40), "append C:/sector.bin|" + host(added[1], 41),
+                "append C:/empty.txt|" + host(added[2], 42), "rename C:/one.txt|C:/One.TXT",
+                "rename C:/sector.bin|C:/sub/moved sector.bin", "mkdir C:/parent",
+                "rename C:/sub|C:/parent/sub moved", "rename C:/parent/sub moved/inside.txt|C:/inside again.txt",
+                "del C:/big file.bin", "rename C:/parent|C:/parent", "rename C:/cluster.bin|C:/CLUSTER.BIN"]
+    errors = [
+        ("rename C:/parent|C:/parent/sub moved/inner", "ERROR A directory cannot be moved into itself"),
+        ("rename C:/parent|C:/parent/inner", "ERROR A directory cannot be moved into itself"),
+        ("rename C:/empty.txt|C:/ONE.txt", "ERROR A file or directory with this name exists"),
+        ("rename C:/nothing|C:/x", "ERROR File not found"),
+        ("rename C:/empty.txt|C:/missing/x", "ERROR File not found"),
+        ("rename C:/empty.txt|C:/bad*name", "ERROR Invalid name"),
+        ("newfile C:/EMPTY.TXT", "ERROR A file or directory with this name exists"),
+        ("newfile C:/bad?name", "ERROR Invalid name"),
+        ("del C:/parent", "ERROR This is a directory"),
+        ("del C:/nothing", "ERROR File not found"),
+        ("write C:/parent|" + host(b"x", 43), "ERROR A file or directory with this name exists"),
+        ("rmdir C:/parent", "ERROR The directory is not empty"),
+    ]
+    results = fs_tool([image], *(commands + [command for command, _ in errors] + ["space C"]))
+    for index in range(len(commands)):
+        expect(results, index, "OK")
+    for offset, (command, status) in enumerate(errors):
+        expect(results, len(commands) + offset, status)
+    check(free_in(results, len(commands) + len(errors)) == space([image]),
+          "the free count of E93 is wrong after deleting")
+    files["/One.TXT"] = files.pop("/one.txt") + added[0]
+    files["/parent/sub moved/moved sector.bin"] = files.pop("/sector.bin") + added[1]
+    files["/empty.txt"] = added[2]
+    files["/inside again.txt"] = files.pop("/sub/inside.txt")
+    files["/CLUSTER.BIN"] = files.pop("/cluster.bin")
+    del files["/big file.bin"]
+    check_files(image, tools, files, ["/parent", "/parent/sub moved"],
+                gone=["/one.txt", "/sector.bin", "/sub", "/big file.bin", "/cluster.bin"])
+
+    # Everything goes again
+    commands = ["del C:" + path for path in files] + ["rmdir C:/parent/sub moved", "rmdir C:/parent", "space C"]
+    results = fs_tool([image], *commands)
+    all_ok(results)
+    check(free_in(results, len(commands) - 1) == space([image]), "the free count of E93 is wrong at the end")
+    check_files(image, tools, {}, [], gone=list(files) + ["/parent"])
+    return len(files)
+
+
+def test_disk_full(image, tools):
+    """A file larger than the free space is not left behind; the last free
+    clusters can be used; nothing leaks."""
+    free = space([image])
+    too_big = make_file("too big", pattern(free + 5000, 60))
+    results = fs_tool([image], "newfile C:/first.txt", "write C:/too big.bin|" + too_big, "space C",
+                      "append C:/first.txt|" + too_big, "space C")
+    statuses = [status for _, _, status in results.items]
+    check(statuses == ["OK", "ERROR The disk is full", "OK", "ERROR The disk is full", "OK"], results.text)
+    check(free_in(results, 2) == free, "a file that did not fit took space:\n%s" % results.text)
+    # The part of first.txt that fitted stays in it, as the tools see too
+    first = tools["read"]("/first.txt")
+    check(len(first) == free and first == pattern(free + 5000, 60)[:free], "first.txt: %d bytes" % len(first))
+    check(free_in(results, 4) == 0 and space([image]) == 0, "the disk is not full:\n%s" % results.text)
+    check_files(image, tools, {}, [], gone=["/too big.bin"])
+    results = fs_tool([image], "write C:/one more.bin|" + make_file("byte", b"y"), "del C:/first.txt", "space C")
+    statuses = [status for _, _, status in results.items]
+    check(statuses == ["ERROR The disk is full", "OK", "OK"] and free_in(results, 2) == free, results.text)
+    check_files(image, tools, {}, [], gone=["/first.txt", "/one more.bin"])
+
+
+def test_matching():
+    cases = [("*.*", "README", True), ("*.*", "a.b.c", True), ("*.TXT", "notes.txt", True), ("*.txt", "a.txt.bak", False),
+             ("a?c", "abc", True), ("a?c", "ac", False), ("*", "", True), ("*a*", "xyz", False),
+             ("*b*", "abc", True), ("d*.t?t", "Doc.TXT", True), ("*.", "a.txt", False),
+             ("\u015f*", "\u015eu", True), ("x*y*z", "xaaybbz", True), ("x*y*z", "xaaybb", False)]
+    results = fs_tool([], *["match %s|%s" % (pattern_text, name) for pattern_text, name, _ in cases])
+    for index, (pattern_text, name, wanted) in enumerate(cases):
+        got = expect(results, index, "OK") == ["yes"]
+        check(got == wanted, "%r matches %r: %r" % (pattern_text, name, got))
+    print("  Wildcards: %d names" % len(cases))
 
 
 # Damaged and random images
@@ -1077,6 +1318,7 @@ def main(arguments):
         try:
             print("File system tests:")
             test_characters()
+            test_matching()
             test_fat()
             test_partitions()
             test_exfat()

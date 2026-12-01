@@ -21,6 +21,7 @@
 #   fatx_image.py mkdir IMAGE LOCATION PATH
 #   fatx_image.py put IMAGE LOCATION PATH SOURCE_FILE
 #   fatx_image.py ls IMAGE LOCATION
+#   fatx_image.py cat IMAGE LOCATION PATH
 #   fatx_image.py check IMAGE LOCATION
 # Sizes and offsets are in bytes. A LOCATION is the offset of the volume,
 # or OFFSET:SIZE when the volume does not go on to the end of the image.
@@ -142,6 +143,17 @@ class FatxVolume:
             if is_directory:
                 result.update(self.tree(first_cluster, path))
         return result
+
+    def read_file(self, path):
+        """The data of a file, as its entry and its chain give it."""
+        parent_path, _, name = path.rstrip("/").rpartition("/")
+        for _, raw in self.entries(self.find(parent_path)):
+            if raw[0] != DELETED and raw[2:2 + raw[0]].decode("latin-1").lower() == name.lower():
+                first_cluster, size = struct.unpack_from(self.order + "II", raw, 44)
+                if size == 0:
+                    return b""
+                return b"".join(self.read_cluster(cluster) for cluster in self.chain(first_cluster))[:size]
+        raise ValueError("%s not found" % path)
 
     def allocate(self):
         for cluster in range(1, self.clusters + 1):
@@ -335,6 +347,8 @@ def main(arguments):
     elif command == "ls":
         for name, (is_directory, size, _) in sorted(volume.tree().items()):
             print("%s\t%s\t%d" % ("D" if is_directory else "F", name, size))
+    elif command == "cat":
+        sys.stdout.buffer.write(volume.read_file(arguments[3]))
     elif command == "check":
         problems = volume.check()
         for problem in problems:

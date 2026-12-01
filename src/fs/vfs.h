@@ -25,7 +25,8 @@
 // partitions X, Y, Z, C, E, F; the Xbox 360 partitions SysExt, SysExt2,
 // compatibility and Data; or the whole disk). Only volumes with a file
 // system that E93 knows get a letter. The CD-ROM drive gets the letter after
-// them. The letters are given once, at startup.
+// them, but at least D:, so that C: is always a hard disk letter. The
+// letters are given once, at startup.
 //
 // Paths: "X:" chooses a drive, then a path with '\' or '/' between its
 // names; it starts at the root directory of the drive if it starts with a
@@ -56,6 +57,11 @@
 #define VFS_ERROR_IS_ROOT         20   // The root directory cannot be removed
 #define VFS_ERROR_IS_CURRENT      21   // The current directory of a drive cannot be removed
 #define VFS_ERROR_NO_DRIVE        22   // No current drive
+#define VFS_ERROR_ACCESS_DENIED   23   // A read-only file cannot be deleted or overwritten
+#define VFS_ERROR_INTO_ITSELF     24   // A directory cannot be moved into itself
+#define VFS_ERROR_TOO_LARGE       25   // Larger than the file system allows (4 GB - 1 for FAT and FATX)
+#define VFS_ERROR_SAME_FILE       26   // A file cannot be copied onto itself
+#define VFS_ERROR_OTHER_DRIVE     27   // A rename cannot move an entry to another drive
 
 // The file systems
 #define VFS_FS_NONE      0
@@ -182,6 +188,27 @@ struct vfs_operations
     uint8_t (* remove_directory)(struct vfs_volume * volume, struct vfs_node * parent,
                                  struct vfs_dir_entry * entry);
 
+    // Writing files; NULL for read-only file systems. The parent of an
+    // entry is the directory that has it. The volume's free space,
+    // allocation structures and dirty marks are right again when each of
+    // these returns, whether it succeeded or not.
+    //
+    // Makes an empty file with the time of vfs_now(), and fills entry with it
+    uint8_t (* create_file)(struct vfs_volume * volume, struct vfs_node * parent, const char * name,
+                            uint32_t length, struct vfs_dir_entry * entry);
+    // Adds size bytes at the end of the file (file->size), and writes its
+    // new size, first cluster and the time of vfs_now() into its entry. If
+    // it fails, the file keeps the bytes that were written before the error.
+    uint8_t (* write)(struct vfs_volume * volume, struct vfs_node * file, const void * buffer, uint32_t size);
+    // Removes a file and frees its clusters
+    uint8_t (* remove_file)(struct vfs_volume * volume, struct vfs_node * parent, struct vfs_dir_entry * entry);
+    // Gives the entry (a file or a directory) a new name in new_parent, which
+    // is the same pointer as parent when it is the same directory. The new
+    // name must not be another entry's; the caller checks that, and that a
+    // directory is not moved into itself.
+    uint8_t (* rename)(struct vfs_volume * volume, struct vfs_node * parent, struct vfs_dir_entry * entry,
+                       struct vfs_node * new_parent, const char * name, uint32_t length);
+
     // The size of the data area and the free bytes in it
     uint8_t (* space)(struct vfs_volume * volume, uint64_t * total, uint64_t * free);
 };
@@ -209,8 +236,8 @@ struct vfs_volume
     } fs;
 };
 
-// Gives the date and time for new directories; without one (or if it
-// gives year 0), 2026-01-01 00:00:00 is used
+// Gives the date and time for new directories and files and for written
+// files; without one (or if it gives year 0), 2026-01-01 00:00:00 is used
 typedef void (* vfs_clock_function)(struct vfs_time * now);
 void vfs_set_clock(vfs_clock_function function);
 void vfs_now(struct vfs_time * now);
@@ -259,6 +286,53 @@ uint8_t vfs_change_directory(const char * input);
 uint8_t vfs_make_directory(const char * input);
 uint8_t vfs_remove_directory(const char * input);
 
+// Finds the directory of the last name of a path and copies that name
+// (in the case typed) to name: for "C:\DOCS\NEW.TXT" the directory
+// C:\DOCS and "NEW.TXT". With actual_path, also writes the path of the
+// directory with the names as they are on the disk. The name is empty for
+// a root directory.
+uint8_t vfs_open_parent(const char * input, struct vfs_volume ** volume, struct vfs_dir_entry * parent,
+                        char * name, uint32_t name_size, char * actual_path, uint32_t actual_size);
+
+// Finds a name in a directory, as vfs_walk() does for each name of a path
+uint8_t vfs_lookup(struct vfs_volume * volume, struct vfs_node * directory, const char * name,
+                   struct vfs_dir_entry * entry);
+
+// The directory that has the entry, from what the entry knows of it
+void vfs_parent_node(const struct vfs_dir_entry * entry, struct vfs_node * parent);
+
+// Whether two entries are the same entry of the same volume
+uint8_t vfs_same_entry(const struct vfs_volume * volume_1, const struct vfs_dir_entry * entry_1,
+                       const struct vfs_volume * volume_2, const struct vfs_dir_entry * entry_2);
+
+// VFS_OK if files can be written on the volume, or else VFS_ERROR_READ_ONLY
+uint8_t vfs_check_writable(struct vfs_volume * volume);
+
+// Writing files: vfs_create_file() makes an empty file in the directory
+// (VFS_ERROR_EXISTS if the name is taken) and fills entry with it, and
+// vfs_write_file() adds bytes at its end. A file that could not be written
+// whole is to be deleted with vfs_delete_file().
+uint8_t vfs_create_file(struct vfs_volume * volume, struct vfs_node * directory, const char * name,
+                        struct vfs_dir_entry * entry);
+uint8_t vfs_write_file(struct vfs_volume * volume, struct vfs_dir_entry * file, const void * buffer, uint32_t size);
+
+// Deletes a file: VFS_ERROR_IS_DIRECTORY for a directory, and
+// VFS_ERROR_ACCESS_DENIED if it has the read-only attribute
+uint8_t vfs_delete_file(struct vfs_volume * volume, struct vfs_dir_entry * file);
+
+// Copies the source file, which may be on another volume, to a new file of
+// the name in the directory, through the buffer. A copy that fails is
+// deleted again.
+uint8_t vfs_copy_file(struct vfs_volume * from, struct vfs_dir_entry * source, struct vfs_volume * to,
+                      struct vfs_node * directory, const char * name, void * buffer, uint32_t buffer_size);
+
+// Renames or moves a file or a directory to the path destination on the
+// same volume, whose directory must exist and whose name must not be
+// another entry's (a name that differs only in case is the same entry).
+// A drive's current directory that is moved keeps being its current
+// directory, at its new path.
+uint8_t vfs_rename(const char * source, const char * destination);
+
 // Writes the current directory of the volume as the user sees it: "C:\",
 // "C:\DOCS\NEW"
 void vfs_format_path(const struct vfs_volume * volume, const char * path, char * text, uint32_t size);
@@ -277,6 +351,7 @@ uint8_t vfs_block_result(uint8_t result);
 uint8_t vfs_read_sector(struct vfs_volume * volume, uint32_t sector, void * buffer);
 uint8_t vfs_write_sector(struct vfs_volume * volume, uint32_t sector, const void * buffer);
 uint8_t vfs_read_sectors(struct vfs_volume * volume, uint32_t sector, uint32_t count, void * buffer);
+uint8_t vfs_write_sectors(struct vfs_volume * volume, uint32_t sector, uint32_t count, const void * buffer);
 
 // The file system drivers (fs/fat.c, fs/exfat.c, fs/fatx.c for FATX and XTAF). Each checks
 // whether the volume has its file system: VFS_ERROR_NO_FILE_SYSTEM if not,

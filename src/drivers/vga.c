@@ -23,9 +23,10 @@
 #define VGA_PORT_DAC_DATA      0x3C9
 #define VGA_PORT_GC_INDEX      0x3CE
 #define VGA_PORT_GC_DATA       0x3CF
-#define VGA_PORT_CRTC_INDEX    0x3D4
-#define VGA_PORT_CRTC_DATA     0x3D5
-#define VGA_PORT_INPUT_STATUS  0x3DA  // Reading it resets the attribute flip-flop
+#define VGA_PORT_MISC_READ     0x3CC
+#define VGA_PORT_CRTC_COLOR    0x3D4  // Index; the data port is the next one
+#define VGA_PORT_CRTC_MONO     0x3B4
+#define VGA_INPUT_STATUS_OFFSET 6     // 3DAh or 3BAh; reading it resets the attribute flip-flop
 
 // Register numbers used directly by the driver
 
@@ -66,7 +67,7 @@ static const struct vga_registers registers_text_40x25 = {
      0x9C, 0x8E, 0x8F, 0x14, 0x1F, 0x96, 0xB9, 0xA3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF},
-    0x0C, 0x08
+    0x0C, 0x0F, 0x08
 };
 
 // 80x25 text, 9x16 characters (BIOS mode 03h)
@@ -78,7 +79,7 @@ static const struct vga_registers registers_text_80x25 = {
      0x9C, 0x8E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF},
-    0x0C, 0x08
+    0x0C, 0x0F, 0x08
 };
 
 // 80x50 text: mode 03h with 9x8 characters
@@ -90,7 +91,7 @@ static const struct vga_registers registers_text_80x50 = {
      0x9C, 0x8E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF},
-    0x0C, 0x08
+    0x0C, 0x0F, 0x08
 };
 
 // 90x30 text: 8x16 characters on 720x480. The 28 MHz dot clock of mode 03h
@@ -104,7 +105,7 @@ static const struct vga_registers registers_text_90x30 = {
      0xEA, 0x8C, 0xDF, 0x2D, 0x1F, 0xE7, 0x04, 0xA3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF},
-    0x0C, 0x00
+    0x0C, 0x0F, 0x00
 };
 
 // 90x60 text: the 90x30 mode with 8x8 characters
@@ -116,7 +117,7 @@ static const struct vga_registers registers_text_90x60 = {
      0xEA, 0x8C, 0xDF, 0x2D, 0x1F, 0xE7, 0x04, 0xA3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF},
-    0x0C, 0x00
+    0x0C, 0x0F, 0x00
 };
 
 // 640x480, 16 colors in 4 bit planes (BIOS mode 12h)
@@ -128,7 +129,7 @@ static const struct vga_registers registers_640x480x4 = {
      0xEA, 0x8C, 0xDF, 0x28, 0x00, 0xE7, 0x04, 0xE3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x0F, 0xFF},
-    0x01, 0x00
+    0x01, 0x0F, 0x00
 };
 
 // 320x200, 256 colors, one byte per pixel with chain 4 (BIOS mode 13h)
@@ -140,7 +141,7 @@ static const struct vga_registers registers_320x200x8 = {
      0x9C, 0x8E, 0x8F, 0x28, 0x40, 0x96, 0xB9, 0xA3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF},
-    0x41, 0x00
+    0x41, 0x0F, 0x00
 };
 
 // 320x240, 256 colors, unchained planes and square pixels (Mode X)
@@ -152,7 +153,7 @@ static const struct vga_registers registers_mode_x = {
      0xEA, 0xAC, 0xDF, 0x28, 0x00, 0xE7, 0x06, 0xE3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF},
-    0x41, 0x00
+    0x41, 0x0F, 0x00
 };
 
 // 320x200, 256 colors, unchained planes: mode 13h without chain 4 (Mode Y)
@@ -164,25 +165,89 @@ static const struct vga_registers registers_mode_y = {
      0x9C, 0x8E, 0x8F, 0x28, 0x00, 0x96, 0xB9, 0xE3,
      0xFF},
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x05, 0x0F, 0xFF},
-    0x41, 0x00
+    0x41, 0x0F, 0x00
 };
 
-// The list shown by the VGAMODE command; the index is the mode number
-static const struct vga_mode vga_modes[] = {
-    {"40x25 text", "mode 01h", VGA_MEMORY_TEXT, 40, 25, 40, 25, 16, &registers_text_40x25},
-    {"80x25 text", "mode 03h", VGA_MEMORY_TEXT, 80, 25, 80, 25, 16, &registers_text_80x25},
-    {"80x50 text", "", VGA_MEMORY_TEXT, 80, 50, 80, 50, 8, &registers_text_80x50},
-    {"90x30 text", "", VGA_MEMORY_TEXT, 90, 30, 90, 30, 16, &registers_text_90x30},
-    {"90x60 text", "", VGA_MEMORY_TEXT, 90, 60, 90, 60, 8, &registers_text_90x60},
-    {"640x480x4", "mode 12h", VGA_MEMORY_PLANAR_4, 640, 480, 80, 30, 16, &registers_640x480x4},
-    {"320x200x8", "mode 13h", VGA_MEMORY_LINEAR_8, 320, 200, 40, 25, 8, &registers_320x200x8},
-    {"320x240x8", "Mode X", VGA_MEMORY_UNCHAINED_8, 320, 240, 40, 30, 8, &registers_mode_x},
-    {"320x200x8", "Mode Y", VGA_MEMORY_UNCHAINED_8, 320, 200, 40, 25, 8, &registers_mode_y}
+// 80x25 monochrome text, 9x16 characters at 0xB0000 (BIOS mode 07h): the
+// timing of mode 03h with the monochrome I/O addresses. The underline
+// location of the BIOS (0Dh) is turned off, so that no console color is
+// underlined.
+static const struct vga_registers registers_mono_text = {
+    0x66,
+    {0x03, 0x00, 0x03, 0x00, 0x02},
+    {0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F,
+     0x00, 0x4F, 0x0D, 0x0E, 0x00, 0x00, 0x00, 0x00,
+     0x9C, 0x8E, 0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3,
+     0xFF},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0A, 0x00, 0xFF},
+    0x0C, 0x0F, 0x08
 };
+
+// 640x350 monochrome graphics (BIOS mode 0Fh): planes 0 and 2 are shown,
+// with the monochrome I/O addresses
+static const struct vga_registers registers_640x350_mono = {
+    0xA2,
+    {0x03, 0x01, 0x0F, 0x00, 0x06},
+    {0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0xBF, 0x1F,
+     0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+     0x83, 0x85, 0x5D, 0x28, 0x0F, 0x63, 0xBA, 0xE3,
+     0xFF},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x05, 0xFF},
+    0x01, 0x05, 0x00
+};
+
+// 640x480, 2 colors (BIOS mode 11h): the timing of mode 12h with only
+// plane 0 shown
+static const struct vga_registers registers_640x480_mono = {
+    0xE3,
+    {0x03, 0x01, 0x0F, 0x00, 0x06},
+    {0x5F, 0x4F, 0x50, 0x82, 0x54, 0x80, 0x0B, 0x3E,
+     0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+     0xEA, 0x8C, 0xDF, 0x28, 0x00, 0xE7, 0x04, 0xC3,
+     0xFF},
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x01, 0xFF},
+    0x01, 0x01, 0x00
+};
+
+#define TEXT VIDEO_MODEL_TEXT
+#define PLANAR VIDEO_MODEL_PLANAR
+#define MONO VIDEO_FLAG_MONO
+
+// The VGA modes of the VIDMODE command; the index is the mode number.
+// Modes 0-8 keep their numbers, which GRUB menus use (vga_mode=N).
+static const struct vga_mode vga_modes[] = {
+    {"mode 01h", TEXT, 0, 0, 40, 25, 40, 25, 16, 0xB8000, &registers_text_40x25},
+    {"mode 03h", TEXT, 0, 0, 80, 25, 80, 25, 16, 0xB8000, &registers_text_80x25},
+    {"", TEXT, 0, 0, 80, 50, 80, 50, 8, 0xB8000, &registers_text_80x50},
+    {"", TEXT, 0, 0, 90, 30, 90, 30, 16, 0xB8000, &registers_text_90x30},
+    {"", TEXT, 0, 0, 90, 60, 90, 60, 8, 0xB8000, &registers_text_90x60},
+    {"mode 12h", PLANAR, 0, 4, 640, 480, 80, 30, 16, 0xA0000, &registers_640x480x4},
+    {"mode 13h", VIDEO_MODEL_CHAIN4, 0, 8, 320, 200, 40, 25, 8, 0xA0000, &registers_320x200x8},
+    {"Mode X", VIDEO_MODEL_UNCHAINED, 0, 8, 320, 240, 40, 30, 8, 0xA0000, &registers_mode_x},
+    {"Mode Y", VIDEO_MODEL_UNCHAINED, 0, 8, 320, 200, 40, 25, 8, 0xA0000, &registers_mode_y},
+    {"mode 07h", TEXT, MONO, 0, 80, 25, 80, 25, 16, 0xB0000, &registers_mono_text},
+    {"mode 0Fh", PLANAR, MONO, 2, 640, 350, 80, 21, 16, 0xA0000, &registers_640x350_mono},
+    {"mode 11h", PLANAR, MONO, 1, 640, 480, 80, 30, 16, 0xA0000, &registers_640x480_mono}
+};
+
+#undef TEXT
+#undef PLANAR
+#undef MONO
 
 #define VGA_MODE_COUNT (sizeof(vga_modes) / sizeof(vga_modes[0]))
 
-static const struct vga_mode * current_mode = NULL;
+// What the console draws on in graphics modes: a VGA mode, or a planar
+// Super VGA mode
+static struct
+{
+    uint8_t model;           // VIDEO_MODEL_TEXT when nothing is drawn
+    uint16_t width;
+    uint16_t height;
+    uint32_t pitch;          // Bytes per scan line (of a plane)
+    uint8_t char_height;
+    uint8_t rows;
+    uint8_t graphics_mode;   // Graphics controller register 5 of the mode
+} surface = {VIDEO_MODEL_TEXT, 0, 0, 0, 16, 0, 0};
 
 
 // Register Access
@@ -199,16 +264,26 @@ static void gc_write(uint8_t index, uint8_t value)
     port_byte_out(VGA_PORT_GC_DATA, value);
 }
 
+static uint8_t gc_read(uint8_t index)
+{
+    port_byte_out(VGA_PORT_GC_INDEX, index);
+    return port_byte_in(VGA_PORT_GC_DATA);
+}
+
 static void crtc_write(uint8_t index, uint8_t value)
 {
-    port_byte_out(VGA_PORT_CRTC_INDEX, index);
-    port_byte_out(VGA_PORT_CRTC_DATA, value);
+    uint16_t port = vga_crtc_port();
+
+    port_byte_out(port, index);
+    port_byte_out((uint16_t) (port + 1), value);
 }
 
 static uint8_t crtc_read(uint8_t index)
 {
-    port_byte_out(VGA_PORT_CRTC_INDEX, index);
-    return port_byte_in(VGA_PORT_CRTC_DATA);
+    uint16_t port = vga_crtc_port();
+
+    port_byte_out(port, index);
+    return port_byte_in((uint16_t) (port + 1));
 }
 
 // The flip-flop must be in the index state, see attribute_reset()
@@ -220,7 +295,7 @@ static void attribute_write(uint8_t index, uint8_t value)
 
 static void attribute_reset(void)
 {
-    port_byte_in(VGA_PORT_INPUT_STATUS);
+    port_byte_in((uint16_t) (vga_crtc_port() + VGA_INPUT_STATUS_OFFSET));
 }
 
 static void write_sequencer_and_graphics(const struct vga_registers * registers)
@@ -236,7 +311,7 @@ static void write_sequencer_and_graphics(const struct vga_registers * registers)
     }
 }
 
-static void write_registers(const struct vga_registers * registers)
+static void write_registers(const struct vga_registers * registers, uint8_t mono)
 {
     // Hold the sequencer in reset while the clock changes
     seq_write(SEQ_RESET, 0x01);
@@ -264,17 +339,25 @@ static void write_registers(const struct vga_registers * registers)
 
     write_sequencer_and_graphics(registers);
 
-    // Palette registers point to the first 16 DAC colors in every mode
+    // Palette registers point to the first 16 DAC colors in every mode;
+    // in monochrome graphics modes, every pixel that is on is white
     attribute_reset();
 
     for (uint8_t i = 0; i < 16; i++)
     {
-        attribute_write(i, i);
+        uint8_t entry = i;
+
+        if (mono && (registers->attribute_mode & 0x01))
+        {
+            entry = (i != 0) ? 0x0F : 0x00;
+        }
+
+        attribute_write(i, entry);
     }
 
     attribute_write(0x10, registers->attribute_mode);
     attribute_write(0x11, 0x00);  // Black overscan
-    attribute_write(0x12, 0x0F);  // All 4 color planes on
+    attribute_write(0x12, registers->plane_enable);
     attribute_write(0x13, registers->attribute_panning);
     attribute_write(0x14, 0x00);
 }
@@ -325,32 +408,6 @@ static void load_font(uint8_t char_height)
     }
 }
 
-// Loads the 16 text mode colors into the first 16 DAC entries: bits 0-2
-// are blue, green and red, bit 3 makes the color brighter.
-static void load_palette(void)
-{
-    port_byte_out(VGA_PORT_DAC_MASK, 0xFF);
-    port_byte_out(VGA_PORT_DAC_WRITE, 0);
-
-    for (uint8_t color = 0; color < 16; color++)
-    {
-        uint8_t bright = (color & 0x08) ? 0x15 : 0x00;
-        uint8_t red = ((color & 0x04) ? 0x2A : 0x00) + bright;
-        uint8_t green = ((color & 0x02) ? 0x2A : 0x00) + bright;
-        uint8_t blue = ((color & 0x01) ? 0x2A : 0x00) + bright;
-
-        // Dark yellow is shown as brown
-        if (color == 0x06)
-        {
-            green = 0x15;
-        }
-
-        port_byte_out(VGA_PORT_DAC_DATA, red);
-        port_byte_out(VGA_PORT_DAC_DATA, green);
-        port_byte_out(VGA_PORT_DAC_DATA, blue);
-    }
-}
-
 static void fill_memory(volatile uint8_t * memory, uint8_t value, uint32_t size)
 {
     for (uint32_t i = 0; i < size; i++)
@@ -361,6 +418,40 @@ static void fill_memory(volatile uint8_t * memory, uint8_t value, uint32_t size)
 
 
 // Public Kernel API Definitions
+
+uint16_t vga_crtc_port(void)
+{
+    return (port_byte_in(VGA_PORT_MISC_READ) & 0x01) ? VGA_PORT_CRTC_COLOR : VGA_PORT_CRTC_MONO;
+}
+
+// Loads the first 16 DAC entries, which have 6 bits for each color
+void vga_load_palette(uint8_t style)
+{
+    port_byte_out(VGA_PORT_DAC_MASK, 0xFF);
+    port_byte_out(VGA_PORT_DAC_WRITE, 0);
+
+    for (uint8_t color = 0; color < 16; color++)
+    {
+        uint32_t rgb = video_palette_rgb(color, style);
+
+        port_byte_out(VGA_PORT_DAC_DATA, (uint8_t) ((rgb >> 18) & 0x3F));
+        port_byte_out(VGA_PORT_DAC_DATA, (uint8_t) ((rgb >> 10) & 0x3F));
+        port_byte_out(VGA_PORT_DAC_DATA, (uint8_t) ((rgb >> 2) & 0x3F));
+    }
+}
+
+void vga_set_identity_palette(void)
+{
+    attribute_reset();
+
+    for (uint8_t i = 0; i < 16; i++)
+    {
+        attribute_write(i, i);
+    }
+
+    // Writing the index register without bit 5 turned the display off
+    display_on();
+}
 
 uint8_t vga_get_mode_count(void)
 {
@@ -377,7 +468,7 @@ const struct vga_mode * vga_get_mode(uint8_t index)
     return &vga_modes[index];
 }
 
-uint8_t vga_set_mode(uint8_t index)
+uint8_t vga_set_mode(uint8_t index, uint8_t palette_style)
 {
     const struct vga_mode * mode = vga_get_mode(index);
 
@@ -386,30 +477,67 @@ uint8_t vga_set_mode(uint8_t index)
         return 0;
     }
 
+    uint8_t mono = (mode->flags & VIDEO_FLAG_MONO) != 0;
+
     display_off();
-    write_registers(mode->registers);
+    write_registers(mode->registers, mono);
 
     // Clear all 4 planes; text modes also get the font in plane 2
     begin_plane_access(0x0F);
     fill_memory(VGA_GRAPHICS_MEMORY, 0, VGA_WINDOW_SIZE);
 
-    if (mode->memory_model == VGA_MEMORY_TEXT)
+    if (mode->model == VIDEO_MODEL_TEXT)
     {
         load_font(mode->char_height);
     }
 
     write_sequencer_and_graphics(mode->registers);
-    load_palette();
+    vga_load_palette(palette_style);
     display_on();
 
-    current_mode = mode;
+    surface.model = mode->model;
+    surface.width = mode->width;
+    surface.height = mode->height;
+    surface.char_height = mode->char_height;
+    surface.rows = mode->rows;
+    surface.graphics_mode = mode->registers->graphics[GC_MODE];
+
+    if (mode->model == VIDEO_MODEL_PLANAR)
+    {
+        surface.pitch = mode->width / 8;
+    }
+    else if (mode->model == VIDEO_MODEL_UNCHAINED)
+    {
+        surface.pitch = mode->width / 4;
+    }
+    else
+    {
+        surface.pitch = mode->width;
+    }
 
     return 1;
 }
 
+void vga_use_planar_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height, uint8_t rows)
+{
+    surface.model = VIDEO_MODEL_PLANAR;
+    surface.width = width;
+    surface.height = height;
+    surface.pitch = pitch;
+    surface.char_height = char_height;
+    surface.rows = rows;
+    surface.graphics_mode = gc_read(GC_MODE);
+
+    // Write mode 0 with all planes and bits, whatever the BIOS left
+    seq_write(SEQ_MAP_MASK, 0x0F);
+    gc_write(GC_SET_RESET_ENABLE, 0x00);
+    gc_write(GC_DATA_ROTATE, 0x00);
+    gc_write(GC_BIT_MASK, 0xFF);
+}
+
 // A scan line of a character cell with the cursor: the underline fills the
 // last scan line, the block shows the character in reverse
-static uint8_t cell_line_bits(const uint8_t * glyph, uint8_t line, uint8_t height, uint8_t cursor)
+uint8_t vga_cell_line_bits(const uint8_t * glyph, uint8_t line, uint8_t height, uint8_t cursor)
 {
     if (cursor == VGA_CURSOR_BLOCK)
     {
@@ -428,23 +556,23 @@ static uint8_t cell_line_bits(const uint8_t * glyph, uint8_t line, uint8_t heigh
 // cursor is like the text mode cursor of E93.
 void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor)
 {
-    if (current_mode == NULL || current_mode->memory_model == VGA_MEMORY_TEXT)
+    if (surface.model == VIDEO_MODEL_TEXT)
     {
         return;
     }
 
     volatile uint8_t * memory = VGA_GRAPHICS_MEMORY;
-    uint8_t height = current_mode->char_height;
+    uint8_t height = surface.char_height;
     const uint8_t * glyph = font_unicode_glyph(character, height);
     uint8_t foreground = attribute & 0x0F;
     uint8_t background = (attribute >> 4) & 0x07;  // Bit 7 blinks in text modes
     uint32_t y = (uint32_t) row * height;
+    uint32_t pitch = surface.pitch;
 
-    if (current_mode->memory_model == VGA_MEMORY_PLANAR_4)
+    if (surface.model == VIDEO_MODEL_PLANAR)
     {
         // A byte holds 8 pixels of one plane; write each plane on its own
-        uint32_t bytes_per_line = current_mode->width / 8;
-        uint32_t address = y * bytes_per_line + (uint32_t) col;
+        uint32_t address = y * pitch + (uint32_t) col;
 
         for (uint8_t plane = 0; plane < 4; plane++)
         {
@@ -455,37 +583,36 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 
             for (uint8_t line = 0; line < height; line++)
             {
-                uint8_t bits = cell_line_bits(glyph, line, height, cursor);
+                uint8_t bits = vga_cell_line_bits(glyph, line, height, cursor);
 
-                memory[address + line * bytes_per_line] =
+                memory[address + line * pitch] =
                     (uint8_t) ((bits & foreground_bits) | (~bits & background_bits));
             }
         }
 
         seq_write(SEQ_MAP_MASK, 0x0F);
     }
-    else if (current_mode->memory_model == VGA_MEMORY_LINEAR_8)
+    else if (surface.model == VIDEO_MODEL_CHAIN4)
     {
-        uint32_t address = y * current_mode->width + (uint32_t) col * 8;
+        uint32_t address = y * pitch + (uint32_t) col * 8;
 
         for (uint8_t line = 0; line < height; line++)
         {
-            uint8_t bits = cell_line_bits(glyph, line, height, cursor);
+            uint8_t bits = vga_cell_line_bits(glyph, line, height, cursor);
 
             for (uint8_t x = 0; x < 8; x++)
             {
                 memory[address + x] = (bits & (0x80 >> x)) ? foreground : background;
             }
 
-            address += current_mode->width;
+            address += pitch;
         }
     }
     else
     {
         // Pixel x is in plane x % 4 at address x / 4, so each plane holds
         // 2 pixels of a cell: columns p and p + 4.
-        uint32_t bytes_per_line = current_mode->width / 4;
-        uint32_t address = y * bytes_per_line + (uint32_t) col * 2;
+        uint32_t address = y * pitch + (uint32_t) col * 2;
 
         for (uint8_t plane = 0; plane < 4; plane++)
         {
@@ -493,8 +620,8 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 
             for (uint8_t line = 0; line < height; line++)
             {
-                uint8_t bits = cell_line_bits(glyph, line, height, cursor);
-                uint32_t line_address = address + line * bytes_per_line;
+                uint8_t bits = vga_cell_line_bits(glyph, line, height, cursor);
+                uint32_t line_address = address + line * pitch;
 
                 memory[line_address] = (bits & (0x80 >> plane)) ? foreground : background;
                 memory[line_address + 1] = (bits & (0x80 >> (plane + 4))) ? foreground : background;
@@ -507,31 +634,27 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 
 void vga_fill_screen(uint8_t color)
 {
-    if (current_mode == NULL || current_mode->memory_model == VGA_MEMORY_TEXT)
+    if (surface.model == VIDEO_MODEL_TEXT)
     {
         return;
     }
 
-    uint32_t pixels = (uint32_t) current_mode->width * current_mode->height;
+    uint32_t size = surface.pitch * surface.height;
 
-    if (current_mode->memory_model == VGA_MEMORY_PLANAR_4)
+    if (surface.model == VIDEO_MODEL_PLANAR)
     {
         for (uint8_t plane = 0; plane < 4; plane++)
         {
             seq_write(SEQ_MAP_MASK, (uint8_t) (1 << plane));
-            fill_memory(VGA_GRAPHICS_MEMORY, ((color >> plane) & 1) ? 0xFF : 0x00, pixels / 8);
+            fill_memory(VGA_GRAPHICS_MEMORY, ((color >> plane) & 1) ? 0xFF : 0x00, size);
         }
 
         seq_write(SEQ_MAP_MASK, 0x0F);
     }
-    else if (current_mode->memory_model == VGA_MEMORY_LINEAR_8)
-    {
-        fill_memory(VGA_GRAPHICS_MEMORY, color, pixels);
-    }
     else
     {
-        // The map mask is 0x0F, so a write sets 4 pixels
-        fill_memory(VGA_GRAPHICS_MEMORY, color, pixels / 4);
+        // In Mode X and Y, the map mask is 0x0F, so a write sets 4 pixels
+        fill_memory(VGA_GRAPHICS_MEMORY, color, size);
     }
 }
 
@@ -539,27 +662,16 @@ void vga_fill_screen(uint8_t color)
 // the console draws it again.
 void vga_scroll_up(void)
 {
-    if (current_mode == NULL || current_mode->memory_model == VGA_MEMORY_TEXT)
+    if (surface.model == VIDEO_MODEL_TEXT)
     {
         return;
     }
 
     volatile uint8_t * memory = VGA_GRAPHICS_MEMORY;
-    uint32_t bytes_per_line = current_mode->width;
+    uint32_t row_size = surface.pitch * surface.char_height;
+    uint32_t move_size = row_size * (uint32_t) (surface.rows - 1);
 
-    if (current_mode->memory_model == VGA_MEMORY_PLANAR_4)
-    {
-        bytes_per_line = current_mode->width / 8;
-    }
-    else if (current_mode->memory_model == VGA_MEMORY_UNCHAINED_8)
-    {
-        bytes_per_line = current_mode->width / 4;
-    }
-
-    uint32_t row_size = bytes_per_line * current_mode->char_height;
-    uint32_t move_size = row_size * (uint32_t) (current_mode->rows - 1);
-
-    if (current_mode->memory_model == VGA_MEMORY_LINEAR_8)
+    if (surface.model == VIDEO_MODEL_CHAIN4)
     {
         for (uint32_t i = 0; i < move_size; i++)
         {
@@ -570,7 +682,7 @@ void vga_scroll_up(void)
     {
         // Write mode 1 copies the 4 planes of an address through the
         // latches, which a read of the source address fills.
-        gc_write(GC_MODE, (uint8_t) ((current_mode->registers->graphics[GC_MODE] & 0xFC) | 0x01));
+        gc_write(GC_MODE, (uint8_t) ((surface.graphics_mode & 0xFC) | 0x01));
 
         for (uint32_t i = 0; i < move_size; i++)
         {
@@ -578,6 +690,6 @@ void vga_scroll_up(void)
             memory[i] = latch_load;
         }
 
-        gc_write(GC_MODE, current_mode->registers->graphics[GC_MODE]);
+        gc_write(GC_MODE, surface.graphics_mode);
     }
 }

@@ -421,3 +421,108 @@ uint8_t fs_names_equal(const char * name_1, uint32_t length_1, const char * name
         }
     }
 }
+
+static uint32_t name_length(const char * name)
+{
+    uint32_t length = 0;
+
+    while (name[length] != '\0')
+    {
+        length++;
+    }
+
+    return length;
+}
+
+static uint32_t folded(uint32_t character)
+{
+    return (character < 0x10000) ? fs_upcase((uint16_t) character) : character;
+}
+
+// Whether the rest of the pattern from position is ".*", ".**", ...
+static uint8_t is_any_extension(const char * pattern, uint32_t length, uint32_t position)
+{
+    if (position + 1 >= length || pattern[position] != '.')
+    {
+        return 0;
+    }
+
+    for (uint32_t i = position + 1; i < length; i++)
+    {
+        if (pattern[i] != '*')
+        {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+uint8_t fs_name_matches(const char * pattern, const char * name)
+{
+    uint32_t pattern_length = name_length(pattern);
+    uint32_t length = name_length(name);
+    uint32_t at_pattern = 0;
+    uint32_t at_name = 0;
+    // After the last '*': where the pattern goes on, and the first
+    // character of the name that the '*' has not taken yet
+    uint32_t star_pattern = 0;
+    uint32_t star_name = 0;
+    uint8_t star = 0;
+
+    while (1)
+    {
+        uint32_t next_pattern = at_pattern;
+        uint32_t next_name = at_name;
+        uint32_t wanted = 0;
+        uint32_t character = 0;
+        uint8_t more_pattern = next_character(pattern, pattern_length, &next_pattern, &wanted);
+        uint8_t more_name = next_character(name, length, &next_name, &character);
+
+        if (more_pattern && wanted == '*')
+        {
+            star = 1;
+            star_pattern = next_pattern;
+            star_name = at_name;
+            at_pattern = next_pattern;
+            continue;
+        }
+
+        if (more_pattern && more_name && (wanted == '?' || folded(wanted) == folded(character)))
+        {
+            at_pattern = next_pattern;
+            at_name = next_name;
+            continue;
+        }
+
+        if (!more_name)
+        {
+            // The name has ended: so must the pattern, but for ".*"
+            return !more_pattern || is_any_extension(pattern, pattern_length, at_pattern);
+        }
+
+        // A character that does not match: the last '*' takes one more
+        // character of the name, and the rest is tried again from there
+        if (!star)
+        {
+            return 0;
+        }
+
+        next_character(name, length, &star_name, &character);
+        at_name = star_name;
+        at_pattern = star_pattern;
+    }
+}
+
+uint8_t fs_has_wildcards(const char * text)
+{
+    for (uint32_t i = 0; text[i] != '\0'; i++)
+    {
+        if (text[i] == '*' || text[i] == '?')
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}

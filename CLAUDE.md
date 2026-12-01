@@ -5,15 +5,26 @@ This file tells Claude Code how to work in the E93 repository.
 ## Project
 
 E93 is a hobby operating system for old PCs (i386 and later), written in C and
-NASM assembly and booted by GRUB 0.97 from an ISO image.
+NASM assembly and booted by GRUB 2 from a CD image (`E93.iso`) or a hard disk
+image (`E93.img`).
 
 - `src/` holds the kernel: `cpu/`, `drivers/`, `fs/`, `libc/`, `shell/`, `win32/`.
-- `src/boot/hybrid_mbr.asm` is the first sector of `E93.iso` (assembled to
-  `src/gen/hybrid_mbr.bin`, put in by xorriso with a partition table), so
-  that the image also boots when it is written as it is to a USB stick or a
-  hard disk (Rufus's DD mode). It loads `stage2_eltorito` as an El Torito
-  BIOS would and gives it the disk as a CD drive (`E0h`) through INT 13h.
-  Its code must fit in 440 bytes; nasm stops the build otherwise.
+- GRUB 2 for BIOS PCs is taken from the host (`/usr/lib/grub/i386-pc`,
+  `grub-pc-bin`) by `src/Makefile`; it is not in the repository. Both
+  images use the menu `src/grub.cfg` (`/boot/grub/grub.cfg`), whose paths
+  have no device so that boot managers such as Ventoy can use it too.
+- `E93.iso`: GRUB 2's El Torito image (`grub-mkimage -O i386-pc-eltorito`,
+  `/boot/grub/i386-pc/eltorito.img`), with the GRUB 2 modules in
+  `/boot/grub/i386-pc`. Its first sector is GRUB 2's `boot_hybrid.img` with
+  a partition table (xorriso `--grub2-mbr --grub2-boot-info`), so that it
+  also boots when written as it is to a USB stick or a hard disk (Rufus's
+  DD mode).
+- `E93.img` (`make img`): a 32 MB disk with GRUB 2's `boot.img` in the MBR,
+  its `core.img` in sectors 1-2047 and one active FAT16 partition from
+  sector 2048 (made with mkfs.fat and mtools); `tools/mkimg.py` puts them
+  together.
+- GRUB 2 needs 4 MB of RAM to load E93, so 4 MB is the least that E93
+  supports.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
   used under the 3-clause BSD license (`LICENSE.BSD-3-Clause`). It is copied
   to the CD as `/etc/pci.ids`; do not add the project header to it.
@@ -22,11 +33,11 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
   `tools/ttf2hex.py`) for text modes and Unscii (`unscii-*.hex`, public
   domain) for graphics modes. `tools/fontgen.py` makes `src/gen/font_data.c`
   from them during the build. Do not add the project header to them.
-- The license files are copied to the CD with 8.3 names, so that the shell's
-  `DIR` and `TYPE` commands show the same names: `LICENSE` as
-  `/docs/license.txt`, `LICENSE.GPLv2` as `/docs/gplv2.txt`,
-  `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
-  `/docs/cc0.txt`.
+- The license files are copied to the CD and to `E93.img` with 8.3 names,
+  so that the shell's `DIR` and `TYPE` commands show the same names:
+  `LICENSE` as `/docs/license.txt`, `LICENSE.GPLv3` (for GRUB 2) as
+  `/docs/gplv3.txt`, `LICENSE.BSD-3-Clause`
+  as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as `/docs/cc0.txt`.
 - `src/gen/` holds the files made during the build: `font_data.c` and
   `git_hash.h` (written by `src/Makefile` itself when make reads it, shown by
   the `VER` command). The version number is in `src/shell/version.h`.
@@ -39,16 +50,42 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
   (`src/drivers/block.h`) and return error codes; they do not print. The
   file systems (ISO 9660 with Rock Ridge and Joliet, UDF, FAT12/16/32,
   exFAT, FATX and XTAF) are behind the VFS (`src/fs/vfs.h`). `fs/cd_volume.c`
-  chooses between UDF and ISO 9660 for the CD-ROM.
+  chooses between UDF and ISO 9660 for the CD-ROM. FAT, exFAT and FATX/XTAF
+  can be written: directories are made and removed, files are made, written
+  at their end, renamed or moved (`vfs_rename`, which also fixes `..` on
+  FAT) and deleted; ISO 9660 and UDF are read-only. A failed copy is deleted
+  again; the free counts, FSInfo, the exFAT bitmap and checksums stay right.
+- Video modes are numbered by `src/drivers/display.c` across devices: VGA
+  (`vga.c`; 0-8 and the monochrome modes 9-11), Super VGA through VBE
+  (`vbe.c`), 8514/A (`ibm8514.c`) and XGA (`xga.c`); `framebuffer.c` draws
+  the console in packed-pixel modes. The VIDMODE command is in
+  `src/libc/vidmode_libc.c`; the GRUB parameters are `video_mode=N`,
+  `vga_mode=N` (the older name) and `mono=1`. The console is at most 160x64
+  cells.
+- VBE calls go through `src/cpu/realmode.c` and `realmode_call.asm`, which
+  switch to real mode and use conventional memory 0x600-0x1FFF; nothing
+  else may use it, and the Multiboot information must be read before the
+  first BIOS call (`display_init()`).
+- DEL/DELETE, COPY, MOVE and NEWFILE are in `src/libc/file_ops_libc.c`;
+  wildcard matching is `fs_name_matches()` in `src/fs/fs_name.c`.
+- `src/drivers/sb16.c` is the Sound Blaster 16 driver: it finds the DSP at
+  220h-280h, reads the IRQ and DMA channels from the mixer (80h/81h) and
+  plays 8-bit samples on the 8-bit DMA channel and 16-bit samples on the
+  16-bit one (5-7, which `isa_dma.c` supports too) from a static 8 KB DMA
+  buffer in two blocks in the auto-initialize mode. Its pure part is
+  `sb16_decode.c`. AUDIODEVS and AUDIOTEST are in `src/libc/audio_libc.c`.
 - Drive letters: `A:` and `B:` are the floppy drives, the hard disk volumes
   get `C:` onward (disks by IDE slot, volumes in partition table order), and
-  the CD-ROM gets the next letter and is the current drive at startup.
+  the CD-ROM gets the next letter, but at least `D:` (`C:` is kept for a
+  hard disk), and is the current drive at startup.
 - The decoding code that has no hardware access (`cpu_decode.c`,
-  `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`,
+  `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
   `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `src/fs/`) is tested on
   the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
-  which must stay below 16 MB. E93 must still boot with 2 MB of RAM.
+  which must stay below 16 MB. E93 must still boot with 4 MB of RAM
+  (GRUB 2 cannot load it with less); keep the kernel image and its static
+  areas small.
 - Some source files have CRLF line endings; keep the line endings of the
   file being edited.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library
@@ -57,12 +94,19 @@ NASM assembly and booted by GRUB 0.97 from an ISO image.
   `test_fs.py` with `fs_tool.c` for the partition and file system code on
   disk images; `exfat_image.py` and `fatx_image.py` make and check exFAT,
   FATX and XTAF images; `test_cd.py` for the CD-ROM file systems, with
-  `udf_image.py` making UDF images) and the QEMU boot test (`boot_test.py`), which also boots
-  with other CPUs, memory sizes, ISA devices, hard disks and floppy disks.
+  `udf_image.py` making UDF images; `exfat_image.py check` finds allocation
+  problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
+  E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
+  devices, hard disks, floppy disks and a Sound Blaster 16 (its AUDIOTEST
+  tones are recorded to a WAV file and checked), and boots `E93.img` and
+  the ISO written to a disk. Boots that need other kernel parameters start
+  `E93.elf` with QEMU's own Multiboot loader (`-kernel`, `-append`), as
+  QEMU loses keys typed into GRUB 2's menu editor.
   `make -C tests sanitize` runs the host tests with ASan and UBSan.
-- The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
+- The build needs `grub-pc-bin` (GRUB 2 for BIOS PCs), `dosfstools` and
+  `mtools`. The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
   `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are
-  skipped. `make test` takes about 4 minutes.
+  skipped. `make test` takes about 6 minutes.
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without
@@ -76,8 +120,11 @@ COPYRIGHT, LICENSE). Keep it in new files.
 Run these from the `src/` directory:
 
 - `make iso`: build `E93.iso`
-- `make test`: build the ISO, run the C library unit tests and the QEMU boot test
-- `make run`: boot the ISO in QEMU (opens a window)
+- `make img`: build `E93.img` (does not start QEMU)
+- `make test`: build both images, run the unit tests and the QEMU boot test
+- `make run`: build both images and boot QEMU with both (CD booted, `E93.img`
+  as the hard disk; opens a window)
+- `make run-iso`: boot only `E93.iso`; `make run-img`: boot only `E93.img`
 - `make clean`: remove the build outputs
 
 ## Required checks after every code change
@@ -132,13 +179,11 @@ files) for copied code:
   facts must be written for E93.
 - If a non-trivial idea or algorithm was taken from a source, make sure the
   source is listed in `REFERENCES.md`.
-- No code may be added under a license incompatible with E93's MIT license.
-  The one exception is the GNU GPLv2 code taken from GNU GRUB 0.97
-  (`bin/stage2_eltorito`, `src/shell/mb_header.h`, `src/shell/mb_info.h`).
-  Because these files are part of the build, `E93.elf` and `E93.iso` are
-  GPLv2 licensed, as the README says. Do not add other GPLv2 code without the
-  user's approval; if it is approved, list the file in the GPLv2 note of
-  `README.md`.
+- No code may be added under a license incompatible with E93's MIT license;
+  `E93.elf` has no GPL code. GRUB 2 (GPLv3) is put on the images from the
+  host as a separate program, as the README says; do not copy GRUB 2 code or
+  binaries into the repository. Do not add GPL code without the user's
+  approval; if it is approved, add a license note for it to `README.md`.
 
 At the end of the response, state the result of the check: either that no
 copied code was found, or which parts look copied and how they were rewritten.

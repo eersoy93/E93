@@ -9,6 +9,7 @@
 #include "../cpu/cpu.h"
 #include "../cpu/isr.h"
 #include "../drivers/ide.h"
+#include "../drivers/sb16.h"
 #include "ending.h"
 #include "file_libc.h"
 #include "io.h"
@@ -16,10 +17,17 @@
 
 void init(void)
 {
-    // E93 requires at least a VGA compatible video card
-    if (get_video_type() == VIDEO_TYPE_VGA)
+    // E93 requires at least a VGA compatible video card; a monochrome
+    // display is fine
+    enum video_types video_type = get_video_type();
+
+    if (video_type == VIDEO_TYPE_VGA)
     {
         println("Your video card is VGA compatible!", OUTPUT_COLOR);
+    }
+    else if (video_type == VIDEO_TYPE_VGA_MONO)
+    {
+        println("Your video card is VGA compatible, with a monochrome display!", OUTPUT_COLOR);
     }
     else
     {
@@ -32,4 +40,7 @@ void init(void)
     cpu_init();
     ide_init();
     file_system_init();
+
+    // Without a Sound Blaster 16, AUDIODEVS says so
+    sb16_init();
 }

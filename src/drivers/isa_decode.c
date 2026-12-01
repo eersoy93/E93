@@ -147,6 +147,18 @@ boolean isa_dma_buffer_ok(uint32_t address, uint32_t size)
     return (address >> 16) == ((address + size - 1) >> 16);
 }
 
+boolean isa_dma16_buffer_ok(uint32_t address, uint32_t size)
+{
+    if ((address & 1) || (size & 1) || size == 0 || size > 0x20000 || address >= ISA_DMA_LIMIT ||
+        size > ISA_DMA_LIMIT - address)
+    {
+        return FALSE;
+    }
+
+    // The first and the last byte in the same 128 KB page
+    return (address >> 17) == ((address + size - 1) >> 17);
+}
+
 uint32_t isa_dma_place(uint32_t address, uint32_t area_size, uint32_t size)
 {
     if (size == 0 || size > area_size)

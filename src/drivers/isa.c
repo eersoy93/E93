@@ -12,6 +12,7 @@
 #include "../libc/video.h"
 #include "ide.h"
 #include "pci.h"
+#include "sb16.h"
 
 #include <stddef.h>
 
@@ -373,6 +374,10 @@ static void reserve_video(void)
     {
         reserve(0x3C0, 0x3DF);
     }
+    else if (get_video_type() == VIDEO_TYPE_VGA_MONO)
+    {
+        reserve(0x3B0, 0x3DF);  // The monochrome ports too
+    }
 }
 
 // The floppy disk controller
@@ -510,52 +515,12 @@ static void add_adlib(void)
                 opl2 ? "OPL2 (YM3812)" : "OPL2 or OPL3");
 }
 
-// Sound Blaster DSP
+// Sound Blaster DSP, with the functions of the Sound Blaster 16 driver
 
-static boolean dsp_read(uint16_t base, uint8_t * value)
+// The IRQ or DMA channel of the mixer, or ISA_NONE
+static uint8_t isa_setting(uint8_t setting)
 {
-    for (uint16_t i = 0; i < WAIT_TRIES; i++)
-    {
-        if (port_byte_in((uint16_t) (base + 0x0E)) & 0x80)
-        {
-            *value = port_byte_in((uint16_t) (base + 0x0A));
-            return TRUE;
-        }
-
-        isa_delay_us(WAIT_DELAY_US);
-    }
-
-    return FALSE;
-}
-
-static boolean dsp_write(uint16_t base, uint8_t value)
-{
-    for (uint16_t i = 0; i < WAIT_TRIES; i++)
-    {
-        if ((port_byte_in((uint16_t) (base + 0x0C)) & 0x80) == 0)
-        {
-            port_byte_out((uint16_t) (base + 0x0C), value);
-            return TRUE;
-        }
-
-        isa_delay_us(WAIT_DELAY_US);
-    }
-
-    return FALSE;
-}
-
-// The lowest set bit of the bits, as an IRQ or DMA number of the table
-static uint8_t first_setting(uint8_t bits, const uint8_t * numbers, uint8_t count)
-{
-    for (uint8_t i = 0; i < count; i++)
-    {
-        if (bits & (1 << i))
-        {
-            return numbers[i];
-        }
-    }
-
-    return ISA_NONE;
+    return (setting == SB16_NONE) ? ISA_NONE : setting;
 }
 
 static void probe_sound_blaster(uint16_t base)
@@ -565,27 +530,15 @@ static void probe_sound_blaster(uint16_t base)
         return;
     }
 
-    // A DSP that is ready for a command reads bit 7 of base+0xC clear
-    if (port_byte_in((uint16_t) (base + 0x0C)) == 0xFF && port_byte_in((uint16_t) (base + 0x0E)) == 0xFF)
-    {
-        return;
-    }
-
-    // Resetting the DSP makes it give 0xAA; E93 does not use it
-    uint8_t value = 0;
-
-    port_byte_out((uint16_t) (base + 6), 1);
-    isa_delay_us(5);
-    port_byte_out((uint16_t) (base + 6), 0);
-
-    if (!dsp_read(base, &value) || value != 0xAA)
+    // Resetting the DSP makes it give 0xAA
+    if (!sb16_dsp_reset(base))
     {
         return;
     }
 
     uint8_t major = 0;
     uint8_t minor = 0;
-    boolean version = dsp_write(base, 0xE1) && dsp_read(base, &major) && dsp_read(base, &minor);
+    boolean version = sb16_dsp_write(base, 0xE1) && sb16_dsp_read(base, &major) && sb16_dsp_read(base, &minor);
 
     uint8_t irq = 5;
     uint8_t dma = 1;
@@ -594,15 +547,11 @@ static void probe_sound_blaster(uint16_t base)
     if (version && major >= 4)
     {
         // The mixer of the Sound Blaster 16 has the IRQ and DMA settings
-        static const uint8_t irqs[4] = { 2, 5, 7, 10 };
-        static const uint8_t dmas[8] = { 0, 1, ISA_NONE, 3, ISA_NONE, 5, 6, 7 };
+        uint8_t dma_bits = sb16_mixer_read_at(base, SB16_MIXER_DMA);
 
-        port_byte_out((uint16_t) (base + 4), 0x80);
-        irq = first_setting(port_byte_in((uint16_t) (base + 5)) & 0x0F, irqs, 4);
-        port_byte_out((uint16_t) (base + 4), 0x81);
-        uint8_t dma_bits = port_byte_in((uint16_t) (base + 5));
-        dma = first_setting(dma_bits & 0x0B, dmas, 8);
-        dma16 = first_setting(dma_bits & 0xE0, dmas, 8);
+        irq = isa_setting(sb16_decode_irq(sb16_mixer_read_at(base, SB16_MIXER_IRQ)));
+        dma = isa_setting(sb16_decode_dma8(dma_bits));
+        dma16 = isa_setting(sb16_decode_dma16(dma_bits));
     }
 
     struct isa_device * device = add_device(base, (uint16_t) (base + 0x0F), irq, dma,

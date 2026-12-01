@@ -72,10 +72,11 @@ test_libc_sanitized: test_libc.c
 	$(CC) $(SANITIZE_FLAGS) $(RENAMES) test_libc.c $(SRC)/libc/string.c $(SRC)/libc/memory.c \
 	    $(SRC)/libc/memory_map.c $(SRC)/fs/path.c $(SRC)/libc/utf8.c $(SRC)/libc/shell_history.c $(SRC)/libc/line_edit.c \
 	    $(SRC)/libc/switches.c $(SRC)/cpu/cpu_decode.c $(SRC)/drivers/isa_decode.c $(SRC)/drivers/isapnp.c \
-	    $(SRC)/drivers/pci_decode.c $(SRC)/drivers/ata_identify.c $(SRC)/drivers/floppy_decode.c -o $@
+	    $(SRC)/drivers/pci_decode.c $(SRC)/drivers/ata_identify.c $(SRC)/drivers/floppy_decode.c \
+	    $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/video_decode.c -o $@
 
 test_libc: test_libc.c string.o memory.o memory_map.o path.o utf8.o shell_history.o line_edit.o switches.o cpu_decode.o \
-           isa_decode.o isapnp.o pci_decode.o ata_identify.o floppy_decode.o
+           isa_decode.o isapnp.o pci_decode.o ata_identify.o floppy_decode.o sb16_decode.o video_decode.o
 	$(CC) $(CFLAGS) $^ -o $@
 
 # Uses the host C library, like test_iso9660
@@ -111,10 +112,16 @@ cpu_decode.o: $(SRC)/cpu/cpu_decode.c $(SRC)/cpu/cpu_decode.h
 isa_decode.o: $(SRC)/drivers/isa_decode.c $(SRC)/drivers/isa_decode.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
+sb16_decode.o: $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/sb16_decode.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
 floppy_decode.o: $(SRC)/drivers/floppy_decode.c $(SRC)/drivers/floppy_decode.h $(SRC)/drivers/block.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 ata_identify.o: $(SRC)/drivers/ata_identify.c $(SRC)/drivers/ata_identify.h $(SRC)/libc/memory_map.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+video_decode.o: $(SRC)/drivers/video_decode.c $(SRC)/drivers/video_decode.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 pci_decode.o: $(SRC)/drivers/pci_decode.c $(SRC)/drivers/pci_decode.h

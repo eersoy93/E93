@@ -8,7 +8,7 @@
 # the QEMU monitor and checks the text in VGA memory (0xB8000). Graphics
 # modes and the fonts are checked with screenshots of the QEMU display.
 #
-# Usage: boot_test.py path/to/E93.iso
+# Usage: boot_test.py path/to/E93.iso [path/to/E93.img]
 
 import os
 import re
@@ -21,6 +21,7 @@ import time
 import udf_image
 
 VGA_TEXT_ADDRESS = 0xB8000
+MONO_TEXT_ADDRESS = 0xB0000   # VGA mode 07h (VIDMODE 9)
 
 REPOSITORY_DIRECTORY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FONTS_DIRECTORY = os.path.join(REPOSITORY_DIRECTORY, "src", "data", "fonts")
@@ -36,9 +37,14 @@ PAGER_PROMPT = "-- Press a key for more, Q to stop --"
 
 # What HELP prints for each command, in its order
 HELP_LINES = [
+    "AUDIODEVS: Lists the audio devices and their drivers.",
+    "AUDIOTEST: Plays a test sound on the audio devices.",
     "BEEP: Beeps from the PC speaker.",
     "CD: Changes the current directory.",
     "CLS: Clears the screen.",
+    "COPY: Copies files.",
+    "DEL: Deletes files.",
+    "DELETE: Deletes files (same as DEL).",
     "DIR: Lists a directory.",
     "DRIVES: Lists the drives, their file systems and free space.",
     "END: Halts the CPU.",
@@ -49,6 +55,8 @@ HELP_LINES = [
     "MEM: Shows the total, used and free memory.",
     "MEMMAP: Shows the BIOS memory map and where E93 is in it.",
     "MKDIR: Makes a directory.",
+    "MOVE: Moves or renames files and directories.",
+    "NEWFILE: Makes a new file.",
     "PAGE: Requests a kernel allocation.",
     "PCIDEVS: Lists PCI devices.",
     "PWD: Prints the current directory.",
@@ -57,15 +65,14 @@ HELP_LINES = [
     "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
     "TYPE: Prints a text file.",
     "VER: Shows the version of E93.",
-    "VGAMODE: Lists or sets the VGA modes.",
+    "VIDMODE: Lists or sets the video modes.",
 ]
 
 # What VER /V shows after the version and the git hash
 VER_LICENSE_LINES = [
     "Licenses:",
     "  E93's own code: MIT License (/docs/license.txt)",
-    "  E93.elf and E93.iso: GNU GPLv2 (/docs/gplv2.txt),",
-    "    because they include parts of GNU GRUB 0.97",
+    "  GRUB 2 on the CD and on E93.img: GNU GPLv3 (/docs/gplv3.txt)",
     "  /etc/pci.ids: 3-clause BSD License (/docs/bsd3.txt)",
     "  Modern DOS fonts (text modes): CC0 1.0 (/docs/cc0.txt)",
     "  Unscii fonts (graphics modes): Public domain",
@@ -110,11 +117,12 @@ SHOWCPU_SPEED_RANGE = (1, 100000)
 MEMMAP_TYPES = ["Available", "Reserved", "ACPI reclaimable", "ACPI NVS", "Bad memory", "Disabled",
                 "Persistent memory"]
 
-# The extra boots with other RAM sizes (-m, in MB): the 2 MB that the README
-# gives as the least E93 needs, and more than 4 GB, which a 32-bit kernel
-# without PAE cannot use all of. QEMU's default is 128 MB.
+# The extra boots with other RAM sizes (-m, in MB): the 4 MB that the README
+# gives as the least E93 needs (GRUB 2 cannot load E93 with less), and more
+# than 4 GB, which a 32-bit kernel without PAE cannot use all of. QEMU's
+# default is 128 MB.
 MEMORY_DEFAULT_MB = 128
-MEMORY_SMALL_MB = 2
+MEMORY_SMALL_MB = 4
 MEMORY_LARGE_MB = 4608
 
 # ISADEVS: the rows of the device table that every boot has, by their ports:
@@ -299,9 +307,9 @@ class Monitor:
         self.sock.close()
 
 
-def read_screen(monitor, dump_path, cols=80, rows=25):
+def read_screen(monitor, dump_path, cols=80, rows=25, address=VGA_TEXT_ADDRESS):
     # The path is quoted: the monitor would read '/' as a division otherwise
-    response = monitor.command('pmemsave 0x%x %d "%s"' % (VGA_TEXT_ADDRESS, cols * rows * 2, dump_path))
+    response = monitor.command('pmemsave 0x%x %d "%s"' % (address, cols * rows * 2, dump_path))
     if not os.path.exists(dump_path):
         raise RuntimeError("pmemsave failed: %s" % response.decode("ascii", "replace"))
     with open(dump_path, "rb") as dump:
@@ -329,11 +337,11 @@ def text_colors(monitor, dump_path, text, cols=80, rows=25):
     raise AssertionError("Text not on the screen: %r\n%s" % (text, screen))
 
 
-def wait_for_text(monitor, dump_path, text, timeout, cols=80, rows=25):
+def wait_for_text(monitor, dump_path, text, timeout, cols=80, rows=25, address=VGA_TEXT_ADDRESS):
     deadline = time.time() + timeout
     screen = ""
     while time.time() < deadline:
-        screen = read_screen(monitor, dump_path, cols, rows)
+        screen = read_screen(monitor, dump_path, cols, rows, address)
         if text in screen:
             return screen
         time.sleep(0.5)
@@ -352,7 +360,7 @@ def wait_for_screen(monitor, dump_path, check, description, timeout, cols=80, ro
     raise AssertionError("Screen does not show %s\n--- Screen ---\n%s" % (description, screen))
 
 
-def read_paged_output(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT):
+def read_paged_output(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT, address=VGA_TEXT_ADDRESS):
     """Reads the output of a command that may stop at the pager prompt:
     presses Space at each prompt, until end_text is on the screen without
     the prompt. Returns the rows of all the screens, so that each line of
@@ -362,7 +370,7 @@ def read_paged_output(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT):
     previous = None
     screen = ""
     while time.time() < deadline:
-        screen = read_screen(monitor, dump_path)
+        screen = read_screen(monitor, dump_path, address=address)
         if screen != previous:
             if PAGER_PROMPT in screen:
                 rows.extend(screen.split("\n"))
@@ -404,24 +412,24 @@ def type_rows(text, cols=80):
 def check_pager(monitor, dump_path):
     """TYPE of a long file stops at each full screen: 24 new rows, and the
     pager prompt in the last row."""
-    with open(os.path.join(REPOSITORY_DIRECTORY, "LICENSE.GPLv2")) as license_file:
+    with open(os.path.join(REPOSITORY_DIRECTORY, "LICENSE.GPLv3")) as license_file:
         rows = type_rows(license_file.read())
-    assert len(rows) > 3 * 24, "LICENSE.GPLv2 is too short for the pager test"
+    assert len(rows) > 3 * 24, "LICENSE.GPLv3 is too short for the pager test"
 
     type_text(monitor, "cls\n")
-    type_text(monitor, "type /docs/gplv2.txt\n")
+    type_text(monitor, "type /docs/gplv3.txt\n")
     # The command line scrolls away with the first screen of the file
     wait_for_screen(monitor, dump_path, lambda lines: lines[:24] == rows[0:24] and lines[24] == PAGER_PROMPT,
-                    "the first page of gplv2.txt", COMMAND_TIMEOUT)
+                    "the first page of gplv3.txt", COMMAND_TIMEOUT)
     monitor.command("sendkey spc")
     wait_for_screen(monitor, dump_path, lambda lines: lines[:24] == rows[24:48] and lines[24] == PAGER_PROMPT,
-                    "the second page of gplv2.txt", COMMAND_TIMEOUT)
+                    "the second page of gplv3.txt", COMMAND_TIMEOUT)
     # Q stops the output; the shell prompt takes the place of the pager prompt
     monitor.command("sendkey q")
     wait_for_screen(monitor, dump_path, lambda lines: lines[:24] == rows[24:48] and lines[24] == ">",
                     "the shell prompt after the second page", COMMAND_TIMEOUT)
     type_text(monitor, "pwd\n")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
 
 
 def read_version():
@@ -1346,7 +1354,7 @@ def cell_lines(pixels, size, cell_size, col, row):
 def type_text(monitor, text):
     keys = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", ":": "shift-semicolon", "\\": "backslash",
             '"': "shift-apostrophe", "|": "shift-backslash", "-": "minus", "_": "shift-minus", "~": "shift-grave_accent", "*": "shift-8",
-            "+": "shift-equal", "?": "shift-slash"}
+            "+": "shift-equal", "?": "shift-slash", "=": "equal"}
     for character in text:
         key = keys.get(character, character)
         if character.isupper():
@@ -1377,50 +1385,319 @@ def stop_qemu(qemu, monitor):
         qemu.wait()
 
 
-def check_vga_modes(monitor, dump_path, picture_path):
+# What VIDMODE lists for the VGA, in its order. Modes 0-8 keep the numbers
+# of the old VGAMODE command, which GRUB menus use (vga_mode=N).
+VIDMODE_VGA_LINES = [
+    "VGA: color display",
+    "   0: 40x25 text, 16 colors (mode 01h)",
+    "   1: 80x25 text, 16 colors (mode 03h) (current)",
+    "   2: 80x50 text, 16 colors",
+    "   3: 90x30 text, 16 colors",
+    "   4: 90x60 text, 16 colors",
+    "   5: 640x480, 16 colors (mode 12h)",
+    "   6: 320x200, 256 colors (mode 13h)",
+    "   7: 320x240, 256 colors (Mode X)",
+    "   8: 320x200, 256 colors (Mode Y)",
+    "   9: 80x25 text, monochrome (mode 07h)",
+    "  10: 640x350, monochrome (mode 0Fh)",
+    "  11: 640x480, monochrome (mode 11h)",
+]
+VGA_MODE_COUNT = 12
+
+# A Super VGA mode line: resolution, colors and the VBE mode number
+SVGA_MODE_LINE = re.compile(r"\d+x\d+(?: text)?, (?:2|16|256|32K|64K|16M) (?:colors|grays) "
+                            r"\(VBE [0-9A-F]{3,4}h(?:, (?:24|32)-bit)?\)")
+
+
+def read_vidmode_list(monitor, dump_path, address=VGA_TEXT_ADDRESS):
+    """Runs VIDMODE and returns the rows of its output and {number: text}
+    of the modes. XGA is the last device; QEMU does not have it."""
     type_text(monitor, "cls\n")
-    type_text(monitor, "vgamode\n")
-    screen = wait_for_text(monitor, dump_path, "VGA 8: 320x200x8 (Mode Y)", COMMAND_TIMEOUT)
-    assert "VGA 0: 40x25 text (mode 01h)" in screen, screen
-    assert "VGA 1: 80x25 text (mode 03h) (current)" in screen, screen
-    assert "VGA 5: 640x480x4 (mode 12h)" in screen, screen
-    assert "VGA 6: 320x200x8 (mode 13h)" in screen, screen
-    assert "[current]" not in screen and screen.count("(current)") == 1, screen
-    # The mark is green after the cyan mode
-    assert text_colors(monitor, dump_path, "VGA 1: 80x25 text (mode 03h)") == {CYAN}, screen
+    type_text(monitor, "vidmode\n")
+    rows = read_paged_output(monitor, dump_path, "XGA: not found\n>", address=address)
+    modes = {}
+    for row in rows:
+        match = re.match(r" +(\d+): (.+)$", row)
+        if match:
+            modes[int(match.group(1))] = match.group(2)
+    return rows, modes
+
+
+def find_video_mode(modes, start, end=""):
+    """Returns the number of the first Super VGA mode whose text starts with
+    start and ends with end."""
+    for number in sorted(modes):
+        if number >= VGA_MODE_COUNT and modes[number].startswith(start) and modes[number].endswith(end):
+            return number
+    raise AssertionError("No Super VGA mode %r...%r in %r" % (start, end, modes))
+
+
+def check_svga_list(rows, modes):
+    """Checks the Super VGA part of the VIDMODE output of QEMU's video BIOS
+    (SeaVGABIOS): its VBE version and OEM string, and the modes after the
+    VGA modes, sorted by resolution."""
+    lines = "\n".join(rows)
+    assert re.search(r"^Super VGA: VBE [23]\.0, \d+ MB$", lines, re.M), lines
+    assert re.search(r"^  OEM: \S.*$", lines, re.M), lines
+    svga = sorted(number for number in modes if number >= VGA_MODE_COUNT)
+    assert len(svga) >= 8 and svga == list(range(VGA_MODE_COUNT, VGA_MODE_COUNT + len(svga))), lines
+    sizes = []
+    for number in svga:
+        assert SVGA_MODE_LINE.fullmatch(modes[number].replace(" (current)", "")), modes[number]
+        width, height = modes[number].split(",")[0].split("x")
+        sizes.append((int(width), int(height)))
+        assert int(width) <= 1280 and int(height) <= 1024, modes[number]
+    assert sizes == sorted(sizes), lines
+    assert "8514/A: not found" in rows and "XGA: not found" in rows, lines
+
+
+def picture_colors(monitor, picture_path):
+    """Returns the set of the RGB colors of the QEMU display."""
+    _, pixels = read_picture(monitor, picture_path)
+    return {pixels[i:i + 3] for i in range(0, len(pixels), 3)}
+
+
+def has_colors(colors, wanted):
+    """Whether each 0xRRGGBB color of wanted is in the RGB colors, give or
+    take the low bits that 6-bit DACs and 5 and 6 bit fields lose."""
+    for rgb in wanted:
+        if not any(all(abs(color[i] - ((rgb >> (16 - 8 * i)) & 0xFF)) <= 8 for i in range(3)) for color in colors):
+            raise AssertionError("Color %06X not in %r" % (rgb, colors))
+    return True
+
+
+def check_video_modes(monitor, dump_path, picture_path):
+    """Checks VIDMODE and the VGA modes; returns {number: text} of all modes."""
+    rows, modes = read_vidmode_list(monitor, dump_path)
+    for line in VIDMODE_VGA_LINES:
+        assert line in rows, "%r is not in the VIDMODE output:\n%s" % (line, "\n".join(rows))
+    assert sum(row.count("(current)") for row in rows) == 1, "\n".join(rows)
+    check_svga_list(rows, modes)
+
+    # One device; the mark is green after the cyan mode
+    type_text(monitor, "cls\n")
+    type_text(monitor, "vidmode vga\n")
+    screen = wait_for_text(monitor, dump_path, VIDMODE_VGA_LINES[-1] + "\n>", COMMAND_TIMEOUT)
+    assert ">vidmode vga\n" + "\n".join(VIDMODE_VGA_LINES) + "\n>" in screen, screen
+    assert text_colors(monitor, dump_path, "1: 80x25 text, 16 colors (mode 03h)") == {CYAN}, screen
     assert text_colors(monitor, dump_path, "(current)") == {GREEN}, screen
-    assert "VGA 7: 320x240x8 (Mode X)" in screen, screen
-    type_text(monitor, "vgamode 9\n")
-    wait_for_text(monitor, dump_path, "Unknown VGA mode: 9", COMMAND_TIMEOUT)
-    type_text(monitor, "vgamode x\n")
-    wait_for_text(monitor, dump_path, "Unknown VGA mode: x", COMMAND_TIMEOUT)
+    for argument, line in (("8514", "8514/A: not found"), ("8514/a", "8514/A: not found"), ("Xga", "XGA: not found")):
+        type_text(monitor, "cls\n")
+        type_text(monitor, "vidmode %s\n" % argument)
+        wait_for_text(monitor, dump_path, ">vidmode %s\n%s\n>" % (argument, line), COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "vidmode svga\n")
+    last = max(modes)
+    rows = read_paged_output(monitor, dump_path, "%4d: %s\n>" % (last, modes[last]))
+    assert "VGA: color display" not in rows and "XGA: not found" not in rows, "\n".join(rows)
+    for argument in ("%d" % (last + 1), "x", "12a", "vga2"):
+        type_text(monitor, "cls\n")
+        type_text(monitor, "vidmode %s\n" % argument)
+        wait_for_text(monitor, dump_path, ">vidmode %s\nUnknown video mode: %s\n"
+                      "Usage: VIDMODE [number | device], VIDMODE lists the modes.\n>" % (argument, argument),
+                      COMMAND_TIMEOUT)
 
     # QEMU shows the 320 pixel wide modes with doubled pixels
     type_text(monitor, "cls\n")
-    for mode, size in ((5, (640, 480)), (6, (640, 400)), (7, (640, 480)), (8, (640, 400))):
-        type_text(monitor, "vgamode %d\n" % mode)
-        wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT)
+    for mode, size in ((5, (640, 480)), (6, (640, 400)), (7, (640, 480)), (8, (640, 400)), (10, (640, 350)),
+                       (11, (640, 480))):
+        type_text(monitor, "vidmode %d\n" % mode)
+        wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT, stable_count=2)
+    # The monochrome modes are black and white
+    assert picture_colors(monitor, picture_path) == {b"\0\0\0", b"\xff\xff\xff"}
 
     # Text modes; the text on the screen is kept when the mode changes
-    for mode, name, cols, rows, size in ((2, "80x50 text", 80, 50, (720, 400)),
-                                         (3, "90x30 text", 90, 30, (720, 480)),
-                                         (4, "90x60 text", 90, 60, (720, 480)),
-                                         (0, "40x25 text", 40, 25, (640, 400))):
-        type_text(monitor, "vgamode %d\n" % mode)
+    for mode, text, cols, rows, size in ((2, "VGA 80x50 text, 16 colors", 80, 50, (720, 400)),
+                                         (3, "VGA 90x30 text, 16 colors", 90, 30, (720, 480)),
+                                         (4, "VGA 90x60 text, 16 colors", 90, 60, (720, 480)),
+                                         (0, "VGA 40x25 text, 16 colors (mode 01h)", 40, 25, (640, 400))):
+        type_text(monitor, "vidmode %d\n" % mode)
         # The message is cut at the end of a 40 column line
-        message = ("VGA mode set: VGA %d: %s" % (mode, name))[:cols]
+        message = ("Video mode set: %d: %s" % (mode, text))[:cols]
         wait_for_text(monitor, dump_path, message, COMMAND_TIMEOUT, cols, rows)
         wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT)
 
-    type_text(monitor, "vgamode 1\n")
-    screen = wait_for_text(monitor, dump_path, "VGA mode set: VGA 1: 80x25 text (mode 03h)", COMMAND_TIMEOUT)
-    assert "VGA mode set: VGA 5: 640x480x4" in screen, screen
-    assert "VGA mode set: VGA 7: 320x240x8 (Mode X)" in screen, screen
-    assert "VGA mode set: VGA 8: 320x200x8 (Mode Y)" in screen, screen
-    assert ">vgamode 3\n" in screen, screen
+    # 80x25 monochrome text is at 0xB0000, in grays
+    type_text(monitor, "vidmode 9\n")
+    screen = wait_for_text(monitor, dump_path, "Video mode set: 9: VGA 80x25 text, monoc", COMMAND_TIMEOUT,
+                           address=MONO_TEXT_ADDRESS)
+    assert ">vidmode 0\n" in screen, screen
+    # Not stable_count: the cursor of text modes blinks
     wait_for_picture(monitor, picture_path, (720, 400), COMMAND_TIMEOUT)
-    type_text(monitor, "vgamode\n")
-    wait_for_text(monitor, dump_path, "VGA 1: 80x25 text (mode 03h) (current)", COMMAND_TIMEOUT)
+    colors = picture_colors(monitor, picture_path)
+    assert len(colors) > 2 and all(color[0] == color[1] == color[2] for color in colors), colors
+
+    type_text(monitor, "vidmode 1\n")
+    screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
+                           COMMAND_TIMEOUT)
+    for text in ("Video mode set: 7: VGA 320x240, 256 col", "Video mode set: 11: VGA 640x480, monoch",
+                 ">vidmode 3\n", ">vidmode 9\n"):
+        assert text in screen, screen
+    wait_for_picture(monitor, picture_path, (720, 400), COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "vidmode vga\n")
+    wait_for_text(monitor, dump_path, "   1: 80x25 text, 16 colors (mode 03h) (current)", COMMAND_TIMEOUT)
+    return modes
+
+
+def check_svga_modes(monitor, dump_path, picture_path, modes, font):
+    """Sets Super VGA modes of 8, 16 and 32 bits per pixel and checks the
+    text that the console draws, and its scrolling."""
+    number = find_video_mode(modes, "640x480, 256 colors")
+    type_text(monitor, "cls\n")
+    type_text(monitor, "vidmode %d\n" % number)
+    wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=2)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "type /boot/unicode.txt\n")
+    wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=3)
+    check_glyphs(monitor, picture_path, (640, 480), (8, 16), 1, UNICODE_TEXT, font)
+    assert has_colors(picture_colors(monitor, picture_path), [0x00AAAA])  # Cyan
+
+    # 16 commands and their output fill 32 rows of the 30: the console
+    # scrolls by drawing the cells that change
+    type_text(monitor, "cls\n")
+    type_text(monitor, "type /boot/test.txt\n")
+    for _ in range(15):
+        # Keys pressed while TYPE reads the CD would be lost
+        time.sleep(0.5)
+        monitor.command("sendkey up")
+        monitor.command("sendkey ret")
+    wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=3)
+    for row in (0, 2, 26, 28):
+        check_glyphs(monitor, picture_path, (640, 480), (8, 16), row, "Hello from the E93 CD-ROM!", font)
+    for row in (1, 27):
+        check_glyphs(monitor, picture_path, (640, 480), (8, 16), row, ">type /boot/test.txt", font)
+    check_glyphs(monitor, picture_path, (640, 480), (8, 16), 29, ">", font)
+
+    # More rows: the text is kept. The command scrolled the 30 rows once
+    # more, so the message is on row 29.
+    number = find_video_mode(modes, "1024x768, 16M colors", "32-bit)")
+    type_text(monitor, "vidmode %d\n" % number)
+    wait_for_picture(monitor, picture_path, (1024, 768), COMMAND_TIMEOUT, stable_count=3)
+    check_glyphs(monitor, picture_path, (1024, 768), (8, 16), 27, "Hello from the E93 CD-ROM!", font)
+    check_glyphs(monitor, picture_path, (1024, 768), (8, 16), 28, ">vidmode %d" % number, font)
+    check_glyphs(monitor, picture_path, (1024, 768), (8, 16), 29,
+                 "Video mode set: %d: Super VGA 1024x768, 16M colors" % number, font)
+    # Cyan, green and magenta text
+    assert has_colors(picture_colors(monitor, picture_path), [0x00AAAA, 0x00AA00, 0xAA00AA])
+
+    # 15, 16 and 24 bits per pixel
+    for start, end, size in (("800x600, 32K colors", ")", (800, 600)),
+                             ("800x600, 64K colors", ")", (800, 600)),
+                             ("640x480, 16M colors", "24-bit)", (640, 480))):
+        number = find_video_mode(modes, start, end)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "vidmode %d\n" % number)
+        wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT, stable_count=2)
+        type_text(monitor, "type /boot/test.txt\n")
+        wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT, stable_count=3)
+        check_glyphs(monitor, picture_path, size, (8, 16), 1, "Video mode set: %d: Super VGA %s" % (number, start),
+                     font)
+        check_glyphs(monitor, picture_path, size, (8, 16), 3, "Hello from the E93 CD-ROM!", font)
+
+    type_text(monitor, "type /boot/test.txt\n")
+    type_text(monitor, "vidmode 1\n")
+    screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
+                           COMMAND_TIMEOUT)
+    assert ">type /boot/test.txt\nHello from the E93 CD-ROM!\n>vidmode 1\n" in screen, screen
+    wait_for_picture(monitor, picture_path, (720, 400), COMMAND_TIMEOUT)
+
+
+def kernel_arguments(iso_path, command_line):
+    """QEMU arguments that start E93.elf (next to the ISO image) with QEMU's
+    own Multiboot loader and the command line, without the GRUB menu: QEMU
+    loses some of the keys that would edit an entry of the GRUB 2 menu."""
+    elf_path = os.path.join(os.path.dirname(os.path.abspath(iso_path)), "E93.elf")
+    return ["-kernel", elf_path, "-append", command_line]
+
+
+def run_svga_boot(iso_path, temp_dir, number, font):
+    """Boots with a Super VGA mode number in the vga_mode parameter."""
+    monitor_path = os.path.join(temp_dir, "monitor_svga.sock")
+    dump_path = os.path.join(temp_dir, "screen_svga.bin")
+    picture_path = os.path.join(temp_dir, "screen_svga.ppm")
+
+    qemu = start_qemu(iso_path, monitor_path, kernel_arguments(iso_path, "win_mode=0 vga_mode=%d" % number))
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Booting with vga_mode=%d (640x480, 256 colors)..." % number)
+        wait_for_picture(monitor, picture_path, (640, 480), BOOT_TIMEOUT, stable_count=6)
+        check_glyphs(monitor, picture_path, (640, 480), (8, 16), 1, "Your video card is VGA compatible!", font)
+        type_text(monitor, "vidmode 1\n")
+        screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
+                               COMMAND_TIMEOUT)
+        assert "Type HELP for help." in screen and "Unknown video mode" not in screen, screen
+        rows, modes = read_vidmode_list(monitor, dump_path)
+        assert modes[number].startswith("640x480, 256 colors"), modes[number]
+    finally:
+        stop_qemu(qemu, monitor)
+
+
+def run_cirrus_boot(iso_path, temp_dir, font):
+    """Boots with QEMU's Cirrus Logic GD5446, whose video BIOS has VBE too."""
+    monitor_path = os.path.join(temp_dir, "monitor_cirrus.sock")
+    dump_path = os.path.join(temp_dir, "screen_cirrus.bin")
+    picture_path = os.path.join(temp_dir, "screen_cirrus.ppm")
+
+    qemu = start_qemu(iso_path, monitor_path, ["-vga", "cirrus"])
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking Super VGA modes of the Cirrus Logic GD5446...")
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        rows, modes = read_vidmode_list(monitor, dump_path)
+        check_svga_list(rows, modes)
+        for start, end, size in (("640x480, 64K colors", ")", (640, 480)),
+                                 ("800x600, 16M colors", "24-bit)", (800, 600)),
+                                 ("1024x768, 256 colors", ")", (1024, 768))):
+            number = find_video_mode(modes, start, end)
+            type_text(monitor, "cls\n")
+            type_text(monitor, "vidmode %d\n" % number)
+            wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT, stable_count=3)
+            check_glyphs(monitor, picture_path, size, (8, 16), 1, "Video mode set: %d: Super VGA %s" % (number, start),
+                         font)
+        print("  %d modes" % len([number for number in modes if number >= VGA_MODE_COUNT]))
+        type_text(monitor, "vidmode 1\n")
+        wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)", COMMAND_TIMEOUT)
+    finally:
+        stop_qemu(qemu, monitor)
+
+
+def run_mono_boot(iso_path, temp_dir):
+    """Boots with mono=1, as on a monochrome display, and with the new name
+    of the mode parameter, video_mode, for 640x350 monochrome graphics."""
+    monitor_path = os.path.join(temp_dir, "monitor_mono.sock")
+    dump_path = os.path.join(temp_dir, "screen_mono.bin")
+    picture_path = os.path.join(temp_dir, "screen_mono.ppm")
+
+    qemu = start_qemu(iso_path, monitor_path,
+                      kernel_arguments(iso_path, "win_mode=0 vga_mode=1 video_mode=10 mono=1"))
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Booting with a monochrome display (mono=1 video_mode=10)...")
+        wait_for_picture(monitor, picture_path, (640, 350), BOOT_TIMEOUT, stable_count=6)
+        assert picture_colors(monitor, picture_path) == {b"\0\0\0", b"\xff\xff\xff"}
+        type_text(monitor, "vidmode 9\n")
+        screen = wait_for_text(monitor, dump_path, "Video mode set: 9: VGA 80x25 text, monochrome (mode 07h)",
+                               COMMAND_TIMEOUT, address=MONO_TEXT_ADDRESS)
+        assert "Your video card is VGA compatible, with a monochrome display!" in screen, screen
+        assert "Type HELP for help." in screen, screen
+        rows, modes = read_vidmode_list(monitor, dump_path, address=MONO_TEXT_ADDRESS)
+        for line in ("VGA: monochrome display", "   1: 80x25 text, 16 grays (mode 03h)",
+                     "   5: 640x480, 16 grays (mode 12h)", "   9: 80x25 text, monochrome (mode 07h) (current)",
+                     "  11: 640x480, monochrome (mode 11h)"):
+            assert line in rows, "%r is not in the VIDMODE output:\n%s" % (line, "\n".join(rows))
+        check_svga_list(rows, modes)
+        assert all("grays" in modes[number] for number in modes if number >= VGA_MODE_COUNT), modes
+        # The color modes are shown in grays
+        type_text(monitor, "vidmode 5\n")
+        wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=2)
+        colors = picture_colors(monitor, picture_path)
+        assert len(colors) > 2 and all(color[0] == color[1] == color[2] for color in colors), colors
+    finally:
+        stop_qemu(qemu, monitor)
 
 
 def run_graphics_boot(iso_path, temp_dir):
@@ -1442,14 +1719,15 @@ def run_graphics_boot(iso_path, temp_dir):
         # The shell is ready when the picture stops changing
         wait_for_picture(monitor, picture_path, (640, 480), BOOT_TIMEOUT, stable_count=6)
 
-        print("Going back to 80x25 text with the VGAMODE command...")
-        type_text(monitor, "vgamode 1\n")
-        screen = wait_for_text(monitor, dump_path, "VGA mode set: VGA 1: 80x25 text (mode 03h)", COMMAND_TIMEOUT)
+        print("Going back to 80x25 text with the VIDMODE command...")
+        type_text(monitor, "vidmode 1\n")
+        screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
+                               COMMAND_TIMEOUT)
         assert "Type HELP for help." in screen, screen
-        assert ">vgamode 1\n" in screen, screen
+        assert ">vidmode 1\n" in screen, screen
 
         print("Checking UTF-8 text and the graphics mode font...")
-        type_text(monitor, "vgamode 5\n")
+        type_text(monitor, "vidmode 5\n")
         type_text(monitor, "cls\n")
         type_text(monitor, "type /boot/unicode.txt\n")
         wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=4)
@@ -1698,11 +1976,108 @@ def run_disk_boot(iso_path, temp_dir):
         wait_for_text(monitor, dump_path,
                       ">help md\nMD: Makes a directory (short for MKDIR).\nUsage: MD <path>\n"
                       "  path: The new directory, such as C:\\NEW, NEW or \"Long name\".\n>", COMMAND_TIMEOUT)
+        check_file_commands(monitor, dump_path)
     finally:
         stop_qemu(qemu, monitor)
 
-    check_disk_images(temp_dir, disk0, disk1, disk3, made, removed)
+    check_disk_images(temp_dir, disk0, disk1, disk3, [item for item in made + FILES_MADE if item not in FILES_REMOVED],
+                      removed + FILES_REMOVED)
+    check_written_files(temp_dir, disk3)
     print("  %d volumes; fsck.fat, fsck.exfat, mdir and fatx_image.py agree" % len(DISK_DRIVES))
+
+
+# What check_file_commands() leaves on the disks of the disk boot, and takes
+# away from them
+FILES_MADE = [("FAT16", "/licenses/license.txt"), ("FAT16", "/licenses/gplv3.txt"), ("FAT16", "/licenses/bsd3.txt"),
+              ("FAT16", "/licenses/cc0.txt"), ("FAT16", "/long name.txt"), ("FAT16", "/E93 made this/newdir"),
+              ("FAT16", "/docs"), ("FAT32", "/note.txt"), ("FATX", "/moved readme.txt")]
+FILES_REMOVED = [("FAT16", "/HELLO.TXT"), ("FAT16", "/note.txt"), ("FAT16", "/test.txt"), ("FAT16", "/newdir"),
+                 ("FAT16", "/empty file.txt"), ("FAT16", "/docs/A long file name.txt"), ("FAT16", "/docs/moved.txt"),
+                 ("FATX", "/games/readme.txt")]
+
+
+def answer_prompt(monitor, dump_path, command, prompt, key, output_lines):
+    """Runs a command that asks a question, answers it with the key and
+    waits for exactly the output after it."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    wait_for_text(monitor, dump_path, ">" + command + "\n" + prompt.rstrip(), COMMAND_TIMEOUT)
+    type_text(monitor, key)
+    wait_for_text(monitor, dump_path, ">" + command + "\n" + prompt + key.upper() + "\n" +
+                  "".join(line + "\n" for line in output_lines) + ">", COMMAND_TIMEOUT)
+
+
+def check_file_commands(monitor, dump_path):
+    """NEWFILE, COPY (from the CD-ROM, and between drives), MOVE, DEL and
+    DELETE on the disks of the disk boot."""
+    print("Checking NEWFILE, COPY, MOVE, DEL and DELETE...")
+    cd = [letter for letter, fs, _, _ in DISK_DRIVES if fs == "ISO 9660"][0].lower()
+    for command, output in (("newfile c:\\note.txt Hello from NEWFILE", []),
+                            ("type c:\\note.txt", ["Hello from NEWFILE"]),
+                            ("newfile c:\\note.txt x", ["A file or directory with this name exists: c:\\note.txt"]),
+                            ('newfile "c:\\empty file.txt"', []),
+                            ("copy %s\\boot\\test.txt c:\\" % cd, ["1 file(s) copied"]),
+                            ("type c:\\test.txt", ["Hello from the E93 CD-ROM!"]),
+                            ("md c:\\licenses", []),
+                            ("copy %s\\docs\\*.txt c:\\licenses" % cd, ["4 file(s) copied"]),
+                            ('copy "f:\\exFAT directory\\long name.txt" c:', ["1 file(s) copied"]),
+                            ("copy /y %s\\boot\\test.txt c:\\" % cd, ["1 file(s) copied"])):
+        run_and_expect(monitor, dump_path, command, output)
+    # A file that is there is replaced only after asking
+    answer_prompt(monitor, dump_path, "copy %s\\boot\\test.txt c:\\" % cd,
+                  "Overwrite C:\\test.txt (Yes/No/All)? ", "n", ["0 file(s) copied"])
+    answer_prompt(monitor, dump_path, "copy %s\\boot\\test.txt c:\\" % cd,
+                  "Overwrite C:\\test.txt (Yes/No/All)? ", "y", ["1 file(s) copied"])
+    for command, output in (("move c:\\test.txt c:\\docs\\moved.txt", ["1 file(s) moved"]),
+                            ("move c:\\note.txt d:\\", ["1 file(s) moved"]),
+                            ("type d:\\note.txt", ["Hello from NEWFILE"]),
+                            ('move c:\\newdir "c:\\E93 made this"', ["1 directory moved"]),
+                            ('move g:\\games\\readme.txt "g:\\moved readme.txt"', ["1 file(s) moved"]),
+                            ('type "g:\\moved readme.txt"', ["Hello from FATX!"]),
+                            ("del c:\\HELLO.TXT", []),
+                            ("delete c:\\empty file.txt", []),
+                            ("del c:\\nothing.txt", ["File not found: c:\\nothing.txt"]),
+                            ("del c:\\*.xyz", ["File not found: c:\\*.xyz"]),
+                            ("del %s\\boot\\test.txt" % cd,
+                             ["The drive is read-only (CD-ROM): %s\\boot\\test.txt" % cd]),
+                            ('copy "c:\\long name.txt" %s\\' % cd, ["The drive is read-only (CD-ROM): %s\\" % cd]),
+                            ("move c:\\docs c:\\docs\\inner",
+                             ["A directory cannot be moved into itself: C:\\docs\\inner", "0 file(s) moved"])):
+        run_and_expect(monitor, dump_path, command, output)
+    # *.* asks too
+    answer_prompt(monitor, dump_path, "del c:\\docs\\*.*",
+                  "All files in C:\\docs will be deleted!\nAre you sure (Y/N)? ", "y", [])
+    type_text(monitor, "cls\n")
+    type_text(monitor, "dir c:\\docs\n")
+    wait_for_text(monitor, dump_path, "\n0 entries\n0 bytes in 0 files, ", COMMAND_TIMEOUT)
+    type_text(monitor, "cls\n")
+    type_text(monitor, "help del\n")
+    wait_for_text(monitor, dump_path,
+                  ">help del\nDEL: Deletes files.\nUsage: DEL <file>\n"
+                  "  file: The file to delete; * and ? in its name choose more files.\n"
+                  "  A directory, or *.*, deletes all files in it after asking.\n>", COMMAND_TIMEOUT)
+
+
+def check_written_files(temp_dir, disk3):
+    """The files that E93 wrote, as the tools of the host read them; uses
+    the volumes that check_disk_images() took out of disk 0."""
+    def mtools_read(label, path):
+        environment = dict(os.environ, MTOOLS_SKIP_CHECK="1", LC_ALL="C.UTF-8")
+        result = subprocess.run([find_host_tool("mcopy"), "-i", os.path.join(temp_dir, label + ".img"), "::" + path,
+                                 "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment)
+        assert result.returncode == 0, result.stdout
+        return result.stdout
+
+    for name, source in (("license.txt", "LICENSE"), ("gplv3.txt", "LICENSE.GPLv3"), ("bsd3.txt", "LICENSE.BSD-3-Clause"),
+                         ("cc0.txt", "LICENSE.CC0-1.0")):
+        with open(os.path.join(REPOSITORY_DIRECTORY, source), "rb") as original:
+            assert mtools_read("E93FAT16", "/licenses/" + name) == original.read(), "/licenses/%s differs" % name
+    assert mtools_read("E93FAT16", "/long name.txt") == b"Hello from exFAT!\n"
+    assert mtools_read("E93FAT32", "/note.txt") == b"Hello from NEWFILE\r\n"
+    result = subprocess.run([sys.executable, os.path.join(REPOSITORY_DIRECTORY, "tests", "fatx_image.py"), "cat", disk3,
+                             "0", "/moved readme.txt"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert result.returncode == 0 and result.stdout == b"Hello from FATX!\n", result.stdout
+    print("  Files written by E93 read back with mcopy and fatx_image.py")
 
 
 # The floppy boot: QEMU's 82077AA-like controller with a 1.44 MB and a 720 KB
@@ -1761,7 +2136,7 @@ def check_empty_floppy_drive(monitor, dump_path):
     elapsed = timed_command(monitor, dump_path, "dir a:", ["No disk in drive A: a:"])
     assert elapsed < FLOPPY_EMPTY_LIMIT, "DIR A: took %.2f s" % elapsed
     run_and_expect(monitor, dump_path, "a:", ["No disk in drive A: A:"])
-    run_and_expect(monitor, dump_path, "pwd", ["C:\\"])
+    run_and_expect(monitor, dump_path, "pwd", ["D:\\"])
     return elapsed
 
 
@@ -1915,7 +2290,7 @@ def check_line_editing(monitor, dump_path):
     # Enter runs the whole line from anywhere in it
     press(monitor, "left", 2)
     press(monitor, "ret")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
 
     # A line of two rows: editing in the first row moves the rest
     type_text(monitor, "cls\n")
@@ -1931,7 +2306,7 @@ def check_line_editing(monitor, dump_path):
     screen = wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
     assert "a" * 5 not in screen and "b" * 5 not in screen, screen
     press(monitor, "ret")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
 
 
 def check_delete_and_insert(monitor, dump_path):
@@ -1946,7 +2321,7 @@ def check_delete_and_insert(monitor, dump_path):
     press(monitor, "right", 2)
     press(monitor, "delete")
     press(monitor, "ret")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
 
     # A line of two rows: the rest of the line moves back
     type_text(monitor, "cls\n")
@@ -1957,7 +2332,7 @@ def check_delete_and_insert(monitor, dump_path):
     # The line before CLS
     press(monitor, "up", 2)
     press(monitor, "ret")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
 
     # Typing over a character, and adding at the end of the line
     type_text(monitor, "cls\n")
@@ -1975,12 +2350,12 @@ def check_delete_and_insert(monitor, dump_path):
     press(monitor, "delete")
     press(monitor, "insert")
     press(monitor, "ret")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
     # A new line starts with putting the characters in
     type_text(monitor, "pd")
     press(monitor, "left")
     type_text(monitor, "w\n")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>pwd\nD:\\\n>", COMMAND_TIMEOUT)
 
 
 # The keypad keys of QEMU's sendkey and what they type with Num Lock on
@@ -2028,14 +2403,14 @@ def check_keypad(monitor, dump_path):
         press(monitor, key)
     wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
     press(monitor, "kp_enter")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
     type_text(monitor, "cls\n")
     # The history: CLS, PWD, back to CLS, PWD
     for key in ("kp_8", "kp_8", "kp_2", "kp_8"):
         press(monitor, key)
     wait_for_text(monitor, dump_path, ">pwd\n", COMMAND_TIMEOUT)
     press(monitor, "ret")
-    wait_for_text(monitor, dump_path, ">pwd\nC:\\\n>", COMMAND_TIMEOUT)
+    wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
     # The operators do not depend on Num Lock
     press(monitor, "kp_add")
     press(monitor, "kp_subtract")
@@ -2081,6 +2456,131 @@ def check_beep(monitor, dump_path):
                   ">", COMMAND_TIMEOUT)
 
 
+# What AUDIODEVS and AUDIOTEST print for the PC speaker, and without a
+# Sound Blaster 16
+AUDIODEVS_SPEAKER_LINES = ["PC speaker (driver: speaker)", "  PIT channel 2 (ports 42h and 43h) and port 61h"]
+AUDIODEVS_SPEAKER_DETAIL = "  Square waves of 20 to 20000 Hz, one at a time"
+AUDIODEVS_NO_SB16 = "No Sound Blaster 16 was found at ports 220h, 240h, 260h and 280h."
+AUDIOTEST_SPEAKER = "PC speaker: a C major scale, 523 to 1047 Hz... done."
+AUDIOTEST_NO_SB16 = "No Sound Blaster 16 was found."
+# QEMU's sb16 device: its settings, and the tones of AUDIOTEST
+AUDIODEVS_SB16_LINES = ["Sound Blaster 16 (driver: sb16)", "  Port 220h, IRQ 5, DMA 1, 16-bit DMA 5, DSP 4.05"]
+AUDIOTEST_SB16_LINES = ["Sound Blaster 16: 440 Hz for 1 s (8-bit samples at 22050 Hz)... OK",
+                        "Sound Blaster 16: 880 Hz for 1 s (16-bit samples at 22050 Hz)... OK"]
+# 22050 samples in blocks of 4096 8-bit or 2048 16-bit samples
+AUDIOTEST_SB16_INTERRUPTS = "  Interrupts so far: %d of 8-bit and %d of 16-bit transfers"
+
+
+def check_audio(monitor, dump_path):
+    """AUDIODEVS and AUDIOTEST on a machine without a Sound Blaster 16: the
+    PC speaker is listed and tested, the Sound Blaster 16 is not found."""
+    run_and_expect(monitor, dump_path, "audiodevs", AUDIODEVS_SPEAKER_LINES + [AUDIODEVS_NO_SB16])
+    run_and_expect(monitor, dump_path, "AudioDevs /v",
+                   AUDIODEVS_SPEAKER_LINES + [AUDIODEVS_SPEAKER_DETAIL, AUDIODEVS_NO_SB16])
+    start = time.time()
+    run_and_expect(monitor, dump_path, "audiotest", [AUDIOTEST_SPEAKER, AUDIOTEST_NO_SB16])
+    # Eight notes of 150 ms
+    assert time.time() - start >= 1.0, "AUDIOTEST took %.2f s" % (time.time() - start)
+    run_and_expect(monitor, dump_path, "audiotest Speaker", [AUDIOTEST_SPEAKER])
+    run_and_expect(monitor, dump_path, "audiotest sb16", [AUDIOTEST_NO_SB16])
+    for command, argument in (("audiodevs /x", "/x"), ("audiotest foo", "foo"), ("audiotest sb16 x", "x"),
+                              ("audiotest speakers", "speakers")):
+        name = command.split()[0].upper()
+        run_and_expect(monitor, dump_path, command,
+                       ["Unknown argument: " + argument, "Type HELP %s for its usage." % name])
+    run_and_expect(monitor, dump_path, "help audiodevs",
+                   ["AUDIODEVS: Lists the audio devices and their drivers.",
+                    "Usage: AUDIODEVS [/V]",
+                    "  /V: Also shows the DMA buffer, the interrupts and the mixer volumes."])
+    run_and_expect(monitor, dump_path, "help audiotest",
+                   ["AUDIOTEST: Plays a test sound on the audio devices.",
+                    "Usage: AUDIOTEST [device]",
+                    "  device: SPEAKER for the PC speaker or SB16 for the Sound Blaster 16.",
+                    "  Without it, AUDIOTEST tests every audio device that was found."])
+
+
+def wav_tones(path, gap=0.1):
+    """Returns the tones in a WAV file, as a list of (frequency, seconds),
+    from the changes of sign: a tone ends where no rise comes for gap
+    seconds. None if the file is not a WAV file with sound."""
+    import wave
+    try:
+        with wave.open(path, "rb") as sound:
+            rate = sound.getframerate()
+            width = sound.getsampwidth()
+            channels = sound.getnchannels()
+            frames = sound.readframes(sound.getnframes())
+    except (OSError, EOFError, wave.Error):
+        return None
+    step = width * channels
+    samples = [int.from_bytes(frames[i:i + width], "little", signed=(width > 1)) - (0 if width > 1 else 128)
+               for i in range(0, len(frames) - step + 1, step)]
+    rises = [i for i in range(1, len(samples)) if samples[i - 1] <= 0 < samples[i]]
+    tones = []
+    first = 0
+    for i in range(1, len(rises) + 1):
+        if i == len(rises) or rises[i] - rises[i - 1] > gap * rate:
+            # A few rises are a click, not a tone
+            if i - first >= 20:
+                seconds = (rises[i - 1] - rises[first]) / rate
+                tones.append(((i - 1 - first) / seconds, seconds))
+            first = i
+    return tones or None
+
+
+def run_sound_boot(iso_path, temp_dir):
+    """Boots with QEMU's Sound Blaster 16, whose sound goes to a WAV file:
+    AUDIODEVS lists it, and AUDIOTEST plays its tones, which are checked
+    in the file."""
+    if "sb16" not in qemu_devices():
+        print("  QEMU has no sb16 device; AUDIODEVS and AUDIOTEST are not checked with it")
+        return
+    monitor_path = os.path.join(temp_dir, "monitor_sb16.sock")
+    dump_path = os.path.join(temp_dir, "screen_sb16.bin")
+    wav_path = os.path.join(temp_dir, "sb16.wav")
+    qemu = start_qemu(iso_path, monitor_path, ["-audiodev", "wav,id=snd,path=%s" % wav_path,
+                                               "-device", "sb16,audiodev=snd"])
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Checking AUDIODEVS and AUDIOTEST with a Sound Blaster 16...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        check_startup_screen(wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT))
+        run_and_expect(monitor, dump_path, "audiodevs", AUDIODEVS_SPEAKER_LINES + AUDIODEVS_SB16_LINES)
+        rows = command_rows(monitor, dump_path, "audiodevs /v")
+        text = "\n".join(rows)
+        assert rows[:4] == AUDIODEVS_SPEAKER_LINES + [AUDIODEVS_SPEAKER_DETAIL] + AUDIODEVS_SB16_LINES[:1], text
+        assert rows[4] == AUDIODEVS_SB16_LINES[1], text
+        assert re.fullmatch(r"  DMA buffer: 8192 bytes at 0x00[0-9A-F]{6}, in two blocks", rows[5]), text
+        assert rows[6] == AUDIOTEST_SB16_INTERRUPTS % (0, 0), text
+        assert rows[7] == "  Mixer volumes (left/right):", text
+        assert re.fullmatch(r"    Master \d+%/\d+%, voice \d+%/\d+%, MIDI \d+%/\d+%", rows[8]), text
+        assert re.fullmatch(r"    CD \d+%/\d+%, line \d+%/\d+%, microphone \d+%, PC speaker \d+%", rows[9]), text
+        assert re.fullmatch(r"    Output gain [1248]x/[1248]x, treble \d+%/\d+%, bass \d+%/\d+%", rows[10]), text
+        assert len(rows) == 11, text
+        start = time.time()
+        run_and_expect(monitor, dump_path, "audiotest sb16", AUDIOTEST_SB16_LINES)
+        elapsed = time.time() - start
+        assert elapsed >= 2.0, "AUDIOTEST SB16 took %.2f s" % elapsed
+        # Each block ended with an interrupt
+        rows = command_rows(monitor, dump_path, "audiodevs /v")
+        assert rows[6] == AUDIOTEST_SB16_INTERRUPTS % (6, 11), "\n".join(rows)
+        print("  AUDIOTEST SB16 took %.1f s" % elapsed)
+    finally:
+        stop_qemu(qemu, monitor)
+    tones = wav_tones(wav_path)
+    if tones is None:
+        # As with the PC speaker, some versions of QEMU may write no sound
+        # to the file; the interrupts show that the blocks were played
+        print("  QEMU wrote no Sound Blaster 16 sound to the WAV file; the tones are not checked")
+        return
+    assert len(tones) == 2, tones
+    for (frequency, seconds), expected in zip(tones, (440, 880)):
+        assert abs(frequency - expected) <= expected * 0.02 and 0.9 <= seconds <= 1.1, tones
+    print("  " + ", ".join("%.1f Hz for %.2f s" % tone for tone in tones))
+
+
 def wav_frequency(path):
     """Returns the frequency of the sound in a WAV file of QEMU's PC speaker
     and how many seconds it is heard, from the changes of sign; None if the
@@ -2107,8 +2607,9 @@ def wav_frequency(path):
 
 
 def check_hybrid_mbr(iso_path):
-    """The first sector of the ISO image is an MBR with an active partition,
-    as a USB stick needs it (and Rufus finds in DD mode)."""
+    """The first sector of the ISO image is GRUB 2's boot_hybrid.img with
+    an active partition, as a USB stick needs it (and Rufus finds in DD
+    mode)."""
     with open(iso_path, "rb") as image:
         sector = image.read(512)
         size = os.fstat(image.fileno()).st_size
@@ -2206,7 +2707,7 @@ def run_udf_boot(iso_path, temp_dir):
         print("Checking a UDF disc in a second CD-ROM drive...")
         wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
         rows = command_rows(monitor, dump_path, "drives")
-        assert re.fullmatch(r"C: +UDF +.+ +UDFDISC +IDE 0, CD-ROM", drives_row(rows, "C:")), "\n".join(rows)
+        assert re.fullmatch(r"D: +UDF +.+ +UDFDISC +IDE 0, CD-ROM", drives_row(rows, "D:")), "\n".join(rows)
 
         type_text(monitor, "cls\n")
         type_text(monitor, "dir\n")
@@ -2223,7 +2724,7 @@ def run_udf_boot(iso_path, temp_dir):
         wait_for_text(monitor, dump_path, "Inside a long name\n", COMMAND_TIMEOUT)
         type_text(monitor, "cls\n")
         type_text(monitor, "pwd\n")
-        path = "C:\\" + long_name
+        path = "D:\\" + long_name
         wait_for_text(monitor, dump_path, "\n" + path[:80].rstrip() + "\n" + path[80:] + "\n", COMMAND_TIMEOUT)
         type_text(monitor, "cls\n")
         type_text(monitor, "md new\n")
@@ -2232,7 +2733,86 @@ def run_udf_boot(iso_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
-def run(iso_path):
+def run_img_boot(img_path, iso_path, temp_dir, kind):
+    """Boots E93.img with GRUB 2: as the IDE hard disk ("hd"), as the hard
+    disk with the CD in the CD-ROM drive ("cd", as make run does, booted
+    from the CD) or as a USB stick ("usb"), which E93 cannot read."""
+    monitor_path = os.path.join(temp_dir, "monitor_img_%s.sock" % kind)
+    dump_path = os.path.join(temp_dir, "screen_img_%s.bin" % kind)
+    # The image is not changed: QEMU writes to a temporary copy
+    disk = "format=raw,snapshot=on,file=%s" % img_path
+    if kind == "usb":
+        drive = ["-drive", "if=none,id=stick," + disk, "-usb", "-device", "usb-storage,drive=stick,bootindex=0"]
+    elif kind == "cd":
+        drive = ["-drive", "if=ide,index=0," + disk, "-cdrom", iso_path, "-boot", "order=dc"]
+    else:
+        drive = ["-drive", "if=ide,index=0," + disk, "-boot", "c"]
+    qemu = subprocess.Popen(
+        ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path]
+        + drive, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Booting E93.img %s..." % {"hd": "as a hard disk", "cd": "as a hard disk with the CD",
+                                          "usb": "as a USB stick"}[kind])
+        # The menu of GRUB 2 (grub.cfg), from the disk or from the CD
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        assert "Executing the shell..." in screen, screen
+        if kind == "usb":
+            # E93 has no USB driver: no drives other than the floppy drive
+            rows = command_rows(monitor, dump_path, "drives")
+            assert not any(re.match(r"[C-Z]: ", row) for row in rows), "\n".join(rows)
+            return
+        rows = command_rows(monitor, dump_path, "drives")
+        assert re.fullmatch(r"C: +FAT16 +.+ +E93 +IDE 0, MBR 1", drives_row(rows, "C:")), "\n".join(rows)
+        if kind == "cd":
+            # The CD-ROM is D: after the hard disk, and the current drive
+            assert re.fullmatch(r"D: +ISO 9660 +.+ +ISOIMAGE +IDE 2, CD-ROM", drives_row(rows, "D:")), \
+                "\n".join(rows)
+            assert rows[-1] == "Current drive: D:", "\n".join(rows)
+            run_and_expect(monitor, dump_path, "c:", [])
+        else:
+            assert rows[-1] == "Current drive: C:", "\n".join(rows)
+        run_and_expect(monitor, dump_path, "pwd", ["C:\\"])
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir \\boot\\grub\n")
+        screen = wait_for_text(monitor, dump_path, "1 entries", COMMAND_TIMEOUT)
+        assert "grub.cfg" in screen, screen
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir \\docs\n")
+        screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
+        for name in ("license.txt", "gplv3.txt", "bsd3.txt", "cc0.txt"):
+            assert name in screen, screen
+        if kind == "hd":
+            # Without a CD, PCIDEVS reads the names from C:\etc\pci.ids
+            type_text(monitor, "cls\n")
+            type_text(monitor, "pcidevs\n")
+            screen = wait_for_text(monitor, dump_path, "PCI Devices Count: 6\n>", COMMAND_TIMEOUT)
+            assert "0x8086:0x1237 Intel Corporation 440FX - 82441FX PMC [Natoma]" in screen, screen
+    finally:
+        stop_qemu(qemu, monitor)
+
+
+def check_img_layout(img_path):
+    """E93.img has GRUB 2's boot code, one active FAT16 partition at 1 MB
+    and GRUB 2's core.img in the sectors before it."""
+    with open(img_path, "rb") as image:
+        sector = image.read(512)
+        core = image.read(512)
+    assert sector[510:512] == b"\x55\xaa", sector[510:512].hex()
+    entries = [sector[446 + 16 * i:462 + 16 * i] for i in range(4)]
+    first = int.from_bytes(entries[0][8:12], "little")
+    count = int.from_bytes(entries[0][12:16], "little")
+    assert entries[0][0] == 0x80 and entries[0][4] == 0x06 and first == 2048, entries[0].hex()
+    assert (first + count) * 512 == os.path.getsize(img_path), (first, count)
+    assert not any(any(entry) for entry in entries[1:]), sector[446:510].hex()
+    # The block list of core.img: the rest of it starts at sector 2
+    assert int.from_bytes(core[500:508], "little") == 2, core[500:512].hex()
+
+
+def run(iso_path, img_path=None):
     with tempfile.TemporaryDirectory() as temp_dir:
         monitor_path = os.path.join(temp_dir, "monitor.sock")
         dump_path = os.path.join(temp_dir, "screen.bin")
@@ -2251,9 +2831,9 @@ def run(iso_path):
             # QEMU's default machine has an empty 2.88 MB floppy drive
             assert FLOPPY_STARTUP_LINE in screen.split("\n"), screen
             check_startup_screen(screen)
-            # Without hard disks, the CD-ROM drive (IDE device 2) is C:
+            # Without hard disks, the CD-ROM drive (IDE device 2) is D:
             rows = command_rows(monitor, dump_path, "drives")
-            assert re.fullmatch(r"C: +ISO 9660 +.+ +ISOIMAGE +IDE 2, CD-ROM", drives_row(rows, "C:")), "\n".join(rows)
+            assert re.fullmatch(r"D: +ISO 9660 +.+ +ISOIMAGE +IDE 2, CD-ROM", drives_row(rows, "D:")), "\n".join(rows)
 
             print("Checking the HELP command (typed in lowercase)...")
             monitor.command("sendkey ctrl-l")  # Not a printable key, must be ignored
@@ -2277,11 +2857,12 @@ def run(iso_path):
                           ">", COMMAND_TIMEOUT)
             # Spaces after the name do not matter
             type_text(monitor, "cls\n")
-            type_text(monitor, "HELP vgamode \n")
+            type_text(monitor, "HELP vidmode \n")
             wait_for_text(monitor, dump_path,
-                          "VGAMODE: Lists or sets the VGA modes.\n"
-                          "Usage: VGAMODE [number]\n"
-                          "  number: The VGA mode to set. Without it, VGAMODE lists the VGA modes.\n"
+                          "VIDMODE: Lists or sets the video modes.\n"
+                          "Usage: VIDMODE [number | device]\n"
+                          "  number: The video mode to set. Without arguments, VIDMODE lists all modes.\n"
+                          "  device: VGA, SVGA, 8514 or XGA lists the modes of that device only.\n"
                           ">", COMMAND_TIMEOUT)
             # A command without arguments has only the usage line
             type_text(monitor, "cls\n")
@@ -2290,6 +2871,8 @@ def run(iso_path):
 
             print("Checking the BEEP command...")
             check_beep(monitor, dump_path)
+            print("Checking the AUDIODEVS and AUDIOTEST commands...")
+            check_audio(monitor, dump_path)
             type_text(monitor, "cls\n")
             type_text(monitor, "help foo\n")
             wait_for_text(monitor, dump_path,
@@ -2393,7 +2976,7 @@ def run(iso_path):
             type_text(monitor, "dir /docs\n")
             screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
             assert "license.txt" in screen, screen
-            assert "gplv2.txt" in screen, screen
+            assert "gplv3.txt" in screen, screen
             assert "bsd3.txt" in screen, screen
             assert "cc0.txt" in screen, screen
 
@@ -2418,11 +3001,11 @@ def run(iso_path):
             print("Checking the CD and PWD commands...")
             type_text(monitor, "cls\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\nC:\\\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nD:\\\n", COMMAND_TIMEOUT)
             # Names are matched without regard to case, PWD shows them as on the CD
             type_text(monitor, "cd BOOT\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\nC:\\boot\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nD:\\boot\n", COMMAND_TIMEOUT)
             # DIR and TYPE use the current directory for relative paths
             type_text(monitor, "cls\n")
             type_text(monitor, "dir\n")
@@ -2433,10 +3016,10 @@ def run(iso_path):
             type_text(monitor, "cls\n")
             type_text(monitor, "cd grub\n")
             type_text(monitor, "cd\n")
-            wait_for_text(monitor, dump_path, ">cd\nC:\\boot\\grub\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">cd\nD:\\boot\\grub\n", COMMAND_TIMEOUT)
             type_text(monitor, "cd ../../docs\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\nC:\\docs\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nD:\\docs\n", COMMAND_TIMEOUT)
             type_text(monitor, "cls\n")
             type_text(monitor, "cd missing\n")
             wait_for_text(monitor, dump_path, "File not found: missing", COMMAND_TIMEOUT)
@@ -2444,10 +3027,10 @@ def run(iso_path):
             wait_for_text(monitor, dump_path, "Not a directory: /boot/test.txt", COMMAND_TIMEOUT)
             # A failed CD keeps the current directory
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">pwd\nC:\\docs\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">pwd\nD:\\docs\n", COMMAND_TIMEOUT)
             type_text(monitor, "cd /\n")
             type_text(monitor, "pwd\n")
-            wait_for_text(monitor, dump_path, ">cd /\n>pwd\nC:\\\n", COMMAND_TIMEOUT)
+            wait_for_text(monitor, dump_path, ">cd /\n>pwd\nD:\\\n", COMMAND_TIMEOUT)
 
             print("Checking the command history...")
             type_text(monitor, "cls\n")
@@ -2470,7 +3053,7 @@ def run(iso_path):
             monitor.command("sendkey up")
             monitor.command("sendkey up")
             monitor.command("sendkey ret")
-            screen = wait_for_text(monitor, dump_path, ">pwd\nC:\\\n", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, ">pwd\nD:\\\n", COMMAND_TIMEOUT)
             assert "x" not in screen, screen
 
             print("Checking the Left and Right arrow keys...")
@@ -2490,14 +3073,22 @@ def run(iso_path):
             type_text(monitor, "page\n")
             wait_for_text(monitor, dump_path, "Memory has been allocated.", COMMAND_TIMEOUT)
 
-            print("Checking the VGAMODE command...")
-            check_vga_modes(monitor, dump_path, picture_path)
+            print("Checking the VIDMODE command and the VGA modes...")
+            modes = check_video_modes(monitor, dump_path, picture_path)
+            print("Checking Super VGA modes (VBE)...")
+            check_svga_modes(monitor, dump_path, picture_path, modes, read_hex_font("unscii-16.hex"))
+            print("  %d Super VGA modes" % len([number for number in modes if number >= VGA_MODE_COUNT]))
 
             stop_qemu(qemu, monitor)
             monitor = None
             qemu = None
 
             run_graphics_boot(iso_path, temp_dir)
+
+            run_svga_boot(iso_path, temp_dir, find_video_mode(modes, "640x480, 256 colors"),
+                          read_hex_font("unscii-16.hex"))
+            run_cirrus_boot(iso_path, temp_dir, read_hex_font("unscii-16.hex"))
+            run_mono_boot(iso_path, temp_dir)
 
             for expected in SHOWCPU_OLDER_MODELS:
                 run_cpu_boot(iso_path, temp_dir, expected)
@@ -2506,6 +3097,8 @@ def run(iso_path):
                 run_memory_boot(iso_path, temp_dir, megabytes)
 
             run_isa_boot(iso_path, temp_dir)
+
+            run_sound_boot(iso_path, temp_dir)
 
             run_disk_boot(iso_path, temp_dir)
 
@@ -2516,6 +3109,13 @@ def run(iso_path):
             check_hybrid_mbr(iso_path)
             for kind in ("hd", "usb"):
                 run_hybrid_boot(iso_path, temp_dir, kind)
+
+            if img_path is not None:
+                check_img_layout(img_path)
+                for kind in ("hd", "cd", "usb"):
+                    run_img_boot(img_path, iso_path, temp_dir, kind)
+            else:
+                print("No E93.img given; the hard disk image is not tested")
 
             print("Boot test passed.")
             return 0
@@ -2528,7 +3128,7 @@ def run(iso_path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        print("Usage: %s path/to/E93.iso" % sys.argv[0])
+    if len(sys.argv) not in (2, 3):
+        print("Usage: %s path/to/E93.iso [path/to/E93.img]" % sys.argv[0])
         sys.exit(2)
-    sys.exit(run(sys.argv[1]))
+    sys.exit(run(*sys.argv[1:]))

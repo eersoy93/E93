@@ -32,6 +32,11 @@ void gdt_install(void)
     set_gdt_gate(1, 0, 0xFFFFFFFF, 0x9A, 0xCF);  // Kernel code segment (0x08)
     set_gdt_gate(2, 0, 0xFFFFFFFF, 0x92, 0xCF);  // Kernel data segment (0x10)
 
+    // 16-bit segments with 64 KB limits, for the way to real mode of the
+    // BIOS calls (realmode_call.asm)
+    set_gdt_gate(3, 0, 0xFFFF, 0x9A, 0x00);      // 16-bit code segment (0x18)
+    set_gdt_gate(4, 0, 0xFFFF, 0x92, 0x00);      // 16-bit data segment (0x20)
+
     gdt_register.limit = sizeof(gdt_entry_type) * GDT_ENTRIES_COUNT - 1;
     gdt_register.base = (uint32_t) &gdt;
 

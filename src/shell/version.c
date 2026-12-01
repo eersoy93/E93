@@ -18,12 +18,11 @@
 #define VERSION_SWITCH_V 0x01
 
 // What VER /V shows about the licenses; README.md has the details. The
-// license texts are on the CD in /docs.
+// license texts are in /docs on the CD and on E93.img.
 static char * license_lines[] = {
     "Licenses:",
     "  E93's own code: MIT License (/docs/license.txt)",
-    "  E93.elf and E93.iso: GNU GPLv2 (/docs/gplv2.txt),",
-    "    because they include parts of GNU GRUB 0.97",
+    "  GRUB 2 on the CD and on E93.img: GNU GPLv3 (/docs/gplv3.txt)",
     "  /etc/pci.ids: 3-clause BSD License (/docs/bsd3.txt)",
     "  Modern DOS fonts (text modes): CC0 1.0 (/docs/cc0.txt)",
     "  Unscii fonts (graphics modes): Public domain"

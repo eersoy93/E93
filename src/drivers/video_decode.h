@@ -1,0 +1,254 @@
+/* DESCRIPTION: E93 Video Mode Decoding Header File
+ * AUTHOR: Erdem Ersoy (eersoy93)
+ * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
+ * LICENSE: Licensed with MIT License. See LICENSE file for details.
+ */
+
+#ifndef VIDEO_DECODE_H
+#define VIDEO_DECODE_H
+
+#include "../libc/boolean.h"
+
+#include <stdint.h>
+
+// The pure part of the video drivers: the mode list, the VESA BIOS
+// Extensions (VBE) information blocks, the 8514/A and XGA status values
+// and the console colors. Nothing here touches the hardware, so the host
+// unit tests can check it.
+
+// The video devices, in the order that VIDMODE lists them
+#define VIDEO_DEVICE_VGA    0
+#define VIDEO_DEVICE_SVGA   1   // VBE through the video BIOS
+#define VIDEO_DEVICE_8514   2   // IBM 8514/A and compatibles
+#define VIDEO_DEVICE_XGA    3   // IBM XGA (Micro Channel)
+#define VIDEO_DEVICE_COUNT  4
+
+// The largest text console: 1280x1024 with 8x16 characters. The screen
+// driver keeps two arrays of this many cells (4 bytes each).
+#define VIDEO_CONSOLE_COLS_LIMIT 160
+#define VIDEO_CONSOLE_ROWS_LIMIT 64
+
+// The graphics modes that the console uses
+#define VIDEO_WIDTH_MIN     320
+#define VIDEO_HEIGHT_MIN    200
+#define VIDEO_WIDTH_LIMIT   1280
+#define VIDEO_HEIGHT_LIMIT  1024
+
+// How the console is drawn in a mode
+#define VIDEO_MODEL_TEXT       0  // Character and attribute pairs
+#define VIDEO_MODEL_PLANAR     1  // VGA bit planes at 0xA0000, 8 pixels per byte
+#define VIDEO_MODEL_CHAIN4     2  // One byte per pixel at 0xA0000 (VGA mode 13h)
+#define VIDEO_MODEL_UNCHAINED  3  // VGA Mode X and Mode Y
+#define VIDEO_MODEL_PACKED     4  // Packed pixels or direct color in a framebuffer
+#define VIDEO_MODEL_ENGINE     5  // The 8514/A drawing engine (no framebuffer)
+
+// Flags of a mode
+#define VIDEO_FLAG_MONO        0x01  // Two levels: black and white
+#define VIDEO_FLAG_GRAY        0x02  // The colors are shown as grays
+#define VIDEO_FLAG_LINEAR      0x04  // A linear framebuffer (VBE 2.0)
+#define VIDEO_FLAG_INTERLACED  0x08
+#define VIDEO_FLAG_LSB_FIRST   0x10  // 1 and 4 bits per pixel: the first pixel in the low bits
+#define VIDEO_FLAG_BANKED      0x20  // A 64 KB window with banks (XGA)
+
+// The bit fields of a direct color pixel
+struct video_pixel_format
+{
+    uint8_t red_size;
+    uint8_t red_position;
+    uint8_t green_size;
+    uint8_t green_position;
+    uint8_t blue_size;
+    uint8_t blue_position;
+};
+
+struct video_mode
+{
+    uint8_t device;          // VIDEO_DEVICE_
+    uint8_t model;           // VIDEO_MODEL_
+    uint8_t flags;           // VIDEO_FLAG_
+    uint8_t bpp;             // Bits per pixel, 0 in text modes; 15 is 16 with 5 green bits
+    uint16_t width;          // Pixels, or columns in text modes
+    uint16_t height;         // Pixels, or rows in text modes
+    uint8_t cols;            // The text console
+    uint8_t rows;
+    uint8_t char_height;     // 8, 14 or 16
+    uint16_t id;             // The VGA table index, the VBE mode number, or the 8514/A or XGA table index
+    uint32_t address;        // The framebuffer, window or text memory
+    uint32_t pitch;          // Bytes per scan line, or per text row
+    struct video_pixel_format format;
+};
+
+// The modes of all devices, numbered from 0 in this order, the modes of
+// each device together and in the order of VIDEO_DEVICE_
+#define VIDEO_MODE_LIMIT      96
+#define VIDEO_VBE_MODE_LIMIT  64   // The most VBE modes that are kept
+
+struct video_mode_list
+{
+    uint16_t count;
+    struct video_mode modes[VIDEO_MODE_LIMIT];
+};
+
+void video_list_clear(struct video_mode_list * list);
+
+// Adds a mode at the end; FALSE if the list is full
+boolean video_list_add(struct video_mode_list * list, const struct video_mode * mode);
+
+// The number of the first mode of the device and how many it has (the
+// first is list->count if it has none)
+uint16_t video_list_first(const struct video_mode_list * list, uint8_t device);
+uint16_t video_list_device_count(const struct video_mode_list * list, uint8_t device);
+
+// Sets the text console of a graphics mode: 8x16 characters from 400
+// lines up, 8x8 below
+void video_set_console_size(struct video_mode * mode);
+
+// Writes "80x25 text" or "640x480". Needs 16 bytes.
+void video_format_resolution(const struct video_mode * mode, char text[16]);
+
+// Writes the colors of a mode: "monochrome", "16 colors", "256 grays",
+// "64K colors" and so on. Needs 16 bytes.
+void video_format_colors(const struct video_mode * mode, char text[16]);
+
+// The console colors (the 16 text mode colors) as 0xRRGGBB
+uint32_t video_color_rgb(uint8_t color);
+
+// The gray level of a console color, 0 for black and at least 0x40 for
+// the others, so that every color stays visible
+uint8_t video_color_gray(uint8_t color);
+
+// What the first 16 palette entries get: the console colors, their grays,
+// or black and white (entry 0 black, the others white) for modes with two
+// levels, whose pixels are 0 or 1 (or 0Fh)
+#define VIDEO_PALETTE_COLOR  0
+#define VIDEO_PALETTE_GRAY   1
+#define VIDEO_PALETTE_MONO   2
+
+// The palette style of a mode: mono_display shows colors as grays
+uint8_t video_palette_style(const struct video_mode * mode, boolean mono_display);
+
+// The 0xRRGGBB of a palette entry (0-15) in the style
+uint32_t video_palette_rgb(uint8_t entry, uint8_t style);
+
+// The pixel value of a console color in a mode: the palette index (the
+// first 16 entries have the console colors), or the direct color value
+uint32_t video_color_value(uint8_t color, const struct video_mode * mode);
+
+// The attribute of a cell in a mode with two levels: a colored background
+// shows the cell in reverse, other colors are white on black
+uint8_t video_mono_attribute(uint8_t attribute);
+
+
+// VESA BIOS Extensions
+
+// The controller information of function 4F00h (512 bytes)
+#define VBE_CONTROLLER_INFO_SIZE 512
+#define VBE_MODE_INFO_SIZE 256
+
+struct vbe_controller
+{
+    uint16_t version;        // 0x0300 is 3.0
+    uint32_t capabilities;
+    uint32_t memory_kb;      // The video memory
+    uint32_t oem_string;     // Linear addresses of what the far pointers point to
+    uint32_t mode_list;
+    uint32_t vendor_name;    // VBE 2.0 and later, otherwise 0
+    uint32_t product_name;
+    uint32_t product_revision;
+};
+
+// The linear address of a real mode far pointer (segment:offset)
+uint32_t vbe_far_to_linear(uint32_t far_pointer);
+
+// Reads the controller information; FALSE without the "VESA" signature
+boolean vbe_decode_controller(const uint8_t * block, struct vbe_controller * controller);
+
+// Writes "3.0". Needs 8 bytes.
+void vbe_format_version(uint16_t version, char text[8]);
+
+// Copies a string of the BIOS, at most available bytes of it, as printable
+// ASCII (other bytes become '?'), and without the spaces at its end
+void vbe_copy_string(const uint8_t * source, uint32_t available, char * text, uint32_t size);
+
+// Why vbe_decode_mode() did not take a mode
+#define VBE_MODE_USABLE       0
+#define VBE_MODE_UNSUPPORTED  1  // Not supported with this memory or monitor
+#define VBE_MODE_TOO_SMALL    2
+#define VBE_MODE_TOO_LARGE    3
+#define VBE_MODE_NO_ACCESS    4  // No linear framebuffer and no window that holds it
+#define VBE_MODE_FORMAT       5  // A memory model or pixel size that the console does not draw
+
+// Reads the mode information of function 4F01h (256 bytes) of the mode
+// number for a BIOS of the VBE version. Fills the mode and returns
+// VBE_MODE_USABLE if the console can use it: text modes; graphics modes
+// with a linear framebuffer (VBE 2.0) and 1, 4, 8, 15, 16, 24 or 32 bits
+// per pixel; and 1 and 4 bit planar modes whose planes fit in a 64 KB
+// window at 0xA0000. Graphics modes are from 320x200 to 1280x1024.
+uint8_t vbe_decode_mode(const uint8_t * info, uint16_t number, uint16_t version, struct video_mode * mode);
+
+// Inserts a mode into modes (count of them, at most limit), which are
+// sorted text modes first and then by width, height and bits per pixel.
+// A mode like one that is there already is left out. When the array is
+// full, the last mode is dropped for a mode that sorts before it.
+// Returns FALSE if the mode was left out.
+boolean vbe_insert_mode(struct video_mode * modes, uint16_t * count, uint16_t limit, const struct video_mode * mode);
+
+
+// IBM 8514/A
+
+struct ibm8514_info
+{
+    uint8_t monitor_id;      // Bits 4-6 of the subsystem status register
+    boolean eight_planes;    // 1 MB of video memory: 256 colors
+    boolean mono;            // A monochrome monitor: grays
+    boolean high_resolution; // A monitor for 1024x768 (or an unknown one)
+};
+
+// Reads the subsystem status register (42E8h)
+void ibm8514_decode_status(uint16_t status, struct ibm8514_info * info);
+
+// The name of the monitor, such as "IBM 8514", or "unknown"
+char * ibm8514_monitor_name(uint8_t monitor_id);
+
+// The modes: 640x480 and 1024x768 (interlaced) with 16 or 256 colors.
+// Returns how many were written (at most 2).
+uint8_t ibm8514_build_modes(const struct ibm8514_info * info, struct video_mode * modes);
+
+#define IBM8514_MODE_640x480   0
+#define IBM8514_MODE_1024x768  1
+
+
+// IBM XGA
+
+#define XGA_ADAPTER_ID_FIRST  0x8FD8
+#define XGA_ADAPTER_ID_LAST   0x8FDB
+
+struct xga_info
+{
+    uint16_t adapter_id;
+    uint8_t instance;        // POS register 2, bits 1-3
+    uint16_t io_base;        // 2100h + 10h * instance
+    uint8_t monitor_id;      // Display controller register 52h, bits 0-3
+    uint16_t memory_kb;      // 512 or 1024
+    boolean mono;            // A monochrome monitor
+    boolean high_resolution; // A monitor for 1024x768 (or an unknown one)
+};
+
+// Reads the adapter ID and POS register 2 of a Micro Channel slot.
+// Returns FALSE if it is not an enabled XGA.
+boolean xga_decode_pos(uint16_t adapter_id, uint8_t pos2, struct xga_info * info);
+
+// Reads the monitor ID and the memory configuration register (00h)
+void xga_decode_display(uint8_t monitor_id, uint8_t memory_config, struct xga_info * info);
+
+// The name of the monitor, such as "IBM 8515", or "unknown"
+char * xga_monitor_name(uint8_t monitor_id);
+
+// The modes that fit the memory and the monitor: 640x480 and 1024x768
+// (interlaced) with 1, 4 and 8 bits per pixel. Returns how many were
+// written (at most XGA_MODE_LIMIT). The id of a mode is its index in
+// this order: 640x480 with 1, 4, 8 bits, then 1024x768 with 1, 4, 8.
+#define XGA_MODE_LIMIT 6
+uint8_t xga_build_modes(const struct xga_info * info, struct video_mode * modes);
+
+#endif

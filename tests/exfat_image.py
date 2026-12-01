@@ -15,9 +15,14 @@
 #   exfat_image.py put IMAGE OFFSET PATH SOURCE_FILE [contiguous|fragmented]
 #   exfat_image.py corrupt-checksum IMAGE OFFSET PATH
 #   exfat_image.py ls IMAGE OFFSET
+#   exfat_image.py cat IMAGE OFFSET PATH
+#   exfat_image.py check IMAGE OFFSET
 # OFFSET is the byte offset of the volume in the image. "contiguous" sets
 # the NoFatChain flag; "fragmented" puts the file's clusters apart, with a
-# FAT chain.
+# FAT chain. check prints the clusters that are marked as used in the
+# allocation bitmap but used by nothing, or the other way round, shared
+# ones, and chains too short or too long for their sizes; it exits with 1
+# if it finds any (fsck.exfat does not look for these).
 
 import struct
 import sys
@@ -58,6 +63,7 @@ class ExfatVolume:
                 self.bitmap_cluster, self.bitmap_length = struct.unpack_from("<IQ", root, at + 20)
             elif kind == 0x82:
                 first, length = struct.unpack_from("<IQ", root, at + 20)
+                self.upcase_first, self.upcase_length = first, length
                 self.load_upcase(self.read_chain(first)[:length])
         bitmap = self.read_chain(self.bitmap_cluster)[:self.bitmap_length]
         self.bitmap = bytearray(bitmap)
@@ -273,6 +279,43 @@ class ExfatVolume:
                 result.update(self.tree(entry["first"], entry["contiguous"], entry["size"], path))
         return result
 
+    def check(self):
+        """The problems of the allocation, as the comment at the top says."""
+        problems = []
+        owner = {}
+
+        def claim(first, contiguous, size, what):
+            try:
+                clusters = self.chain(first, contiguous, size)
+            except ValueError as error:
+                problems.append("%s: %s" % (what, error))
+                return
+            if size is not None and len(clusters) != -(-size // self.cluster_size):
+                problems.append("%s: %d clusters for %d bytes" % (what, len(clusters), size))
+            for cluster in clusters:
+                if cluster in owner:
+                    problems.append("cluster %d of %s is also in %s" % (cluster, what, owner[cluster]))
+                owner[cluster] = what
+
+        def walk(first, contiguous, size, path):
+            for entry in self.sets(first, contiguous, size):
+                child = path + "/" + entry["name"]
+                if entry["size"] > 0 or entry["first"] != 0:
+                    claim(entry["first"], entry["contiguous"], entry["size"], child)
+                if entry["attributes"] & 0x10:
+                    walk(entry["first"], entry["contiguous"], entry["size"], child)
+
+        claim(self.root_cluster, False, None, "the root directory")
+        claim(self.bitmap_cluster, False, self.bitmap_length, "the allocation bitmap")
+        claim(self.upcase_first, False, self.upcase_length, "the up-case table")
+        walk(self.root_cluster, False, None, "")
+        for cluster in range(2, self.cluster_count + 2):
+            if not self.is_free(cluster) and cluster not in owner:
+                problems.append("cluster %d is marked as used but is not" % cluster)
+            elif self.is_free(cluster) and cluster in owner:
+                problems.append("cluster %d of %s is marked as free" % (cluster, owner[cluster]))
+        return problems
+
     def read_file(self, path):
         parent, _, name = path.rstrip("/").rpartition("/")
         first, contiguous, size = self.directory(parent)
@@ -297,6 +340,14 @@ def main(arguments):
             volume.put(arguments[3], source.read(), arguments[5] if len(arguments) > 5 else "")
     elif command == "corrupt-checksum":
         volume.corrupt_checksum(arguments[3])
+    elif command == "cat":
+        sys.stdout.buffer.write(volume.read_file(arguments[3]))
+    elif command == "check":
+        problems = volume.check()
+        for problem in problems:
+            print(problem)
+        print("%s: %s" % (path, "clean" if not problems else "%d problems" % len(problems)))
+        return 1 if problems else 0
     elif command == "ls":
         for name, (is_directory, size, checksum_ok) in sorted(volume.tree().items()):
             print("%s\t%s\t%d%s" % ("D" if is_directory else "F", name, size, "" if checksum_ok else "\tBAD"))

@@ -71,6 +71,12 @@ void isa_decode_equipment(uint16_t word, struct isa_equipment * equipment);
 // one transfer of an 8-bit channel
 boolean isa_dma_buffer_ok(uint32_t address, uint32_t size);
 
+// The 16-bit channels 5-7 move words: their address and count are in
+// words, and the page register gives the address bits 23-17. So a buffer
+// must be at an even address, be an even number of bytes (2 to 131072),
+// be below 16 MB and not cross a 128 KB boundary. Returns TRUE if it is.
+boolean isa_dma16_buffer_ok(uint32_t address, uint32_t size);
+
 // Finds where size bytes can be in the area of area_size bytes at the
 // address so that they can be a transfer. Returns their offset in the
 // area (the lowest one), or ISA_DMA_NO_PLACE. An area of twice the size

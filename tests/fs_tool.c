@@ -28,6 +28,15 @@
 //   type PATH              Prints a file
 //   cd PATH, pwd, drive X  As in the shell
 //   mkdir PATH, rmdir PATH
+//   newfile PATH           Makes an empty file
+//   write PATH FILE        Makes a file with the bytes of FILE of the host,
+//                          written in parts of 3000 bytes; a file that
+//                          cannot be written whole is deleted
+//   append PATH FILE       Adds the bytes of FILE of the host to a file
+//   del PATH               Deletes a file
+//   rename PATH NEW_PATH   Renames or moves a file or a directory
+//   copy PATH NEW_PATH     Copies a file, from any volume
+//   match PATTERN NAME     Prints whether the name matches the pattern
 //   space X                Total and free bytes of drive X
 //   change                 Tells drive A: that its disk was changed
 //   swap IMAGE             Puts another disk into drive A:
@@ -359,6 +368,123 @@ static uint8_t type_file(const char * input)
     return result;
 }
 
+// Writes the bytes of a host file at the end of the file, in parts of an
+// odd size, so that writes start and end inside sectors and clusters
+static uint8_t write_host_file(struct vfs_volume * volume, struct vfs_dir_entry * file, const char * host_path)
+{
+    static uint8_t buffer[3000];
+    FILE * source = fopen(host_path, "rb");
+    uint8_t result = VFS_OK;
+
+    if (source == NULL)
+    {
+        perror(host_path);
+        exit(2);
+    }
+
+    while (result == VFS_OK)
+    {
+        size_t count = fread(buffer, 1, sizeof(buffer), source);
+
+        if (count == 0)
+        {
+            break;
+        }
+
+        result = vfs_write_file(volume, file, buffer, (uint32_t) count);
+    }
+
+    fclose(source);
+    return result;
+}
+
+static uint8_t new_file(const char * input, const char * host_path)
+{
+    struct vfs_volume * volume = NULL;
+    static char name[VFS_NAME_SIZE];
+    uint8_t result = vfs_open_parent(input, &volume, &entry, name, sizeof(name), NULL, 0);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    struct vfs_node directory = entry.node;
+
+    result = vfs_create_file(volume, &directory, name, &child);
+
+    if (result != VFS_OK || host_path == NULL)
+    {
+        return result;
+    }
+
+    result = write_host_file(volume, &child, host_path);
+
+    if (result != VFS_OK)
+    {
+        // As the shell does: the part written is deleted
+        uint8_t deleted = vfs_delete_file(volume, &child);
+
+        if (deleted != VFS_OK)
+        {
+            printf("delete: %s\n", vfs_error_string(deleted));
+        }
+    }
+
+    return result;
+}
+
+static uint8_t append_file(const char * input, const char * host_path)
+{
+    struct vfs_volume * volume = NULL;
+    uint8_t result = vfs_open(input, &volume, &child, NULL, 0);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    return write_host_file(volume, &child, host_path);
+}
+
+static uint8_t delete_file(const char * input)
+{
+    struct vfs_volume * volume = NULL;
+    uint8_t result = vfs_open(input, &volume, &child, NULL, 0);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    return vfs_delete_file(volume, &child);
+}
+
+static uint8_t copy_file(const char * input, const char * destination)
+{
+    static uint8_t buffer[4096];
+    static char name[VFS_NAME_SIZE];
+    struct vfs_volume * from = NULL;
+    struct vfs_volume * to = NULL;
+    uint8_t result = vfs_open(input, &from, &child, NULL, 0);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    result = vfs_open_parent(destination, &to, &entry, name, sizeof(name), NULL, 0);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    struct vfs_node directory = entry.node;
+
+    return vfs_copy_file(from, &child, to, &directory, name, buffer, sizeof(buffer));
+}
+
 static void list_drives(void)
 {
     for (uint32_t i = 0; i < vfs_volume_count(); i++)
@@ -441,6 +567,7 @@ int main(int argc, char * argv[])
     {
         const char * command = argv[index++];
         const char * argument = (index < argc) ? argv[index] : "";
+        const char * second = (index + 1 < argc) ? argv[index + 1] : "";
         uint8_t takes_argument = 1;
         uint8_t result = VFS_OK;
 
@@ -452,6 +579,12 @@ int main(int argc, char * argv[])
         {
             takes_argument = 0;
             printf("\n");
+        }
+        else if (strcmp(command, "write") == 0 || strcmp(command, "append") == 0 || strcmp(command, "rename") == 0 ||
+                 strcmp(command, "copy") == 0 || strcmp(command, "match") == 0)
+        {
+            printf(" %s %s\n", argument, second);
+            index += 2;
         }
         else
         {
@@ -521,6 +654,34 @@ int main(int argc, char * argv[])
         else if (strcmp(command, "rmdir") == 0)
         {
             result = vfs_remove_directory(argument);
+        }
+        else if (strcmp(command, "newfile") == 0)
+        {
+            result = new_file(argument, NULL);
+        }
+        else if (strcmp(command, "write") == 0)
+        {
+            result = new_file(argument, second);
+        }
+        else if (strcmp(command, "append") == 0)
+        {
+            result = append_file(argument, second);
+        }
+        else if (strcmp(command, "del") == 0)
+        {
+            result = delete_file(argument);
+        }
+        else if (strcmp(command, "rename") == 0)
+        {
+            result = vfs_rename(argument, second);
+        }
+        else if (strcmp(command, "copy") == 0)
+        {
+            result = copy_file(argument, second);
+        }
+        else if (strcmp(command, "match") == 0)
+        {
+            printf("%s\n", fs_name_matches(argument, second) ? "yes" : "no");
         }
         else if (strcmp(command, "space") == 0)
         {

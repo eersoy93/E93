@@ -102,7 +102,7 @@ static const char * read_only_reason(struct vfs_volume * volume)
 
 // Prints "<message>: <path>". I/O and medium errors name the device, and
 // a read-only drive tells why.
-static void print_file_error(char * path, uint8_t result)
+void print_file_error(char * path, uint8_t result)
 {
     struct vfs_volume * volume = vfs_error_volume();
     struct block_device * device = (volume != NULL) ? block_get(volume->device) : NULL;
@@ -152,7 +152,7 @@ static void print_file_error(char * path, uint8_t result)
 // Takes the path from the arguments of a command: the text up to its end,
 // spaces included, or a text in double quotes. Prints an error and returns
 // NULL if more follows the quotes.
-static char * path_argument(char * command_name, char * arguments)
+char * path_argument(char * command_name, char * arguments)
 {
     uint32_t length = strlen(arguments);
 

@@ -6,6 +6,7 @@
 
 #include "video.h"
 
+#include "boolean.h"
 #include "../cpu/ports.h"
 #include "../drivers/screen.h"
 
@@ -13,32 +14,47 @@
 // VGA; older adapters (CGA, EGA, MDA) do not answer and read back 0xFF.
 #define VGA_MISC_OUTPUT_READ_PORT 0x3CC
 
-// Bit 0 of the Miscellaneous Output Register: CRT controller at 0x3Dx (color)
-#define VGA_MISC_OUTPUT_COLOR_IO 0x01
+static boolean forced_mono = FALSE;
+static enum video_types video_type = 0;
 
 static uint8_t is_vga_present(void)
 {
-    uint8_t misc_output = port_byte_in(VGA_MISC_OUTPUT_READ_PORT);
+    return port_byte_in(VGA_MISC_OUTPUT_READ_PORT) != 0xFF;
+}
 
-    return misc_output != 0xFF && (misc_output & VGA_MISC_OUTPUT_COLOR_IO);
+void video_force_mono(void)
+{
+    forced_mono = TRUE;
 }
 
 // Uses bits 4-5 of the BIOS equipment word:
 // 00 = EGA/VGA or later, 01 = 40x25 color, 10 = 80x25 color, 11 = 80x25 monochrome
 enum video_types get_video_type(void)
 {
-    uint8_t video_type_bits = get_video_colored_type();
-
-    if (video_type_bits == 0x30)
+    if (video_type != 0)
     {
-        return VIDEO_TYPE_MONO;
+        return video_type;
     }
-    else if ((video_type_bits == 0x00 || video_type_bits == 0x20) && is_vga_present())
+
+    uint8_t video_type_bits = get_video_colored_type();
+    boolean vga = is_vga_present();
+
+    if (vga && (video_type_bits == 0x30 || forced_mono))
     {
-        return VIDEO_TYPE_VGA;
+        video_type = VIDEO_TYPE_VGA_MONO;
+    }
+    else if (video_type_bits == 0x30)
+    {
+        video_type = VIDEO_TYPE_MONO;
+    }
+    else if ((video_type_bits == 0x00 || video_type_bits == 0x20) && vga)
+    {
+        video_type = VIDEO_TYPE_VGA;
     }
     else
     {
-        return VIDEO_TYPE_UNKNOWN;
+        video_type = VIDEO_TYPE_UNKNOWN;
     }
+
+    return video_type;
 }

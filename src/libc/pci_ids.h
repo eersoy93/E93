@@ -9,7 +9,8 @@
 
 #include <stdint.h>
 
-// The PCI ID database (from https://pci-ids.ucw.cz/) on the boot CD
+// The PCI ID database (from https://pci-ids.ucw.cz/) on the boot CD, or
+// on a hard disk volume (C:, D:, ...) without it on the CD
 #define PCI_IDS_PATH       "/ETC/PCI.IDS"
 
 // Size of the name buffers, with the terminating NUL

@@ -1,0 +1,68 @@
+/* DESCRIPTION: E93 Display Driver Header File
+ * AUTHOR: Erdem Ersoy (eersoy93)
+ * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
+ * LICENSE: Licensed with MIT License. See LICENSE file for details.
+ */
+
+#ifndef DISPLAY_H
+#define DISPLAY_H
+
+#include "video_decode.h"
+#include "../libc/boolean.h"
+
+#include <stdint.h>
+
+// The video modes of all devices (VGA, Super VGA, 8514/A and XGA) under
+// one numbering, and the console drawing of the current mode. The screen
+// driver (screen.h) uses it; the VIDMODE command lists the modes.
+
+struct display_device
+{
+    boolean found;
+    char * name;            // "VGA", "Super VGA", "8514/A" or "XGA"
+    char summary[64];       // Such as "VBE 3.0, 16 MB", or why it was not looked for
+    char details[64];       // Such as "OEM: ...", or empty
+};
+
+// Looks for the devices and makes the mode list. A VGA with a monochrome
+// display (mono_display) gets the grays of the console colors in its color
+// modes. The video BIOS is called (Super VGA and the Micro Channel check),
+// so the Multiboot information must have been read before.
+void display_init(boolean vga_present, boolean mono_display);
+
+const struct video_mode_list * display_get_modes(void);
+const struct display_device * display_get_device(uint8_t device);
+boolean display_mono(void);
+
+// The mode to start with: 80x25 text, or 80x25 monochrome text on a
+// monochrome display
+uint16_t display_default_mode(void);
+
+// Returns the mode with the number, or NULL
+const struct video_mode * display_find_mode(int32_t number);
+
+// Sets a mode and clears the screen. On FALSE (the BIOS failed to set a
+// Super VGA mode), the default mode is set instead.
+boolean display_set_mode(uint16_t number);
+
+// The current mode number, or -1 before the first display_set_mode()
+int32_t display_current_mode(void);
+
+// The text memory of text modes, also before the first mode (where the
+// BIOS data area tells which one the BIOS uses)
+volatile uint8_t * display_text_memory(void);
+
+// The index port of the CRT controller of text modes (3D4h or 3B4h)
+uint16_t display_crtc_port(void);
+
+// Draws a cell of the console in a graphics mode; the cursor is one of
+// VGA_CURSOR_ (vga.h)
+void display_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor);
+void display_fill(uint8_t color);
+
+// Moves the picture up by one text row if the device can do it quickly
+// (VGA latches, the 8514/A engine); returns FALSE otherwise, and the
+// console draws the cells that change instead
+boolean display_scroll_up(void);
+
+#endif

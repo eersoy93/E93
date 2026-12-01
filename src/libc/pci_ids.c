@@ -23,14 +23,19 @@
 
 #include "../drivers/cdrom.h"
 #include "../fs/iso9660.h"
+#include "../fs/vfs.h"
 
 #include <stddef.h>
 
 #define PCI_IDS_LINE_SIZE  256
 
-// Reads a file line by line, one CD-ROM sector at a time
+// Reads a file line by line, one CD-ROM sector at a time: from the
+// CD-ROM, or through the volume table from a hard disk volume (when E93 is
+// started from a hard disk or a USB stick image without a CD)
 struct line_reader
 {
+    struct vfs_volume * volume;   // NULL: the file is on the CD-ROM
+    struct vfs_dir_entry entry;   // The file on the volume
     iso9660_file_t file;
     uint32_t offset;     // File offset of the next chunk
     uint32_t position;   // Next unread byte in buffer
@@ -55,8 +60,19 @@ static uint8_t read_line(struct line_reader * source, char * text, uint32_t size
         {
             uint32_t bytes_read = 0;
 
-            source->result = iso9660_read(&source->file, source->offset, source->buffer,
-                                          sizeof(source->buffer), &bytes_read);
+            if (source->volume == NULL)
+            {
+                source->result = iso9660_read(&source->file, source->offset, source->buffer,
+                                              sizeof(source->buffer), &bytes_read);
+            }
+            else
+            {
+                uint8_t vfs_result = source->volume->operations->read(source->volume, &source->entry.node,
+                                                                      source->offset, source->buffer,
+                                                                      sizeof(source->buffer), &bytes_read);
+
+                source->result = (vfs_result == VFS_OK) ? ISO9660_OK : ISO9660_ERROR_READ;
+            }
             if (source->result != ISO9660_OK || bytes_read == 0)
             {
                 break;
@@ -294,6 +310,42 @@ static void match_class_line(struct pci_ids_details * details, uint32_t count, u
     }
 }
 
+// Finds the database on the volumes of the hard disks: "C:/ETC/PCI.IDS",
+// "D:/ETC/PCI.IDS", ... The floppy drives are not tried, as they are slow
+// and the database does not fit on most floppy disks.
+static uint8_t open_on_volumes(struct line_reader * source)
+{
+    char path[sizeof(PCI_IDS_PATH) + 2];
+
+    for (uint32_t i = 0; i < vfs_volume_count(); i++)
+    {
+        struct vfs_volume * volume = vfs_volume_at(i);
+
+        if (volume == NULL || volume->letter < 'C' || volume->state != VFS_STATE_MOUNTED)
+        {
+            continue;
+        }
+
+        path[0] = volume->letter;
+        path[1] = ':';
+
+        for (uint32_t c = 0; c < sizeof(PCI_IDS_PATH); c++)
+        {
+            path[c + 2] = PCI_IDS_PATH[c];
+        }
+
+        struct vfs_volume * found = NULL;
+
+        if (vfs_open(path, &found, &source->entry, NULL, 0) == VFS_OK && !source->entry.node.is_directory)
+        {
+            source->volume = found;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
 // Looks up the names; details is NULL for pci_ids_lookup()
 static uint8_t lookup(struct pci_ids_entry * entries, struct pci_ids_details * details, uint32_t count)
 {
@@ -315,9 +367,12 @@ static uint8_t lookup(struct pci_ids_entry * entries, struct pci_ids_details * d
         }
     }
 
+    reader.volume = NULL;
+
     uint8_t result = iso9660_open(PCI_IDS_PATH, &reader.file);
 
-    if (result != ISO9660_OK)
+    // Without the file on the CD-ROM, the hard disk volumes are tried
+    if (result != ISO9660_OK && !open_on_volumes(&reader))
     {
         return result;
     }

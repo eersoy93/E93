@@ -29,7 +29,7 @@ LONG_NAME = "A long file name " + "x" * 180 + ".text"
 DEEP = "one/two/three/four/five/six/seven/eight/nine/ten"
 
 
-def listing(cd, path="C:/"):
+def listing(cd, path="D:/"):
     """{name: (kind, size, time)} of a directory; kind is D, F or L."""
     results = fs_tool([], "dir " + path, cds=[cd])
     entries = {}
@@ -118,25 +118,25 @@ def check_common(cd, long_name):
     check(UNICODE_NAME in root and long_name in root, "long names of %s: %r" % (cd, sorted(root)))
     check(root["docs"][0] == "D", "docs of %s" % cd)
 
-    check_file(cd, "C:/readme.txt", b"read me\n")
-    check_file(cd, "c:\\README.TXT", b"read me\n")
-    check_file(cd, "C:/" + UNICODE_NAME, b"turkish\n")
-    check_file(cd, "C:/" + long_name, b"long\n")
-    check_file(cd, "C:/big.bin", pattern(40000, 11))
-    check_file(cd, "C:/empty", b"")
-    check_file(cd, "C:/docs/inside.txt", b"inside docs\n")
+    check_file(cd, "D:/readme.txt", b"read me\n")
+    check_file(cd, "d:\\README.TXT", b"read me\n")
+    check_file(cd, "D:/" + UNICODE_NAME, b"turkish\n")
+    check_file(cd, "D:/" + long_name, b"long\n")
+    check_file(cd, "D:/big.bin", pattern(40000, 11))
+    check_file(cd, "D:/empty", b"")
+    check_file(cd, "D:/docs/inside.txt", b"inside docs\n")
 
-    many = listing(cd, "C:/many")
+    many = listing(cd, "D:/many")
     check(len(many) == 120 and "file number 119.txt" in many, "many of %s: %d" % (cd, len(many)))
-    check_file(cd, "C:/many/file number 100.txt", b"100\n")
+    check_file(cd, "D:/many/file number 100.txt", b"100\n")
 
-    check_file(cd, "C:/%s/deepest.txt" % DEEP, b"deep down\n")
-    results = fs_tool([], "cd C:/" + DEEP, "type deepest.txt", "cd ..", "pwd", cds=[cd])
+    check_file(cd, "D:/%s/deepest.txt" % DEEP, b"deep down\n")
+    results = fs_tool([], "cd D:/" + DEEP, "type deepest.txt", "cd ..", "pwd", cds=[cd])
     all_ok(results)
-    check(results[3][1] == ["C:\\" + DEEP.rsplit("/", 1)[0].replace("/", "\\")], results.text)
+    check(results[3][1] == ["D:\\" + DEEP.rsplit("/", 1)[0].replace("/", "\\")], results.text)
 
-    check_error(cd, "type C:/missing", "File not found")
-    check_error(cd, "mkdir C:/new", "The drive is read-only")
+    check_error(cd, "type D:/missing", "File not found")
+    check_error(cd, "mkdir D:/new", "The drive is read-only")
 
 
 def check_links(cd):
@@ -144,17 +144,17 @@ def check_links(cd):
     root = listing(cd)
     for name in ("to-readme", "to-docs", "absolute", "broken", "loop-a", "chain"):
         check(root[name][0] == "L", "%s of %s: %r" % (name, cd, root.get(name)))
-    check_file(cd, "C:/to-readme", b"read me\n")
-    check_file(cd, "C:/absolute", b"inside docs\n")
-    check_file(cd, "C:/chain", b"read me\n")
-    check_file(cd, "C:/to-docs/inside.txt", b"inside docs\n")
-    check_file(cd, "C:/docs/up", b"read me\n")
-    check_file(cd, "C:/to-deep/deepest.txt", b"deep down\n")
+    check_file(cd, "D:/to-readme", b"read me\n")
+    check_file(cd, "D:/absolute", b"inside docs\n")
+    check_file(cd, "D:/chain", b"read me\n")
+    check_file(cd, "D:/to-docs/inside.txt", b"inside docs\n")
+    check_file(cd, "D:/docs/up", b"read me\n")
+    check_file(cd, "D:/to-deep/deepest.txt", b"deep down\n")
     # ".." in a target is the parent of the directory that the link is in,
     # also after directories that were moved
-    check_file(cd, "C:/%s/back" % DEEP, b"read me\n")
-    check_error(cd, "type C:/broken", "File not found")
-    check_error(cd, "type C:/loop-a", "File not found")
+    check_file(cd, "D:/%s/back" % DEEP, b"read me\n")
+    check_error(cd, "type D:/broken", "File not found")
+    check_error(cd, "type D:/loop-a", "File not found")
 
 
 def link_files():
@@ -186,21 +186,44 @@ def test_rock_ridge(tools):
     for tool in tools:
         cd = make_iso(tool, "rock-%s.iso" % tool, source, "-R")
         check(info(cd) == "iso=rockridge", info(cd))
-        check(label_and_type(cd) == ("C", "ISO 9660", "E93TEST"), repr(label_and_type(cd)))
+        check(label_and_type(cd) == ("D", "ISO 9660", "E93TEST"), repr(label_and_type(cd)))
         check_common(cd, LONG_NAME)
-        check_file(cd, "C:/" + "n" * 246 + ".txt", b"very long\n")
+        check_file(cd, "D:/" + "n" * 246 + ".txt", b"very long\n")
         check_links(cd)
         # The directory that genisoimage moves deep ones to may be listed,
         # but not the moved ones in it
         root = listing(cd)
         if "rr_moved" in root:
-            check(listing(cd, "C:/rr_moved") == {}, "moved directories are listed twice")
+            check(listing(cd, "D:/rr_moved") == {}, "moved directories are listed twice")
         print("  Rock Ridge (%s): long names, links and deep directories" % tool)
 
     # Rock Ridge is used rather than Joliet
     cd = make_iso(tools[0], "both.iso", source, "-R", "-J", "-joliet-long")
     check(info(cd) == "iso=rockridge", info(cd))
-    check_file(cd, "C:/to-readme", b"read me\n")
+    check_file(cd, "D:/to-readme", b"read me\n")
+    test_copy_from_cd(cd, "Rock Ridge")
+
+
+def test_copy_from_cd(cd, kind):
+    """Files are copied from the CD-ROM drive (D: after hard disk C:) to a
+    FAT volume, which the host's tools check; the CD-ROM is not written."""
+    if not test_fs.have("mkfs.fat", "fsck.fat", "mcopy", "mdir"):
+        SKIPPED.append("copying from the CD-ROM (mkfs.fat or mtools is not installed)")
+        return
+    disk = test_fs.make_fat("copy.img", 16, 20000)
+    files = {"/big.bin": pattern(40000, 11), "/inside.txt": b"inside docs\n", "/" + UNICODE_NAME: b"turkish\n",
+             "/empty": b""}
+    sources = {"/big.bin": "D:/big.bin", "/inside.txt": "D:/docs/inside.txt", "/" + UNICODE_NAME: "D:/" + UNICODE_NAME,
+               "/empty": "d:\\EMPTY"}
+    before = test_fs.digest(cd)
+    results = fs_tool([disk], *["copy %s|C:%s" % (sources[path], path) for path in files],
+                      "del D:/readme.txt", "newfile D:/new.txt", "rename D:/readme.txt|D:/renamed.txt",
+                      "copy C:/big.bin|D:/big2.bin", "mkdir D:/new", cds=[cd])
+    statuses = [status for _, _, status in results.items]
+    check(statuses == ["OK"] * len(files) + ["ERROR The drive is read-only"] * 5, results.text)
+    check(test_fs.digest(cd) == before, "the CD-ROM image was written")
+    test_fs.check_files(disk, test_fs.fat_tools(disk), files, [])
+    print("  %s: files copied from the CD-ROM to a FAT volume" % kind)
 
 
 def test_joliet(tools):
@@ -219,7 +242,7 @@ def test_joliet(tools):
             options += ["--norock"]
         cd = make_iso(tool, "joliet-%s.iso" % tool, source, *options)
         check(info(cd) == "iso=joliet", info(cd))
-        check(label_and_type(cd) == ("C", "ISO 9660", "E93TEST"), repr(label_and_type(cd)))
+        check(label_and_type(cd) == ("D", "ISO 9660", "E93TEST"), repr(label_and_type(cd)))
         check_common(cd, long_name)
         print("  Joliet (%s): names of up to 103 characters" % tool)
 
@@ -232,11 +255,11 @@ def test_plain():
     cd = make_iso("genisoimage", "level4.iso", source, "-iso-level", "4")
     check(info(cd) == "iso=plain", info(cd))
     check(long_name in listing(cd), "level 4: %r" % sorted(listing(cd)))
-    check_file(cd, "C:/" + long_name, b"long\n")
+    check_file(cd, "D:/" + long_name, b"long\n")
 
     cd = make_iso("genisoimage", "level1.iso", source)
     check(info(cd) == "iso=plain" and "README.TXT" in listing(cd), "level 1: %r" % sorted(listing(cd)))
-    check_file(cd, "C:/dir/x.y", b"x\n")
+    check_file(cd, "D:/dir/x.y", b"x\n")
     print("  ISO 9660 without extensions: levels 1 and 4")
 
 
@@ -278,7 +301,7 @@ def test_udf_variant(name, revision, kind, **options):
     udf_image.make(cd, revision, files, kind=kind, label="E93 " + name, **options)
 
     check(info(cd) == "udf=%04X iso=no" % revision, "%s: %s" % (name, info(cd)))
-    check(label_and_type(cd) == ("C", "UDF", "E93 " + name), repr(label_and_type(cd)))
+    check(label_and_type(cd) == ("D", "UDF", "E93 " + name), repr(label_and_type(cd)))
     check_common(cd, long_latin)
     check_links(cd)
 
@@ -286,20 +309,21 @@ def test_udf_variant(name, revision, kind, **options):
     check("deleted" not in root, "a deleted entry is listed")
     check(root["readme.txt"][2] == "2026-11-29 12:34:56", root["readme.txt"][2])
     check(root["sparse.bin"][1] == 9096, "sparse.bin: %d" % root["sparse.bin"][1])
-    check_file(cd, "C:/" + long_wide, b"wide\n")
-    check_file(cd, "C:/embedded.txt", b"inside the entry\n")
-    check_file(cd, "C:/pieces.bin", pattern(30000, 21))
-    check_file(cd, "C:/chain.bin", pattern(20000, 22))
-    check_file(cd, "C:/long-ads.bin", pattern(9000, 23))
-    check_file(cd, "C:/sparse.bin", pattern(4096, 24) + bytes(5000))
-    check_file(cd, "C:/replaced.txt", b"the newer entry\n")
-    check_file(cd, "C:/hidden.txt", b"hidden\n")
+    check_file(cd, "D:/" + long_wide, b"wide\n")
+    check_file(cd, "D:/embedded.txt", b"inside the entry\n")
+    check_file(cd, "D:/pieces.bin", pattern(30000, 21))
+    check_file(cd, "D:/chain.bin", pattern(20000, 22))
+    check_file(cd, "D:/long-ads.bin", pattern(9000, 23))
+    check_file(cd, "D:/sparse.bin", pattern(4096, 24) + bytes(5000))
+    check_file(cd, "D:/replaced.txt", b"the newer entry\n")
+    check_file(cd, "D:/hidden.txt", b"hidden\n")
     print("  UDF %s" % name)
     return cd
 
 
 def test_udf():
-    test_udf_variant("1.02 physical", 0x0102, "physical")
+    cd = test_udf_variant("1.02 physical", 0x0102, "physical")
+    test_copy_from_cd(cd, "UDF 1.02")
     test_udf_variant("1.50 virtual", 0x0150, "virtual")
     test_udf_variant("1.50 sparable", 0x0150, "sparable")
     test_udf_variant("2.00 virtual", 0x0200, "virtual", vat_tail=40)
@@ -344,7 +368,7 @@ def test_damaged():
             with open(path, "wb") as image:
                 image.write(broken)
             # fs_tool exits with 0 unless it crashes; a hang times out
-            fs_tool([], "tree C:/", "type C:/big.bin", "type C:/to-deep/deepest.txt", cds=[path])
+            fs_tool([], "tree D:/", "type D:/big.bin", "type D:/to-deep/deepest.txt", cds=[path])
             runs += 1
     print("  %d damaged discs: no crash" % runs)
 

@@ -12,8 +12,10 @@
 // Segment selectors
 #define KERNEL_CODE_SELECTOR (uint16_t)0x08
 #define KERNEL_DATA_SELECTOR (uint16_t)0x10
+#define REALMODE_CODE16_SELECTOR (uint16_t)0x18  // Used by realmode_call.asm
+#define REALMODE_DATA16_SELECTOR (uint16_t)0x20
 
-#define GDT_ENTRIES_COUNT 3
+#define GDT_ENTRIES_COUNT 5
 
 // Segment descriptor struct
 typedef struct

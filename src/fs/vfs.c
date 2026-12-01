@@ -145,6 +145,16 @@ uint8_t vfs_read_sectors(struct vfs_volume * volume, uint32_t number, uint32_t c
     return vfs_block_result(block_read(volume->device, volume->partition.start + number, count, buffer));
 }
 
+uint8_t vfs_write_sectors(struct vfs_volume * volume, uint32_t number, uint32_t count, const void * buffer)
+{
+    if (number >= volume->partition.count || count > volume->partition.count - number)
+    {
+        return VFS_ERROR_CORRUPT;
+    }
+
+    return vfs_block_result(block_write(volume->device, volume->partition.start + number, count, buffer));
+}
+
 static struct vfs_volume * new_volume(uint8_t device)
 {
     if (volume_count >= VFS_MAX_VOLUMES)
@@ -402,6 +412,13 @@ struct vfs_volume * vfs_add_volume(uint8_t device, uint8_t fs_type, const struct
     if (operations->root(volume, &root) == VFS_OK)
     {
         volume->current_first = root.first;
+    }
+
+    // The CD-ROM drive gets D: at least, so that C: is kept for the hard
+    // disk even without one
+    if (next_letter < 'D')
+    {
+        next_letter = 'D';
     }
 
     give_letter(volume);
@@ -806,6 +823,26 @@ static uint8_t check_writable(struct vfs_volume * volume)
     return VFS_OK;
 }
 
+// Whether files can be written: the operations for them are there too
+static uint8_t check_files_writable(struct vfs_volume * volume)
+{
+    error_volume = volume;
+
+    if (volume->operations == NULL)
+    {
+        return state_result(volume);
+    }
+
+    if (check_writable(volume) != VFS_OK || volume->operations->create_file == NULL ||
+        volume->operations->write == NULL || volume->operations->remove_file == NULL ||
+        volume->operations->rename == NULL)
+    {
+        return VFS_ERROR_READ_ONLY;
+    }
+
+    return VFS_OK;
+}
+
 uint8_t vfs_make_directory(const char * input)
 {
     struct vfs_volume * volume = NULL;
@@ -877,6 +914,337 @@ uint8_t vfs_remove_directory(const char * input)
     }
 
     return volume->operations->remove_directory(volume, &parent_entry.node, &walk_entry);
+}
+
+uint8_t vfs_check_writable(struct vfs_volume * volume)
+{
+    return check_files_writable(volume);
+}
+
+uint8_t vfs_open_parent(const char * input, struct vfs_volume ** volume, struct vfs_dir_entry * parent,
+                        char * name, uint32_t name_size, char * actual_path, uint32_t actual_size)
+{
+    uint8_t result = vfs_resolve(input, volume, resolved, PATH_SIZE);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    char * last = split_last_name(resolved);
+    uint32_t length = text_length(last);
+
+    if (length >= name_size)
+    {
+        return VFS_ERROR_PATH_TOO_LONG;
+    }
+
+    fs_copy(name, last, length + 1);
+
+    result = vfs_walk(*volume, (resolved[0] == '\0') ? "/" : resolved, parent, actual_path, actual_size);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    return parent->node.is_directory ? VFS_OK : VFS_ERROR_NOT_DIRECTORY;
+}
+
+uint8_t vfs_lookup(struct vfs_volume * volume, struct vfs_node * directory, const char * name,
+                   struct vfs_dir_entry * entry)
+{
+    error_volume = volume;
+
+    if (volume->operations == NULL)
+    {
+        return state_result(volume);
+    }
+
+    if (!directory->is_directory)
+    {
+        return VFS_ERROR_NOT_DIRECTORY;
+    }
+
+    return volume->operations->lookup(volume, directory, name, text_length(name), entry);
+}
+
+void vfs_parent_node(const struct vfs_dir_entry * entry, struct vfs_node * parent)
+{
+    fs_fill(parent, 0, sizeof(struct vfs_node));
+    parent->is_directory = 1;
+    parent->first = entry->node.parent_first;
+    parent->flags = entry->node.parent_flags;
+    parent->size = entry->node.parent_size;
+    parent->valid_size = entry->node.parent_size;
+}
+
+uint8_t vfs_same_entry(const struct vfs_volume * volume_1, const struct vfs_dir_entry * entry_1,
+                       const struct vfs_volume * volume_2, const struct vfs_dir_entry * entry_2)
+{
+    return volume_1 == volume_2 && entry_1->node.parent_first == entry_2->node.parent_first &&
+           entry_1->node.parent_flags == entry_2->node.parent_flags &&
+           entry_1->node.entry_position == entry_2->node.entry_position;
+}
+
+uint8_t vfs_create_file(struct vfs_volume * volume, struct vfs_node * directory, const char * name,
+                        struct vfs_dir_entry * entry)
+{
+    uint8_t result = check_files_writable(volume);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (!directory->is_directory)
+    {
+        return VFS_ERROR_NOT_DIRECTORY;
+    }
+
+    if (name[0] == '\0')
+    {
+        return VFS_ERROR_INVALID_NAME;
+    }
+
+    return volume->operations->create_file(volume, directory, name, text_length(name), entry);
+}
+
+uint8_t vfs_write_file(struct vfs_volume * volume, struct vfs_dir_entry * file, const void * buffer, uint32_t size)
+{
+    uint8_t result = check_files_writable(volume);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (file->node.is_directory)
+    {
+        return VFS_ERROR_IS_DIRECTORY;
+    }
+
+    result = volume->operations->write(volume, &file->node, buffer, size);
+
+    if (result == VFS_OK)
+    {
+        vfs_now(&file->modified);
+    }
+
+    return result;
+}
+
+uint8_t vfs_delete_file(struct vfs_volume * volume, struct vfs_dir_entry * file)
+{
+    struct vfs_node parent;
+    uint8_t result = check_files_writable(volume);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (file->node.is_directory)
+    {
+        return VFS_ERROR_IS_DIRECTORY;
+    }
+
+    // As in DOS, a read-only file stays until its attribute is taken away
+    if (file->attributes & VFS_ATTRIBUTE_READ_ONLY)
+    {
+        return VFS_ERROR_ACCESS_DENIED;
+    }
+
+    vfs_parent_node(file, &parent);
+    return volume->operations->remove_file(volume, &parent, file);
+}
+
+uint8_t vfs_copy_file(struct vfs_volume * from, struct vfs_dir_entry * source, struct vfs_volume * to,
+                      struct vfs_node * directory, const char * name, void * buffer, uint32_t buffer_size)
+{
+    static struct vfs_dir_entry copy;
+    struct vfs_node file = source->node;
+    uint64_t offset = 0;
+
+    error_volume = from;
+
+    if (file.is_directory)
+    {
+        return VFS_ERROR_IS_DIRECTORY;
+    }
+
+    if (from->operations == NULL)
+    {
+        return state_result(from);
+    }
+
+    uint8_t result = vfs_create_file(to, directory, name, &copy);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    while (offset < file.size)
+    {
+        uint32_t done = 0;
+
+        error_volume = from;
+        result = from->operations->read(from, &file, offset, buffer, buffer_size, &done);
+
+        if (result == VFS_OK && done == 0)
+        {
+            // The file ends before its size
+            result = VFS_ERROR_CORRUPT;
+        }
+
+        if (result == VFS_OK)
+        {
+            result = vfs_write_file(to, &copy, buffer, done);
+        }
+
+        if (result != VFS_OK)
+        {
+            // The part that was copied is deleted; the first error is the
+            // one that is told
+            struct vfs_volume * failed = error_volume;
+
+            vfs_delete_file(to, &copy);
+            error_volume = failed;
+            return result;
+        }
+
+        offset += done;
+    }
+
+    return VFS_OK;
+}
+
+// Whether the path is the directory or in it: "/A" and "/A/B" are in "/A",
+// "/AB" is not, and all paths are in "/"
+static uint8_t path_is_within(const char * path, const char * directory)
+{
+    uint32_t length = text_length(directory);
+
+    if (length == 1)
+    {
+        return 1;
+    }
+
+    return fs_equal(path, directory, length) && (path[length] == '\0' || path[length] == '/');
+}
+
+uint8_t vfs_rename(const char * source, const char * destination)
+{
+    static struct vfs_dir_entry moved;
+    static struct vfs_dir_entry existing;
+    static char source_path[PATH_SIZE];
+    static char target_directory[PATH_SIZE];
+    static char name[VFS_NAME_SIZE];
+    static char new_current[PATH_SIZE];
+    struct vfs_volume * volume = NULL;
+    struct vfs_volume * target_volume = NULL;
+    struct vfs_node parent;
+
+    uint8_t result = vfs_open(source, &volume, &moved, source_path, PATH_SIZE);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (moved.node.flags & VFS_NODE_ROOT)
+    {
+        return VFS_ERROR_IS_ROOT;
+    }
+
+    result = vfs_open_parent(destination, &target_volume, &parent_entry, name, VFS_NAME_SIZE, target_directory,
+                             PATH_SIZE);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    if (target_volume != volume)
+    {
+        return VFS_ERROR_OTHER_DRIVE;
+    }
+
+    // The destination is a root directory
+    if (name[0] == '\0')
+    {
+        return VFS_ERROR_EXISTS;
+    }
+
+    result = check_files_writable(volume);
+
+    if (result != VFS_OK)
+    {
+        return result;
+    }
+
+    // A directory cannot go into itself, or into a directory in it
+    if (moved.node.is_directory && path_is_within(target_directory, source_path))
+    {
+        return VFS_ERROR_INTO_ITSELF;
+    }
+
+    result = vfs_lookup(volume, &parent_entry.node, name, &existing);
+
+    // A name that differs only in case is the entry itself
+    if (result == VFS_OK && !vfs_same_entry(volume, &existing, volume, &moved))
+    {
+        return VFS_ERROR_EXISTS;
+    }
+
+    if (result != VFS_OK && result != VFS_ERROR_NOT_FOUND)
+    {
+        return result;
+    }
+
+    vfs_parent_node(&moved, &parent);
+
+    struct vfs_node * new_parent = &parent_entry.node;
+
+    if (parent.first == new_parent->first && parent.flags == new_parent->flags)
+    {
+        // The same name: nothing changes
+        if (fs_equal(moved.name, name, text_length(name) + 1))
+        {
+            return VFS_OK;
+        }
+
+        new_parent = &parent;
+    }
+
+    // The new path of the drive's current directory, if it is moved
+    uint8_t current_moves = moved.node.is_directory && path_is_within(volume->current, source_path);
+
+    if (current_moves)
+    {
+        const char * rest = volume->current + text_length(source_path);
+
+        new_current[0] = '\0';
+
+        if (!append_name(new_current, PATH_SIZE, target_directory) || !append_name(new_current, PATH_SIZE, name) ||
+            text_length(new_current) + text_length(rest) >= PATH_SIZE)
+        {
+            return VFS_ERROR_PATH_TOO_LONG;
+        }
+
+        fs_copy(new_current + text_length(new_current), rest, text_length(rest) + 1);
+    }
+
+    error_volume = volume;
+    result = volume->operations->rename(volume, &parent, &moved, new_parent, name, text_length(name));
+
+    if (result == VFS_OK && current_moves)
+    {
+        fs_copy(volume->current, new_current, PATH_SIZE);
+    }
+
+    return result;
 }
 
 void vfs_format_path(const struct vfs_volume * volume, const char * path, char * text, uint32_t size)
@@ -979,6 +1347,16 @@ const char * vfs_error_string(uint8_t result)
             return "The current directory cannot be removed";
         case VFS_ERROR_NO_DRIVE:
             return "No drive";
+        case VFS_ERROR_ACCESS_DENIED:
+            return "Access denied";
+        case VFS_ERROR_INTO_ITSELF:
+            return "A directory cannot be moved into itself";
+        case VFS_ERROR_TOO_LARGE:
+            return "The file is too large for the file system";
+        case VFS_ERROR_SAME_FILE:
+            return "A file cannot be copied onto itself";
+        case VFS_ERROR_OTHER_DRIVE:
+            return "The destination is on another drive";
         default:
             return "Unknown error";
     }
