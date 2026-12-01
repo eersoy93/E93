@@ -119,7 +119,8 @@ image (`E93.img`).
   QEMU loses keys typed into GRUB 2's menu editor.
   `make -C tests sanitize` runs the host tests with ASan and UBSan.
 - `make run`, `make run-iso` and `make run-img` open QEMU with
-  `-display sdl`.
+  `-display sdl`, through XWayland (`SDL_VIDEODRIVER=x11`), as the window
+  can lose the keyboard focus on Wayland.
 - The build needs `grub-pc-bin` (GRUB 2 for BIOS PCs), `dosfstools` and
   `mtools`. The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
   `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are

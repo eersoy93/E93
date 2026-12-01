@@ -142,8 +142,10 @@ $(IMG): $(KERNEL) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICEN
 img: $(IMG)
 
 # QEMU with the PC speaker and a Sound Blaster 16 on the host's sound card,
-# in an SDL window
-QEMU = qemu-system-i386 -display sdl -audiodev alsa,id=default -machine pcspk-audiodev=default \
+# in an SDL window. Under Wayland the window is opened through XWayland
+# (X11): on Wayland it can lose the keyboard focus when E93 changes the
+# video mode and the window is resized.
+QEMU = SDL_VIDEODRIVER=x11 qemu-system-i386 -display sdl -audiodev alsa,id=default -machine pcspk-audiodev=default \
        -device sb16,audiodev=default
 
 # make run boots the CD image; run-iso is the same
