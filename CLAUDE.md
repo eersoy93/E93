@@ -19,10 +19,12 @@ image (`E93.img`).
   a partition table (xorriso `--grub2-mbr --grub2-boot-info`), so that it
   also boots when written as it is to a USB stick or a hard disk (Rufus's
   DD mode).
-- `E93.img` (`make img`): a 32 MB disk with GRUB 2's `boot.img` in the MBR,
-  its `core.img` in sectors 1-2047 and one active FAT16 partition from
-  sector 2048 (made with mkfs.fat and mtools); `tools/mkimg.py` puts them
-  together.
+- `E93.img` (`make img`): a 1 GB disk with GRUB 2's `boot.img` in the MBR,
+  its `core.img` in sectors 1-2047 and one active FAT32 partition from
+  sector 2048 to the end. `tools/mkimg.py` writes the MBR and `core.img` and
+  makes the file 1 GB without writing the empty sectors (a sparse file);
+  mkfs.fat (`--offset`) and mtools (`E93.img@@1M`) then make the file system
+  in the image itself.
 - GRUB 2 needs 4 MB of RAM to load E93, so 4 MB is the least that E93
   supports.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
@@ -31,16 +33,19 @@ image (`E93.img`).
 - `src/data/fonts/` holds the fonts in the `.hex` format: Modern DOS
   (`moderndos-8x*.hex`, CC0 1.0, converted from TrueType with
   `tools/ttf2hex.py`) for text modes and Unscii (`unscii-*.hex`, public
-  domain) for graphics modes. `tools/fontgen.py` makes `src/gen/font_data.c`
+  domain) for graphics modes. `tools/fontgen.py` makes `build/gen/font_data.c`
   from them during the build. Do not add the project header to them.
 - The license files are copied to the CD and to `E93.img` with 8.3 names,
   so that the shell's `DIR` and `TYPE` commands show the same names:
   `LICENSE` as `/docs/license.txt`, `LICENSE.GPLv3` (for GRUB 2) as
   `/docs/gplv3.txt`, `LICENSE.BSD-3-Clause`
   as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as `/docs/cc0.txt`.
-- `src/gen/` holds the files made during the build: `font_data.c` and
-  `git_hash.h` (written by `src/Makefile` itself when make reads it, shown by
-  the `VER` command). The version number is in `src/shell/version.h`.
+- Everything that the build makes is in `build/` at the top of the
+  repository (ignored by git): the objects in the directories of their
+  sources, `E93.elf`, `E93.iso`, `E93.img`, the files of the CD (`iso/`),
+  the host tests (`tests/`) and `gen/`, the files made during the build:
+  `font_data.c` and `git_hash.h` (written by `src/Makefile` itself when make
+  reads it, shown by the `VER` command). `make clean` removes `build/`. The version number is in `src/shell/version.h`.
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage
   and argument help for `HELP`. Output that can be longer than a screen goes
@@ -103,6 +108,8 @@ image (`E93.img`).
   `E93.elf` with QEMU's own Multiboot loader (`-kernel`, `-append`), as
   QEMU loses keys typed into GRUB 2's menu editor.
   `make -C tests sanitize` runs the host tests with ASan and UBSan.
+- `make run`, `make run-iso` and `make run-img` open QEMU with
+  `-display sdl`.
 - The build needs `grub-pc-bin` (GRUB 2 for BIOS PCs), `dosfstools` and
   `mtools`. The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
   `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are
@@ -122,10 +129,10 @@ Run these from the `src/` directory:
 - `make iso`: build `E93.iso`
 - `make img`: build `E93.img` (does not start QEMU)
 - `make test`: build both images, run the unit tests and the QEMU boot test
-- `make run`: build both images and boot QEMU with both (CD booted, `E93.img`
+- `make run`: build both images and boot QEMU with both (CD booted, `build/E93.img`
   as the hard disk; opens a window)
 - `make run-iso`: boot only `E93.iso`; `make run-img`: boot only `E93.img`
-- `make clean`: remove the build outputs
+- `make clean`: remove the build outputs (`build/`)
 
 ## Required checks after every code change
 

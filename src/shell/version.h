@@ -16,7 +16,7 @@
 
 // The git hash of the build, such as "5204962", with "-dirty" when the
 // working tree had changes, or "unknown" when it was built without git.
-// The Makefile writes it to src/gen/git_hash.h as E93_GIT_HASH.
+// The Makefile writes it to build/gen/git_hash.h as E93_GIT_HASH.
 
 // The VER command: shows the version, and the licenses with /V
 void version_command(char * arguments);

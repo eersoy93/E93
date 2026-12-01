@@ -214,12 +214,30 @@ static void rtc_clock(struct vfs_time * now)
     }
 }
 
+// Whether a CD-ROM drive has a disc in it: READ CAPACITY fails without one
+static boolean cdrom_has_disc(void)
+{
+    for (uint8_t drive = 0; drive < CDROM_DRIVE_SLOTS; drive++)
+    {
+        uint32_t last_block;
+
+        if (cdrom_is_present(drive) && cdrom_get_last_block(drive, &last_block) == 0)
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 void mount_cdrom(void)
 {
     uint8_t result = cd_mount();
 
-    // Only a failure is shown at startup; DRIVES lists the volumes
-    if (result != ISO9660_OK)
+    // Only a failure is shown at startup; DRIVES lists the volumes. Without
+    // a CD-ROM drive or without a disc, such as when E93 is started from a
+    // hard disk, there is nothing to say.
+    if (result != ISO9660_OK && cdrom_has_disc())
     {
         print("CD-ROM file system is not mounted: ", ERROR_COLOR);
         println((char *) iso9660_error_string(result), ERROR_COLOR);
@@ -283,6 +301,8 @@ void file_system_init(void)
 {
     start_floppy_drives();
     ide_block_register();
+
+    println("Mounting the file system...", OUTPUT_COLOR);
     mount_cdrom();
 
     vfs_set_clock(rtc_clock);

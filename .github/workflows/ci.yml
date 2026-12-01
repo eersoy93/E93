@@ -26,4 +26,4 @@ jobs:
         run: make -C tests
 
       - name: Run the QEMU boot test
-        run: python3 tests/boot_test.py src/E93.iso src/E93.img
+        run: python3 tests/boot_test.py build/E93.iso build/E93.img

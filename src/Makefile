@@ -1,10 +1,21 @@
+# Everything that the build makes goes to the build directory at the top
+# of the repository: the objects (in the directories of their sources), the
+# generated files (gen/), E93.elf, the images and the files of the CD (iso/)
+BUILD = ../build
+GEN = $(BUILD)/gen
+
 SOURCES_ASM = $(wildcard cpu/*.asm shell/*.asm)
 SOURCES_C = $(wildcard cpu/*.c drivers/*.c fs/*.c shell/*.c libc/*.c)
 # The font data is made from src/data/fonts by tools/fontgen.py
-FONT_DATA = gen/font_data.c
+FONT_DATA = $(GEN)/font_data.c
 FONT_FILES = $(wildcard data/fonts/*.hex)
-OBJECTS = $(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o) $(FONT_DATA:.c=.o)
-DEPS = $(SOURCES_C:.c=.d) $(FONT_DATA:.c=.d)
+OBJECTS = $(addprefix $(BUILD)/,$(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)) $(FONT_DATA:.c=.o)
+DEPS = $(OBJECTS:.o=.d)
+
+KERNEL = $(BUILD)/E93.elf
+ISO = $(BUILD)/E93.iso
+IMG = $(BUILD)/E93.img
+ISO_DIRECTORY = $(BUILD)/iso
 
 # The git hash of the build, for the VER command: the short hash of HEAD,
 # with "-dirty" when the working tree has changes (untracked files too), or
@@ -18,18 +29,19 @@ GIT_HASH := $(if $(GIT_COMMIT),$(GIT_COMMIT)$(if $(GIT_CHANGES),-dirty),unknown)
 
 # The hash goes to shell/version.c in a header, which is written again only
 # when the hash changes, so that nothing is built again for the same hash
-GIT_HASH_HEADER = gen/git_hash.h
+GIT_HASH_HEADER = $(GEN)/git_hash.h
 GIT_HASH_LINE = \#define E93_GIT_HASH "$(GIT_HASH)"
 ifneq ($(MAKECMDGOALS),clean)
-$(shell mkdir -p gen; echo '$(GIT_HASH_LINE)' | cmp -s - $(GIT_HASH_HEADER) || echo '$(GIT_HASH_LINE)' > $(GIT_HASH_HEADER))
+$(shell mkdir -p $(GEN); echo '$(GIT_HASH_LINE)' | cmp -s - $(GIT_HASH_HEADER) || echo '$(GIT_HASH_LINE)' > $(GIT_HASH_HEADER))
 endif
 
 CC = i686-linux-gnu-gcc
 # The cross compiler targets i686 by default and emits CMOV instructions,
 # which pre-i686 CPUs (386, 486, Pentium, AMD K5/K6, ...) do not have.
+# The generated headers are found in $(GEN).
 CFLAGS = -m32 -march=i386 -O2 -ffreestanding -fno-pie -fno-builtin -fno-stack-protector \
          -fno-asynchronous-unwind-tables -nostdlib -nostartfiles -nodefaultlibs \
-         -Wall -Wextra -Werror
+         -Wall -Wextra -Werror -I$(GEN)
 DEPFLAGS = -MMD -MP
 
 LD = i686-linux-gnu-ld
@@ -40,13 +52,13 @@ ASFLAGS = -f elf32
 
 .PHONY: all iso img run run-iso run-img test clean
 
-all: E93.elf
+all: $(KERNEL)
 
-E93.elf: $(OBJECTS) link.ld
+$(KERNEL): $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
 $(FONT_DATA): ../tools/fontgen.py $(FONT_FILES)
-	mkdir -p gen
+	mkdir -p $(GEN)
 	python3 ../tools/fontgen.py data/fonts $@
 
 # GRUB 2 for BIOS PCs, from the host (the grub-pc-bin package of Debian).
@@ -64,94 +76,109 @@ GRUB2_COMMON_MODULES = biosdisk normal configfile multiboot boot echo
 # made with grub-mkrescue, for tools that install GRUB 2 again from them
 # (Rufus's ISO mode). The prefix has no device: it is the CD, or the disk
 # that the image is written to.
-GRUB2_ELTORITO = gen/grub2_eltorito.img
+GRUB2_ELTORITO = $(GEN)/grub2_eltorito.img
 GRUB2_ELTORITO_MODULES = $(GRUB2_COMMON_MODULES) iso9660
 
 $(GRUB2_ELTORITO): Makefile
-	mkdir -p gen
+	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc-eltorito -d $(GRUB2_DIRECTORY) -o $@ -p /boot/grub $(GRUB2_ELTORITO_MODULES)
 
-E93.iso: E93.elf grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
-	rm -rf iso/
-	mkdir -p iso/boot/grub/i386-pc iso/docs iso/etc
-	cp E93.elf iso/boot/E93.elf
-	cp grub.cfg iso/boot/grub/grub.cfg
-	cp $(GRUB2_ELTORITO) iso/boot/grub/i386-pc/eltorito.img
-	cp $(GRUB2_DIRECTORY)/*.mod $(GRUB2_DIRECTORY)/*.lst iso/boot/grub/i386-pc/
-	cp data/pci.ids iso/etc/pci.ids
-	cp ../LICENSE iso/docs/license.txt
-	cp ../LICENSE.GPLv3 iso/docs/gplv3.txt
-	cp ../LICENSE.BSD-3-Clause iso/docs/bsd3.txt
-	cp ../LICENSE.CC0-1.0 iso/docs/cc0.txt
-	printf 'Hello from the E93 CD-ROM!\n' > iso/boot/test.txt
-	printf 'Unicode: \303\247\304\237\304\261\303\266\305\237\303\274 \303\207\304\236\304\260\303\226\305\236\303\234 \342\202\254\n' > iso/boot/unicode.txt
+$(ISO): $(KERNEL) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+	rm -rf $(ISO_DIRECTORY)
+	mkdir -p $(ISO_DIRECTORY)/boot/grub/i386-pc $(ISO_DIRECTORY)/docs $(ISO_DIRECTORY)/etc
+	cp $(KERNEL) $(ISO_DIRECTORY)/boot/E93.elf
+	cp grub.cfg $(ISO_DIRECTORY)/boot/grub/grub.cfg
+	cp $(GRUB2_ELTORITO) $(ISO_DIRECTORY)/boot/grub/i386-pc/eltorito.img
+	cp $(GRUB2_DIRECTORY)/*.mod $(GRUB2_DIRECTORY)/*.lst $(ISO_DIRECTORY)/boot/grub/i386-pc/
+	cp data/pci.ids $(ISO_DIRECTORY)/etc/pci.ids
+	cp ../LICENSE $(ISO_DIRECTORY)/docs/license.txt
+	cp ../LICENSE.GPLv3 $(ISO_DIRECTORY)/docs/gplv3.txt
+	cp ../LICENSE.BSD-3-Clause $(ISO_DIRECTORY)/docs/bsd3.txt
+	cp ../LICENSE.CC0-1.0 $(ISO_DIRECTORY)/docs/cc0.txt
+	printf 'Hello from the E93 CD-ROM!\n' > $(ISO_DIRECTORY)/boot/test.txt
+	printf 'Unicode: \303\247\304\237\304\261\303\266\305\237\303\274 \303\207\304\236\304\260\303\226\305\236\303\234 \342\202\254\n' > $(ISO_DIRECTORY)/boot/unicode.txt
 	xorriso -as mkisofs -R -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
-	    --grub2-boot-info --grub2-mbr $(GRUB2_DIRECTORY)/boot_hybrid.img --protective-msdos-label -o $@ iso/
+	    --grub2-boot-info --grub2-mbr $(GRUB2_DIRECTORY)/boot_hybrid.img --protective-msdos-label -o $@ $(ISO_DIRECTORY)/
 
-iso: E93.iso
+iso: $(ISO)
 
-# The hard disk image, E93.img: GRUB 2 and one FAT16 partition with E93,
-# the GRUB 2 menu (grub.cfg), pci.ids and the license files. It boots from
-# a hard disk or a USB stick that it is written to as it is (tools/mkimg.py).
+# The hard disk image, E93.img: a 1 GB disk with GRUB 2 and one FAT32
+# partition with E93, the GRUB 2 menu (grub.cfg), pci.ids and the license
+# files. It boots from a hard disk or a USB stick that it is written to as
+# it is. tools/mkimg.py writes the MBR and GRUB 2's core.img and makes the
+# file as large as the disk without writing its empty sectors (a sparse
+# file); mkfs.fat and mtools then make the partition in the image itself.
 # GRUB 2 and all its modules are in core.img, so the partition needs no
 # GRUB 2 files other than the menu. "(,msdos1)" is the first partition of
 # the disk that GRUB 2 was started from.
 GRUB2_MODULES = $(GRUB2_COMMON_MODULES) part_msdos fat
-GRUB2_CORE = gen/grub2_core.img
+GRUB2_CORE = $(GEN)/grub2_core.img
 MKFS_FAT ?= $(firstword $(shell PATH="$$PATH:/sbin:/usr/sbin" command -v mkfs.fat) mkfs.fat)
-# The partition starts at 1 MB and ends at 32 MB
+# The partition starts at 1 MB and ends at the end of the 1 GB disk
 IMG_START = 2048
-IMG_PARTITION_KB = 31744
-IMG_PARTITION = gen/img_partition.img
+IMG_SECTORS = 2097152
+IMG_PARTITION_KB = $(shell echo $$((($(IMG_SECTORS) - $(IMG_START)) / 2)))
+# mtools reaches the partition at its byte offset in the image
+IMG_VOLUME = $(IMG)@@$(shell echo $$(($(IMG_START) * 512)))
+MTOOLS = MTOOLS_SKIP_CHECK=1
 
 $(GRUB2_CORE): Makefile
-	mkdir -p gen
+	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc -d $(GRUB2_DIRECTORY) -o $@ -p '(,msdos1)/boot/grub' $(GRUB2_MODULES)
 
-$(IMG_PARTITION): E93.elf grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
-	mkdir -p gen
+$(IMG): $(KERNEL) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -f $@
-	$(MKFS_FAT) -C -F 16 -n E93 -i E9300001 -h $(IMG_START) $@ $(IMG_PARTITION_KB) > /dev/null
-	MTOOLS_SKIP_CHECK=1 mmd -i $@ ::/boot ::/boot/grub ::/docs ::/etc
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ E93.elf ::/boot/E93.elf
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ grub.cfg ::/boot/grub/grub.cfg
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ data/pci.ids ::/etc/pci.ids
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ ../LICENSE ::/docs/license.txt
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ ../LICENSE.GPLv3 ::/docs/gplv3.txt
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ ../LICENSE.BSD-3-Clause ::/docs/bsd3.txt
-	MTOOLS_SKIP_CHECK=1 mcopy -i $@ ../LICENSE.CC0-1.0 ::/docs/cc0.txt
+	python3 ../tools/mkimg.py $(GRUB2_DIRECTORY)/boot.img $(GRUB2_CORE) $(IMG_START) $(IMG_SECTORS) $@
+	$(MKFS_FAT) -F 32 -n E93 -i E9300001 -h $(IMG_START) --offset=$(IMG_START) $@ $(IMG_PARTITION_KB) > /dev/null
+	$(MTOOLS) mmd -i $(IMG_VOLUME) ::/boot ::/boot/grub ::/docs ::/etc
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(KERNEL) ::/boot/E93.elf
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) grub.cfg ::/boot/grub/grub.cfg
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) data/pci.ids ::/etc/pci.ids
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE ::/docs/license.txt
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.GPLv3 ::/docs/gplv3.txt
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.BSD-3-Clause ::/docs/bsd3.txt
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.CC0-1.0 ::/docs/cc0.txt
 
-E93.img: $(IMG_PARTITION) $(GRUB2_CORE) ../tools/mkimg.py
-	python3 ../tools/mkimg.py $(GRUB2_DIRECTORY)/boot.img $(GRUB2_CORE) $(IMG_PARTITION) $(IMG_START) $@
+img: $(IMG)
 
-img: E93.img
-
-# QEMU with the PC speaker and a Sound Blaster 16 on the host's sound card
-QEMU = qemu-system-i386 -audiodev alsa,id=default -machine pcspk-audiodev=default -device sb16,audiodev=default
+# QEMU with the PC speaker and a Sound Blaster 16 on the host's sound card,
+# in an SDL window
+QEMU = qemu-system-i386 -display sdl -audiodev alsa,id=default -machine pcspk-audiodev=default \
+       -device sb16,audiodev=default
 
 # Both images: the CD-ROM (D:), which is booted, and the hard disk (C:).
 # What E93 writes to C: stays in E93.img until it is made again.
 run: iso img
-	$(QEMU) -cdrom E93.iso -drive file=E93.img,format=raw,if=ide,index=0 -boot order=dc
+	$(QEMU) -cdrom $(ISO) -drive file=$(IMG),format=raw,if=ide,index=0 -boot order=dc
 
 run-iso: iso
-	$(QEMU) -cdrom E93.iso -boot d
+	$(QEMU) -cdrom $(ISO) -boot d
 
 run-img: img
-	$(QEMU) -drive file=E93.img,format=raw,if=ide,index=0 -boot c
+	$(QEMU) -drive file=$(IMG),format=raw,if=ide,index=0 -boot c
 
+# Python keeps the compiled modules of the test scripts in the build
+# directory too
 test: iso img
 	$(MAKE) -C ../tests
-	python3 ../tests/boot_test.py E93.iso E93.img
+	PYTHONPYCACHEPREFIX=$(abspath $(BUILD))/tests/pycache \
+	    python3 ../tests/boot_test.py $(ISO) $(IMG)
 
-%.o: %.c
+$(BUILD)/%.o: %.c
+	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-%.o: %.asm
+$(BUILD)/%.o: %.asm
+	@mkdir -p $(@D)
 	$(AS) $(ASFLAGS) $< -o $@
 
-# Also removes objects of deleted sources
+# The font data includes drivers/font.h of the sources
+$(FONT_DATA:.c=.o): $(FONT_DATA)
+	$(CC) $(CFLAGS) -I. $(DEPFLAGS) -c $< -o $@
+
+# The whole build directory, with the objects of deleted sources and the
+# host tests
 clean:
-	rm -rf */*.o */*.d E93.elf E93.iso E93.img iso/ gen/
+	rm -rf $(BUILD)
 
 -include $(DEPS)

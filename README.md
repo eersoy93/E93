@@ -37,7 +37,7 @@ After that, move to the `src/` directory:
 
 `cd src`
 
-After moving the `src/` directory, you can run:
+After moving the `src/` directory, you can run the commands below. They put everything that they make, the images too, in the `build/` directory at the top of the repository; `make clean` removes it. QEMU is opened in an SDL window (`-display sdl`).
 
 - `make iso`: makes the CD image, `E93.iso`
 - `make img`: makes the hard disk image, `E93.img`, without starting QEMU
@@ -50,7 +50,7 @@ After moving the `src/` directory, you can run:
 Both images boot with GRUB 2 and show the same menu (`src/grub.cfg`, which is `/boot/grub/grub.cfg` on both).
 
 - **E93.iso** is a CD image. Its first sector is GRUB 2's `boot_hybrid.img` with a partition table, so it also boots when it is written as it is to a USB stick or a hard disk (Rufus's DD mode, or `dd`). The GRUB 2 modules are in `/boot/grub/i386-pc` as on CDs made with `grub-mkrescue`.
-- **E93.img** is a 32 MB hard disk image: GRUB 2's boot code in the MBR, GRUB 2 after it, and one active FAT16 partition from 1 MB with E93, the GRUB 2 menu, `/etc/pci.ids` and the license files in `/docs`. E93 sees it as `C:`. Write it to a USB stick or a hard disk as it is (Rufus finds it as a disk image and writes it in DD mode), or give it to an emulator as a hard disk.
+- **E93.img** is a 1 GB hard disk image: GRUB 2's boot code in the MBR, GRUB 2 after it, and one active FAT32 partition from 1 MB to the end of the disk with E93, the GRUB 2 menu, `/etc/pci.ids` and the license files in `/docs`. E93 sees it as `C:`. Write it to a USB stick or a hard disk as it is (Rufus finds it as a disk image and writes it in DD mode), or give it to an emulator as a hard disk.
 - **Ventoy:** copy `E93.iso` or `E93.img` to the Ventoy disk. In BIOS mode Ventoy boots the ISO through its El Torito boot image; if that does not work, Ventoy's GRUB 2 mode uses `/boot/grub/grub.cfg`, whose paths have no device so that they work from Ventoy's GRUB too. These are not tested by the tests.
 - **Drive letters:** `A:` and `B:` are the floppy drives, the hard disk volumes are `C:` onward, and the CD-ROM is the next letter but at least `D:`, so `C:` is always a hard disk letter. The CD-ROM is the current drive at startup; without one, `C:` is.
 

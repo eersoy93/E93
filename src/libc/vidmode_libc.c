@@ -206,8 +206,15 @@ void video_mode_command(char * arguments)
     {
         pager_start();
 
+        // Only the devices that were found; VIDMODE with a device name
+        // says that one was not found
         for (uint8_t device = 0; device < VIDEO_DEVICE_COUNT; device++)
         {
+            if (!display_get_device(device)->found)
+            {
+                continue;
+            }
+
             if (!list_device(device))
             {
                 return;

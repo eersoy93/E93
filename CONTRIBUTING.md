@@ -23,7 +23,11 @@ Run these commands from the `src/` directory:
 - `make run`: boot QEMU with both images: the CD (booted) and `E93.img` as
   the hard disk (opens a window)
 - `make run-iso`, `make run-img`: boot only one of the images
-- `make clean`: remove the build outputs
+- `make clean`: remove the build outputs (`build/`)
+
+The build puts everything that it makes in `build/` at the top of the
+repository: the objects, `E93.elf`, `E93.iso`, `E93.img` and the host tests.
+QEMU is opened with `-display sdl`.
 
 ## Repository Layout
 
@@ -33,7 +37,8 @@ Run these commands from the `src/` directory:
   are made. Both use the menu `src/grub.cfg`. `E93.iso` starts with GRUB 2's
   `boot_hybrid.img`, so it also boots from a USB stick or a hard disk that it
   is written to as it is (such as with Rufus in DD mode). `tools/mkimg.py`
-  puts `E93.img` together: GRUB 2 in the first 1 MB and a FAT16 partition.
+  puts `E93.img` together: a 1 GB disk with GRUB 2 in the first 1 MB and a
+  FAT32 partition after it, which mkfs.fat and mtools make in the image.
 - E93 needs 4 MB of RAM (GRUB 2 cannot load it with less).
 - `src/data/pci.ids` is the PCI ID database from
   [The PCI ID Repository](https://pci-ids.ucw.cz/), used under the 3-clause
@@ -44,7 +49,7 @@ Run these commands from the `src/` directory:
   `moderndos-8x8.hex`, CC0 1.0, converted from its TrueType files with
   `tools/ttf2hex.py`) for text modes and Unscii (`unscii-16.hex`,
   `unscii-8.hex`, public domain) for graphics modes. `tools/fontgen.py` makes
-  `src/gen/font_data.c` from them when the kernel is built. Do not add the
+  `build/gen/font_data.c` from them when the kernel is built. Do not add the
   project header to them.
 - The license files are copied to the CD and to `E93.img` with 8.3 names,
   so that the shell's `DIR` and `TYPE` commands show the same names:

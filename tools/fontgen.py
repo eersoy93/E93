@@ -50,7 +50,7 @@ HEADER = """/* DESCRIPTION: E93 Font Data Source File
  * domain); see README.md.
  */
 
-#include "../drivers/font.h"
+#include "drivers/font.h"
 
 #include <stdint.h>
 """

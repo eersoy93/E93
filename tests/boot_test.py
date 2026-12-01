@@ -134,6 +134,8 @@ ISADEVS_EMPTY_LINE = "No ISA devices were found."
 
 # The startup line of the floppy driver, which does not show what it found
 FLOPPY_STARTUP_LINE = "Detecting floppy drives..."
+# The line after it, before the CD-ROM and the hard disks are mounted
+MOUNT_STARTUP_LINE = "Mounting the file system..."
 
 ISADEVS_HEADER = "I/O Ports      IRQ DMA  Device"
 ISADEVS_PNP_LINE = "ISA Plug and Play: No cards answered the isolation (read port 20B)"
@@ -363,7 +365,8 @@ def wait_for_screen(monitor, dump_path, check, description, timeout, cols=80, ro
 def read_paged_output(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT, address=VGA_TEXT_ADDRESS):
     """Reads the output of a command that may stop at the pager prompt:
     presses Space at each prompt, until end_text is on the screen without
-    the prompt. Returns the rows of all the screens, so that each line of
+    the prompt; end_text can also be a compiled regular expression.
+    Returns the rows of all the screens, so that each line of
     the output is in them."""
     rows = []
     deadline = time.time() + timeout
@@ -378,7 +381,7 @@ def read_paged_output(monitor, dump_path, end_text, timeout=COMMAND_TIMEOUT, add
                 # The screen changes when the pager has taken the key
                 monitor.command("sendkey spc")
                 continue
-            if end_text in screen:
+            if end_text.search(screen) if hasattr(end_text, "search") else end_text in screen:
                 rows.extend(screen.split("\n"))
                 return rows
         time.sleep(0.5)
@@ -1074,6 +1077,7 @@ def check_startup_screen(screen):
     floppy drives or the drives: IDEDEVS and DRIVES show them."""
     rows = screen.split("\n")
     assert FLOPPY_STARTUP_LINE in rows, screen
+    assert MOUNT_STARTUP_LINE in rows and rows.index(MOUNT_STARTUP_LINE) > rows.index(FLOPPY_STARTUP_LINE), screen
     for text in ("IDE Devices:", "Drives:", "mounted from IDE device", "Mounting the CD-ROM",
                  "CD-ROM file system is not mounted", "Floppy controller", "floppy drives are not used",
                  "82077AA", " MB 3.5"):
@@ -1404,6 +1408,9 @@ VIDMODE_VGA_LINES = [
 ]
 VGA_MODE_COUNT = 12
 
+# The end of the VIDMODE list: a mode, then the prompt
+VIDMODE_LIST_END = re.compile(r"\n +\d+: [^\n]*\n>")
+
 # A Super VGA mode line: resolution, colors and the VBE mode number
 SVGA_MODE_LINE = re.compile(r"\d+x\d+(?: text)?, (?:2|16|256|32K|64K|16M) (?:colors|grays) "
                             r"\(VBE [0-9A-F]{3,4}h(?:, (?:24|32)-bit)?\)")
@@ -1411,10 +1418,11 @@ SVGA_MODE_LINE = re.compile(r"\d+x\d+(?: text)?, (?:2|16|256|32K|64K|16M) (?:col
 
 def read_vidmode_list(monitor, dump_path, address=VGA_TEXT_ADDRESS):
     """Runs VIDMODE and returns the rows of its output and {number: text}
-    of the modes. XGA is the last device; QEMU does not have it."""
+    of the modes. The devices that are not found are not listed, so a mode
+    of Super VGA is the last line before the prompt."""
     type_text(monitor, "cls\n")
     type_text(monitor, "vidmode\n")
-    rows = read_paged_output(monitor, dump_path, "XGA: not found\n>", address=address)
+    rows = read_paged_output(monitor, dump_path, VIDMODE_LIST_END, address=address)
     modes = {}
     for row in rows:
         match = re.match(r" +(\d+): (.+)$", row)
@@ -1448,7 +1456,8 @@ def check_svga_list(rows, modes):
         sizes.append((int(width), int(height)))
         assert int(width) <= 1280 and int(height) <= 1024, modes[number]
     assert sizes == sorted(sizes), lines
-    assert "8514/A: not found" in rows and "XGA: not found" in rows, lines
+    # QEMU has no 8514/A and no XGA, which are not listed
+    assert not any(row.startswith(("8514/A", "XGA")) for row in rows), lines
 
 
 def picture_colors(monitor, picture_path):
@@ -2760,13 +2769,16 @@ def run_img_boot(img_path, iso_path, temp_dir, kind):
         monitor.command("sendkey ret")
         screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
         assert "Executing the shell..." in screen, screen
+        # The CD-ROM drive of QEMU is empty without the CD: E93 does not warn
+        # about it
+        check_startup_screen(screen)
         if kind == "usb":
             # E93 has no USB driver: no drives other than the floppy drive
             rows = command_rows(monitor, dump_path, "drives")
             assert not any(re.match(r"[C-Z]: ", row) for row in rows), "\n".join(rows)
             return
         rows = command_rows(monitor, dump_path, "drives")
-        assert re.fullmatch(r"C: +FAT16 +.+ +E93 +IDE 0, MBR 1", drives_row(rows, "C:")), "\n".join(rows)
+        assert re.fullmatch(r"C: +FAT32 +.+ +E93 +IDE 0, MBR 1", drives_row(rows, "C:")), "\n".join(rows)
         if kind == "cd":
             # The CD-ROM is D: after the hard disk, and the current drive
             assert re.fullmatch(r"D: +ISO 9660 +.+ +ISOIMAGE +IDE 2, CD-ROM", drives_row(rows, "D:")), \
@@ -2796,8 +2808,9 @@ def run_img_boot(img_path, iso_path, temp_dir, kind):
 
 
 def check_img_layout(img_path):
-    """E93.img has GRUB 2's boot code, one active FAT16 partition at 1 MB
-    and GRUB 2's core.img in the sectors before it."""
+    """E93.img is a 1 GB disk with GRUB 2's boot code, one active FAT32
+    (LBA) partition from 1 MB to its end and GRUB 2's core.img in the
+    sectors before it."""
     with open(img_path, "rb") as image:
         sector = image.read(512)
         core = image.read(512)
@@ -2805,8 +2818,8 @@ def check_img_layout(img_path):
     entries = [sector[446 + 16 * i:462 + 16 * i] for i in range(4)]
     first = int.from_bytes(entries[0][8:12], "little")
     count = int.from_bytes(entries[0][12:16], "little")
-    assert entries[0][0] == 0x80 and entries[0][4] == 0x06 and first == 2048, entries[0].hex()
-    assert (first + count) * 512 == os.path.getsize(img_path), (first, count)
+    assert entries[0][0] == 0x80 and entries[0][4] == 0x0C and first == 2048, entries[0].hex()
+    assert (first + count) * 512 == os.path.getsize(img_path) == 1024 * 1024 * 1024, (first, count)
     assert not any(any(entry) for entry in entries[1:]), sector[446:510].hex()
     # The block list of core.img: the rest of it starts at sector 2
     assert int.from_bytes(core[500:508], "little") == 2, core[500:512].hex()

@@ -14,10 +14,14 @@
 #   active FAT partition,
 # - sectors 1 to start - 1: GRUB 2's core.img (diskboot.img, the kernel of
 #   GRUB and its modules), which boot.img loads from sector 1,
-# - sector start onward: the FAT partition, made before with mkfs.fat and
-#   mtools, which has E93, the GRUB 2 menu and the other files.
+# - sector start to the end of the disk: the FAT32 partition, which is
+#   left empty here: mkfs.fat and mtools make the file system in the image
+#   afterwards, with E93, the GRUB 2 menu and the other files.
 #
-# Usage: mkimg.py boot.img core.img partition.img start output.img
+# The empty sectors are not written: the image is a sparse file where the
+# file system of the host allows it, so a large disk costs little space.
+#
+# Usage: mkimg.py boot.img core.img start sectors output.img
 
 import struct
 import sys
@@ -26,7 +30,7 @@ SECTOR_SIZE = 512
 CODE_SIZE = 440                 # The disk signature and the partition table follow
 DISK_SIGNATURE = 0xE93E93E9
 PARTITION_TABLE = 0x1BE
-PARTITION_TYPE_FAT16 = 0x06
+PARTITION_TYPE_FAT32 = 0x0C     # FAT32 with LBA addresses
 ACTIVE = 0x80
 
 # The geometry that the cylinder, head and sector fields use; BIOSes use it
@@ -57,7 +61,7 @@ def make_mbr(boot, start, count):
     mbr = bytearray(SECTOR_SIZE)
     mbr[:CODE_SIZE] = boot[:CODE_SIZE]
     struct.pack_into("<I", mbr, CODE_SIZE, DISK_SIGNATURE)
-    entry = bytes([ACTIVE]) + chs(start) + bytes([PARTITION_TYPE_FAT16]) + chs(start + count - 1) \
+    entry = bytes([ACTIVE]) + chs(start) + bytes([PARTITION_TYPE_FAT32]) + chs(start + count - 1) \
         + struct.pack("<II", start, count)
     mbr[PARTITION_TABLE:PARTITION_TABLE + 16] = entry
     mbr[510:512] = b"\x55\xaa"
@@ -79,23 +83,21 @@ def fit_core(core, start):
 
 def main():
     if len(sys.argv) != 6:
-        sys.exit("Usage: mkimg.py boot.img core.img partition.img start output.img")
-    boot_path, core_path, partition_path, start, output_path = sys.argv[1:]
+        sys.exit("Usage: mkimg.py boot.img core.img start sectors output.img")
+    boot_path, core_path, start, sectors, output_path = sys.argv[1:]
     start = int(start)
+    sectors = int(sectors)
     with open(boot_path, "rb") as file:
         boot = file.read()
     with open(core_path, "rb") as file:
         core = fit_core(file.read(), start)
-    with open(partition_path, "rb") as file:
-        partition = file.read()
-    if len(partition) % SECTOR_SIZE:
-        sys.exit("mkimg.py: the partition image is not whole sectors")
-    count = len(partition) // SECTOR_SIZE
+    if sectors <= start:
+        sys.exit("mkimg.py: the disk (%d sectors) has no room after sector %d" % (sectors, start))
     with open(output_path, "wb") as image:
-        image.write(make_mbr(boot, start, count))
+        image.write(make_mbr(boot, start, sectors - start))
         image.write(core)
-        image.write(bytes((start - 1) * SECTOR_SIZE - len(core)))
-        image.write(partition)
+        # The rest stays empty, without being written
+        image.truncate(sectors * SECTOR_SIZE)
 
 
 if __name__ == "__main__":

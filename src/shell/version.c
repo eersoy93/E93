@@ -6,7 +6,7 @@
 
 #include "version.h"
 
-#include "../gen/git_hash.h"
+#include "git_hash.h"
 #include "../libc/io.h"
 #include "../libc/pager.h"
 #include "../libc/switches.h"
