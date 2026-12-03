@@ -69,7 +69,8 @@ image (`E93.img`).
   version number is in `src/kernel/version.h`.
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage
-  and argument help for `HELP`. The shell runs `HELP` and `RUN` itself; the
+  and argument help for `HELP`. The shell runs `END`, `EXIT`, `HELP` and
+  `RUN` itself; the
   others run in the kernel, so they also need an entry in `services[]` of
   `src/kernel/command_service.c` (`tests/test_commands.py` checks that the
   two tables agree). The shell reaches the console only through system

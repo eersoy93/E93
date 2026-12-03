@@ -48,6 +48,8 @@ HELP_LINES = [
     "DELETE: Deletes files (same as DEL).",
     "DIR: Lists a directory.",
     "DRIVES: Lists the drives, their file systems and free space.",
+    "END: Leaves this shell and goes back to the shell that started it.",
+    "EXIT: Leaves this shell (same as END).",
     "HELP: Lists the commands or shows how a command is used.",
     "IDEDEVS: Lists IDE devices.",
     "ISADEVS: Lists ISA devices and their ports.",
@@ -1406,8 +1408,8 @@ def wait_for_restart(monitor, dump_path, command):
 
 
 def run_power_boot(iso_path, temp_dir):
-    """Checks REBOOT, SHUTDOWN /R and SHUTDOWN, which turns the machine off
-    through ACPI and ends QEMU."""
+    """Checks END and EXIT, then REBOOT, SHUTDOWN /R and SHUTDOWN,
+    which turns the machine off through ACPI and ends QEMU."""
     monitor_path = os.path.join(temp_dir, "monitor_power.sock")
     dump_path = os.path.join(temp_dir, "screen_power.bin")
 
@@ -1434,6 +1436,18 @@ def run_power_boot(iso_path, temp_dir):
         type_text(monitor, "cls\n")
         type_text(monitor, "reboot now\n")
         wait_for_text(monitor, dump_path, ">reboot now\nREBOOT does not take arguments.\n>", COMMAND_TIMEOUT)
+
+        print("Checking END and EXIT in the first shell...")
+        for command in ("end", "EXIT"):
+            type_text(monitor, "cls\n")
+            type_text(monitor, command + "\n")
+            wait_for_text(monitor, dump_path,
+                          ">%s\n"
+                          "This is the first shell; there is no other shell to go back to.\n"
+                          "Type SHUTDOWN to turn off the computer.\n>" % command, COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "end now\n")
+        wait_for_text(monitor, dump_path, ">end now\nEND and EXIT do not take arguments.\n>", COMMAND_TIMEOUT)
 
         print("Checking the REBOOT command...")
         wait_for_restart(monitor, dump_path, "reboot")

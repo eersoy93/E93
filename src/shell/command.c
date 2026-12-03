@@ -11,10 +11,11 @@
 #include "../libc/string.h"
 #include "../user/e93.h"
 
+static void exit_command(char * arguments);
 static void run_command(char * arguments);
 
 // The commands in alphabetical order, as HELP lists them. The shell runs
-// HELP and RUN itself (function); the kernel runs the others
+// END, EXIT, HELP and RUN itself (function); the kernel runs the others
 // (kernel/command_service.c), so a new command needs an entry there too.
 static struct command commands[] = {
     {
@@ -82,6 +83,18 @@ static struct command commands[] = {
         .description = "Lists the drives, their file systems and free space.",
         .usage = "DRIVES",
         .arguments_help = "Type a drive letter and a colon, such as C:, to make it the current drive."
+    },
+    {
+        .name = "END",
+        .description = "Leaves this shell and goes back to the shell that started it.",
+        .usage = "END",
+        .function = &exit_command
+    },
+    {
+        .name = "EXIT",
+        .description = "Leaves this shell (same as END).",
+        .usage = "EXIT",
+        .function = &exit_command
     },
     {
         .name = "HELP",
@@ -351,6 +364,21 @@ void commands_help(char * arguments)
     {
         print_help_lines(command->arguments_help, "  ", "  ", OUTPUT_COLOR);
     }
+}
+
+// END and EXIT: as EXIT in DOS, they leave a shell that another shell
+// started and go back to that one. The first shell cannot be left, and E93
+// does not start other shells yet, so this shell is always the first one.
+static void exit_command(char * arguments)
+{
+    if (*arguments != '\0')
+    {
+        println("END and EXIT do not take arguments.", ERROR_COLOR);
+        return;
+    }
+
+    println("This is the first shell; there is no other shell to go back to.", WARNING_COLOR);
+    println("Type SHUTDOWN to turn off the computer.", WARNING_COLOR);
 }
 
 // RUN: the kernel loads the application and runs it in user mode, and this
