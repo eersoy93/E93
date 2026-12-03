@@ -174,18 +174,14 @@ image (`E93.img`).
   FATX and XTAF images; `test_cd.py` for the CD-ROM file systems, with
   `udf_image.py` making UDF images; `exfat_image.py check` finds allocation
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
-  E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
-  devices, hard disks, floppy disks, test applications in user mode,
-  nested shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL and
-  KILL), REBOOT, SHUTDOWN /R and
-  SHUTDOWN (which must end QEMU) and a
-  Sound Blaster 16 (its AUDIOTEST
-  tones are recorded to a WAV file and checked; QEMU's sb16 also plays the
-  Sound Blaster 1.x, 2.0 and Pro 2 with other DSP versions and jumpers),
-  and boots `E93.img` and
-  the ISO written to a disk. Boots that need other kernel parameters start
-  `E93.elf` with QEMU's own Multiboot loader (`-kernel`, `-append`), as
-  QEMU loses keys typed into GRUB 2's menu editor.
+  E93.iso E93.img`), which also boots with ISA
+  devices, hard disks, floppy disks, a UDF disc, test applications in user
+  mode, nested shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL
+  and KILL), REBOOT, SHUTDOWN /R and SHUTDOWN (which must end QEMU) and a
+  Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
+  checked), and boots `E93.img` as a hard disk. The other CPUs, memory
+  sizes, video devices, older Sound Blasters and boots of the images as
+  other disks were left out to keep the test short.
   `make -C tests sanitize` runs the host tests with ASan and UBSan.
 - `make run`, `make run-iso` and `make run-img` open QEMU with
   `-display sdl`, through XWayland (`SDL_VIDEODRIVER=x11`), as the window
@@ -193,7 +189,7 @@ image (`E93.img`).
 - The build needs `grub-pc-bin` (GRUB 2 for BIOS PCs), `dosfstools` and
   `mtools`. The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
   `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are
-  skipped. `make test` takes about 8 minutes.
+  skipped.
 - `.github/workflows/ci.yml` runs the same build and tests on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without

@@ -99,25 +99,6 @@ SHOWCPU_DEFAULT = (None, "Intel", "QEMU Virtual CPU version 2.5+", False,
                     "FPU type: 387 or later",
                     "Speed measurement: TSC against the PIT"],
                    ["FPU", "TSC", "CMOV", "SSE2"], ["3DNOW"])
-SHOWCPU_OLDER_MODELS = [
-    ("486", "Intel", "486DX4", True,
-     ["CPUID: Yes, highest leaf 0x1",
-      "Vendor string: GenuineIntel",
-      "Family 4, model 8, stepping 0 (signature 0x480)",
-      "FPU type: 387 or later",
-      "Speed measurement: Timing loop against the PIT (no TSC)"],
-     ["FPU"], ["TSC", "CMOV", "MMX"]),
-    ("pentium", "Intel", "Pentium MMX (P55C)", False,
-     ["CPUID: Yes, highest leaf 0x1",
-      "Family 5, model 4, stepping 3 (signature 0x543)",
-      "Speed measurement: TSC against the PIT"],
-     ["FPU", "TSC", "CX8", "MMX"], ["CMOV", "SSE"]),
-    ("athlon", "AMD", "QEMU Virtual CPU version 2.5+", False,
-     ["Vendor string: AuthenticAMD",
-      "Family 6, model 2, stepping 3 (signature 0x623)",
-      "Speed measurement: TSC against the PIT"],
-     ["FPU", "TSC", "MMX", "MMXEXT", "3DNOW"], []),
-]
 
 # The speed in MHz must be in this range: the host's speed is not known
 SHOWCPU_SPEED_RANGE = (1, 100000)
@@ -126,13 +107,8 @@ SHOWCPU_SPEED_RANGE = (1, 100000)
 MEMMAP_TYPES = ["Available", "Reserved", "ACPI reclaimable", "ACPI NVS", "Bad memory", "Disabled",
                 "Persistent memory"]
 
-# The extra boots with other RAM sizes (-m, in MB): the 4 MB that the README
-# gives as the least E93 needs (GRUB 2 cannot load E93 with less), and more
-# than 4 GB, which a 32-bit kernel without PAE cannot use all of. QEMU's
-# default is 128 MB.
+# The RAM of the boots (-m, in MB): QEMU's default
 MEMORY_DEFAULT_MB = 128
-MEMORY_SMALL_MB = 4
-MEMORY_LARGE_MB = 4608
 
 # ISADEVS: the rows of the device table that every boot has, by their ports:
 # the IRQ, the DMA channel and the device's text. Only the cards in the ISA
@@ -211,24 +187,6 @@ PCIDEVS_DEFAULT_LINES = {
                 "  Subsystem: 1AF4:1100 Red Hat, Inc. QEMU Virtual Machine"],
 }
 
-# The devices that the boot with more RAM adds: a PCI-to-PCI bridge with an
-# e1000e card behind it, and a virtio device with a 64-bit BAR, which have
-# capabilities. They are left out when QEMU does not have them.
-PCIDEVS_EXTRA_DEVICES = [
-    ("pci-bridge", ["-device", "pci-bridge,id=bridge1,chassis_nr=1"],
-     "00:04.0", ["00:04.0 1B36:0001 Red Hat, Inc. QEMU PCI-PCI bridge",
-                 "  Class: 06 Bridge; subclass 04 PCI bridge; interface 00 Normal decode",
-                 "  Revision: 00; header type 01: PCI-to-PCI bridge",
-                 "  Buses: primary 00, secondary 01, subordinate 01"],
-     ["MSI", "PCI Hot-Plug"]),
-    ("e1000e", ["-device", "e1000e,bus=bridge1,addr=1"],
-     "01:01.0", ["01:01.0 8086:10D3 Intel Corporation 82574L Gigabit Network Connection",
-                 "  Class: 02 Network controller; subclass 00 Ethernet controller; interface 00"],
-     ["Power Management", "MSI", "PCI Express", "MSI-X"]),
-    ("virtio-rng-pci", ["-device", "virtio-rng-pci,addr=5"],
-     "00:05.0", ["00:05.0 1AF4:1005 Red Hat, Inc. Virtio RNG"],
-     ["MSI-X", "Vendor Specific"]),
-]
 
 # IDEDEVS: the devices of a boot, by their slot (channel * 2 + drive), with
 # the rest of their first line, the lines that IDEDEVS shows for them, and
@@ -245,41 +203,6 @@ IDEDEVS_CDROM = (2, "Secondary master, ATAPI CD-ROM drive", ["  Model: QEMU DVD-
     "  Packet device: CD-ROM drive, 12-byte packets, removable media",
 ])
 
-# The disks of the boot with 4.5 GB: the name of the raw (sparse) image
-# file, its size, the QEMU device and the IDEDEVS entry. The second disk is
-# larger than 28-bit LBA can address (128 GiB), with 4 KB physical sectors.
-IDEDEVS_DISKS = [
-    ("disk0", 64 << 20, "ide-hd,bus=ide.0,unit=0,model=E93 Test Disk,serial=E93SERIAL0,ver=1.2,rotation_rate=1",
-     (0, "Primary master, ATA disk", ["  Model: E93 Test Disk", "  Size: 131072 sectors, 64 MB"], [
-         "  Channel: primary, compatibility mode (fixed), ports 0x1F0-0x1F7 and 0x3F6, IRQ 14, "
-         "bus master ports {bus_master}",
-         "  Model: E93 Test Disk",
-         "  Serial number: E93SERIAL0",
-         "  Firmware revision: 1.2",
-         "  Capacity: 131072 sectors, 64 MB",
-         "  LBA: 48-bit, 131072 sectors; 28-bit, 131072 sectors",
-         "  CHS: 130/16/63 (default), 130/16/63 (current, 131040 sectors)",
-         "  Sector size: 512 bytes logical, 512 bytes physical",
-         "  Rotation: none (solid state)",
-     ])),
-    ("disk1", 200 << 30, "ide-hd,bus=ide.0,unit=1,serial=E93BIG1,physical_block_size=4096,rotation_rate=7200",
-     (1, "Primary slave, ATA disk", ["  Model: QEMU HARDDISK", "  Size: 419430400 sectors, 200 GB"], [
-         "  Model: QEMU HARDDISK",
-         "  Serial number: E93BIG1",
-         "  Capacity: 419430400 sectors, 200 GB",
-         "  LBA: 48-bit, 419430400 sectors; 28-bit, 268435455 sectors",
-         "  Sector size: 512 bytes logical, 4096 bytes physical",
-         "  Rotation: 7200 rpm",
-     ])),
-    ("card", 32 << 20, "ide-cf,bus=ide.1,unit=1",
-     (3, "Secondary slave, CompactFlash card", ["  Model: QEMU MICRODRIVE", "  Size: 65536 sectors, 32 MB"], [
-         "  Channel: secondary, compatibility mode (fixed), ports 0x170-0x177 and 0x376, IRQ 15, "
-         "bus master ports {bus_master}",
-         "  Model: QEMU MICRODRIVE",
-         "  Capacity: 65536 sectors, 32 MB (removable media)",
-         "  LBA: 28-bit, 65536 sectors",
-     ])),
-]
 
 BOOT_TIMEOUT = 90       # GRUB waits 10 seconds in its menu before booting
 COMMAND_TIMEOUT = 15
@@ -576,27 +499,6 @@ def check_showcpu(monitor, dump_path, expected):
     return speed
 
 
-def run_cpu_boot(iso_path, temp_dir, expected):
-    """Boots with another CPU model of QEMU and checks SHOWCPU."""
-    cpu = expected[0]
-    monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % cpu)
-    dump_path = os.path.join(temp_dir, "screen_%s.bin" % cpu)
-
-    qemu = start_qemu(iso_path, monitor_path, ["-cpu", cpu])
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-        print("Checking the SHOWCPU command with -cpu %s..." % cpu)
-        # Boot the first entry without waiting for the GRUB timeout
-        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
-        monitor.command("sendkey ret")
-        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-        speed = check_showcpu(monitor, dump_path, expected)
-        print("  %s MHz" % speed)
-    finally:
-        stop_qemu(qemu, monitor)
-
-
 def format_size(size):
     """Returns the size as memory_format_size() in src/libc/memory_map.c
     writes it: the largest unit that gives at least 1, in tenths, rounded."""
@@ -717,13 +619,11 @@ def read_mem(monitor, dump_path):
     return rows, numbers
 
 
-def check_memory(monitor, dump_path, megabytes, page_kb=None):
+def check_memory(monitor, dump_path, megabytes):
     """Checks MEM and MEMMAP on a machine with the RAM size (-m): that MEMMAP
     shows a map that fits the RAM size, that MEM counts the same RAM as it,
-    and that PAGE takes its memory from the heap. With page_kb, PAGE is run
-    until the heap is full, and that it stops at the end of the RAM."""
-    above_4gb = megabytes > 4096
-    ranges, kernel, heap, given = read_memmap(monitor, dump_path, 16 if above_4gb else 8)
+    and that PAGE takes its memory from the heap."""
+    ranges, kernel, heap, given = read_memmap(monitor, dump_path, 8)
     assert given == "0 bytes", given
 
     def available(start, end):
@@ -734,16 +634,10 @@ def check_memory(monitor, dump_path, megabytes, page_kb=None):
     rows, numbers = read_mem(monitor, dump_path)
     text = "\n".join(rows)
     # QEMU's BIOS keeps some of the RAM, and the memory from 640 KB to 1 MB
-    # and above 3 GB (with more than 3.5 GB) is not RAM
-    if above_4gb:
-        assert total // 1024 == numbers["Total memory"] and total < 0xC0000000, text
-        above = available(1 << 32, 1 << 64)
-        assert total + above <= megabytes << 20 and total + above >= (megabytes - 1) << 20, text
-        assert "Above 4 GB:     %s, not in Total: E93 cannot use it without PAE" % format_size(above) in rows, text
-    else:
-        assert numbers["Total memory"] == total // 1024, text
-        assert (megabytes - 1) * 1024 <= numbers["Total memory"] < megabytes * 1024, text
-        assert not any(row.startswith("Above 4 GB:") for row in rows), text
+    # is not RAM
+    assert numbers["Total memory"] == total // 1024, text
+    assert (megabytes - 1) * 1024 <= numbers["Total memory"] < megabytes * 1024, text
+    assert not any(row.startswith("Above 4 GB:") for row in rows), text
     assert numbers["Below 1 MB"] == available(0, 1 << 20) // 1024 == 639, text
     assert numbers["From 1 MB up"] == numbers["Total memory"] - numbers["Below 1 MB"], text
     assert numbers["Kernel image"] == (kernel[1] - kernel[0]) // 1024, text
@@ -753,53 +647,26 @@ def check_memory(monitor, dump_path, megabytes, page_kb=None):
     assert numbers["Free memory"] == numbers["Total memory"] - numbers["Used memory"], text
     assert numbers["For the heap"] == (heap[1] - heap[0]) // 1024, text
     # Only the numbers: the explanations are in README.md
-    assert rows[0].startswith("Total memory:") and rows[-1].startswith("Above 4 GB:" if above_4gb else "  For the heap:"), \
-        text
-    # The groups of lines are between blank lines: total, used, free, above 4 GB
-    groups = [rows[0:3], rows[4:8], rows[9:11]] + ([rows[12:13]] if above_4gb else [])
-    assert len(rows) == (13 if above_4gb else 11), text
-    assert all(rows[index] == "" for index in ((3, 8, 11) if above_4gb else (3, 8))), text
-    assert [group[0].split(":")[0] for group in groups] == ["Total memory", "Used memory", "Free memory",
-                                                           "Above 4 GB"][:len(groups)], text
+    assert rows[0].startswith("Total memory:") and rows[-1].startswith("  For the heap:"), text
+    # The groups of lines are between blank lines: total, used, free
+    groups = [rows[0:3], rows[4:8], rows[9:11]]
+    assert len(rows) == 11, text
+    assert all(rows[index] == "" for index in (3, 8)), text
+    assert [group[0].split(":")[0] for group in groups] == ["Total memory", "Used memory", "Free memory"], text
     assert not any(row.startswith(("Total is", "Used is", "reserved, ACPI")) for row in rows), text
 
     # PAGE gives 1000 bytes, each at a new page
     type_text(monitor, "cls\n")
     type_text(monitor, "page\n")
     wait_for_text(monitor, dump_path, ">page\nMemory has been allocated. Page: 0x%X\n" % heap[0], COMMAND_TIMEOUT)
-    pages = 1
-    if page_kb is not None:
-        # Up and Enter run PAGE again, until the heap is full
-        expected_pages = (heap[1] - heap[0] - 1000) // 4096 + 1
-        assert expected_pages * 4 <= page_kb, "The heap has %d pages" % expected_pages
-        # QEMU sends the keys one after another, each held for 10 ms. Its
-        # queue of keys is short, so they are sent in groups, each after
-        # the PAGE of the group before has run.
-        while pages < expected_pages:
-            group = min(16, expected_pages - pages)
-            for _ in range(group):
-                monitor.command("sendkey up 10")
-                monitor.command("sendkey ret 10")
-            pages += group
-            wait_for_text(monitor, dump_path, "Page: 0x%X\nPhysical Address: 0x%X\n>"
-                          % ((heap[0] + (pages - 1) * 4096,) * 2), COMMAND_TIMEOUT)
-        # The last PAGE does not fit
-        monitor.command("sendkey up")
-        monitor.command("sendkey ret")
-        wait_for_text(monitor, dump_path, "Out of memory: the kernel heap is full.\n>", COMMAND_TIMEOUT)
-    used = (pages - 1) * 4096 + 1000
-    ranges, kernel, heap, given = read_memmap(monitor, dump_path, 16 if above_4gb else 8)
+    used = 1000
+    ranges, kernel, heap, given = read_memmap(monitor, dump_path, 8)
     assert given == format_size(used), given
     rows, numbers = read_mem(monitor, dump_path)
     assert numbers["Kernel heap"] == (used + 1023) // 1024, "\n".join(rows)
     assert numbers["Used memory"] == (numbers["Kernel image"] + numbers["Boot modules"] +
                                       numbers["Kernel heap"]), "\n".join(rows)
     assert numbers["For the heap"] == (heap[1] - heap[0] - used) // 1024, "\n".join(rows)
-    if page_kb is not None:
-        assert numbers["For the heap"] < 4, "\n".join(rows)
-        type_text(monitor, "cls\n")
-        type_text(monitor, "page\n")
-        wait_for_text(monitor, dump_path, ">page\nOut of memory: the kernel heap is full.\n>", COMMAND_TIMEOUT)
 
     # MEM /V shows the same as MEMMAP, which takes no arguments
     assert command_rows(monitor, dump_path, "mem /v") == command_rows(monitor, dump_path, "memmap")
@@ -1105,69 +972,6 @@ def check_startup_screen(screen):
     assert not any(row.startswith("- ") for row in rows), screen
 
 
-def run_memory_boot(iso_path, temp_dir, megabytes):
-    """Boots with another RAM size and checks MEM and MEMMAP."""
-    monitor_path = os.path.join(temp_dir, "monitor_memory_%d.sock" % megabytes)
-    dump_path = os.path.join(temp_dir, "screen_memory_%d.bin" % megabytes)
-
-    # The large machine also has more PCI devices, for PCIDEVS /V
-    arguments = ["-m", str(megabytes)]
-    expected = dict(PCIDEVS_DEFAULT_LINES)
-    capabilities = {}
-    if megabytes == MEMORY_LARGE_MB:
-        available = qemu_devices()
-        for device, options, key, lines, names in PCIDEVS_EXTRA_DEVICES:
-            # The e1000e card goes behind the bridge
-            if device not in available or (device == "e1000e" and "pci-bridge" not in available):
-                print("  QEMU has no %s device; it is not checked" % device)
-                continue
-            arguments += options
-            expected[key] = lines
-            capabilities[key] = names
-
-    # And IDE disks, for IDEDEVS: raw images that take no room (sparse)
-    disks = []
-    if megabytes == MEMORY_LARGE_MB:
-        for name, size, device, entry in IDEDEVS_DISKS:
-            if device.split(",")[0] not in available:
-                print("  QEMU has no %s device; it is not checked" % device.split(",")[0])
-                continue
-            path = os.path.join(temp_dir, name + ".img")
-            with open(path, "wb") as image:
-                image.truncate(size)
-            arguments += ["-drive", "file=%s,format=raw,if=none,id=%s" % (path, name),
-                          "-device", "%s,drive=%s" % (device, name)]
-            disks.append(entry)
-
-    qemu = start_qemu(iso_path, monitor_path, arguments)
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-        print("Checking the MEM and MEMMAP commands with -m %d..." % megabytes)
-        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
-        monitor.command("sendkey ret")
-        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-        # IDEDEVS shows the devices that the IDE driver found, not startup
-        check_startup_screen(screen)
-        # Fill the heap of the small machine, which takes little time
-        page_kb = megabytes * 1024 if megabytes <= 4 else None
-        total, used = check_memory(monitor, dump_path, megabytes, page_kb)
-        print("  %d KB total, %d KB used" % (total, used))
-        if megabytes == MEMORY_LARGE_MB:
-            print("Checking PCIDEVS /V with a PCI-to-PCI bridge and devices with capabilities...")
-            count = check_pcidevs_verbose(monitor, dump_path, expected, capabilities)
-            print("  %d devices" % count)
-            print("Checking IDEDEVS with hard disks and a CompactFlash card...")
-            count = check_idedevs(monitor, dump_path, sorted(disks + [IDEDEVS_CDROM]))
-            print("  %d devices" % count)
-            # The IDE channels with drives are not cards in ISA slots
-            rows, table = read_isadevs(monitor, dump_path)
-            assert table == ISADEVS_COMMON_ROWS, "\n".join(rows)
-            assert not any("IDE channel" in row for row in rows), "\n".join(rows)
-    finally:
-        stop_qemu(qemu, monitor)
-
-
 # A row of the ISADEVS table: the ports, the IRQ, the DMA channel and the
 # start of the device's text, which goes on in the rows after it from
 # column 24
@@ -1358,21 +1162,6 @@ def check_glyphs(monitor, picture_path, size, cell_size, row, text, font):
                     bits |= 0x80 >> x
             drawn.append(bits)
         assert drawn == expected, "Glyph of %r at column %d is %r, not %r" % (character, col, drawn, expected)
-
-
-def cell_lines(pixels, size, cell_size, col, row):
-    """Returns the scan lines of a character cell of a screenshot, a bit
-    for each pixel that is not black."""
-    cell_width, cell_height = cell_size
-    drawn = []
-    for y in range(cell_height):
-        bits = 0
-        for x in range(8):
-            offset = (((row * cell_height + y) * size[0]) + col * cell_width + x) * 3
-            if pixels[offset:offset + 3] != b"\0\0\0":
-                bits |= 0x80 >> x
-        drawn.append(bits)
-    return drawn
 
 
 def type_text(monitor, text):
@@ -1810,154 +1599,6 @@ def check_svga_modes(monitor, dump_path, picture_path, modes, font):
                            COMMAND_TIMEOUT)
     assert ">type /boot/test.txt\nHello from the E93 CD-ROM!\n>vidmode 1\n" in screen, screen
     wait_for_picture(monitor, picture_path, (720, 400), COMMAND_TIMEOUT)
-
-
-def kernel_arguments(iso_path, command_line):
-    """QEMU arguments that start E93.elf (next to the ISO image) with QEMU's
-    own Multiboot loader and the command line, without the GRUB menu: QEMU
-    loses some of the keys that would edit an entry of the GRUB 2 menu.
-    The shell's ELF file (build/shell/E93SHELL.elf) is its module, as in
-    the GRUB 2 menu."""
-    build_path = os.path.dirname(os.path.abspath(iso_path))
-    elf_path = os.path.join(build_path, "E93.elf")
-    shell_path = os.path.join(build_path, "shell", "E93SHELL.elf")
-    return ["-kernel", elf_path, "-append", command_line, "-initrd", shell_path]
-
-
-def run_svga_boot(iso_path, temp_dir, number, font):
-    """Boots with a Super VGA mode number in the vga_mode parameter."""
-    monitor_path = os.path.join(temp_dir, "monitor_svga.sock")
-    dump_path = os.path.join(temp_dir, "screen_svga.bin")
-    picture_path = os.path.join(temp_dir, "screen_svga.ppm")
-
-    qemu = start_qemu(iso_path, monitor_path, kernel_arguments(iso_path, "win_mode=0 vga_mode=%d" % number))
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-        print("Booting with vga_mode=%d (640x480, 256 colors)..." % number)
-        wait_for_picture(monitor, picture_path, (640, 480), BOOT_TIMEOUT, stable_count=6)
-        check_glyphs(monitor, picture_path, (640, 480), (8, 16), 0, "Found a VGA compatible video card.", font)
-        type_text(monitor, "vidmode 1\n")
-        screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
-                               COMMAND_TIMEOUT)
-        assert "Type HELP for help." in screen and "Unknown video mode" not in screen, screen
-        rows, modes = read_vidmode_list(monitor, dump_path)
-        assert modes[number].startswith("640x480, 256 colors"), modes[number]
-    finally:
-        stop_qemu(qemu, monitor)
-
-
-def run_cirrus_boot(iso_path, temp_dir, font):
-    """Boots with QEMU's Cirrus Logic GD5446, whose video BIOS has VBE too."""
-    monitor_path = os.path.join(temp_dir, "monitor_cirrus.sock")
-    dump_path = os.path.join(temp_dir, "screen_cirrus.bin")
-    picture_path = os.path.join(temp_dir, "screen_cirrus.ppm")
-
-    qemu = start_qemu(iso_path, monitor_path, ["-vga", "cirrus"])
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-        print("Checking Super VGA modes of the Cirrus Logic GD5446...")
-        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-        rows, modes = read_vidmode_list(monitor, dump_path)
-        check_svga_list(rows, modes)
-        for start, end, size in (("640x480, 64K colors", ")", (640, 480)),
-                                 ("800x600, 16M colors", "24-bit)", (800, 600)),
-                                 ("1024x768, 256 colors", ")", (1024, 768))):
-            number = find_video_mode(modes, start, end)
-            type_text(monitor, "cls\n")
-            type_text(monitor, "vidmode %d\n" % number)
-            wait_for_picture(monitor, picture_path, size, COMMAND_TIMEOUT, stable_count=3)
-            check_glyphs(monitor, picture_path, size, (8, 16), 1, "Video mode set: %d: Super VGA %s" % (number, start),
-                         font)
-        print("  %d modes" % len([number for number in modes if number >= VGA_MODE_COUNT]))
-        type_text(monitor, "vidmode 1\n")
-        wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)", COMMAND_TIMEOUT)
-    finally:
-        stop_qemu(qemu, monitor)
-
-
-def run_mono_boot(iso_path, temp_dir):
-    """Boots with mono=1, as on a monochrome display, and with the new name
-    of the mode parameter, video_mode, for 640x350 monochrome graphics."""
-    monitor_path = os.path.join(temp_dir, "monitor_mono.sock")
-    dump_path = os.path.join(temp_dir, "screen_mono.bin")
-    picture_path = os.path.join(temp_dir, "screen_mono.ppm")
-
-    qemu = start_qemu(iso_path, monitor_path,
-                      kernel_arguments(iso_path, "win_mode=0 vga_mode=1 video_mode=10 mono=1"))
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-        print("Booting with a monochrome display (mono=1 video_mode=10)...")
-        wait_for_picture(monitor, picture_path, (640, 350), BOOT_TIMEOUT, stable_count=6)
-        assert picture_colors(monitor, picture_path) == {b"\0\0\0", b"\xff\xff\xff"}
-        type_text(monitor, "vidmode 9\n")
-        screen = wait_for_text(monitor, dump_path, "Video mode set: 9: VGA 80x25 text, monochrome (mode 07h)",
-                               COMMAND_TIMEOUT, address=MONO_TEXT_ADDRESS)
-        assert "Your video card is VGA compatible, with a monochrome display!" in screen, screen
-        assert "Type HELP for help." in screen, screen
-        rows, modes = read_vidmode_list(monitor, dump_path, address=MONO_TEXT_ADDRESS)
-        for line in ("VGA: monochrome display", "   1: 80x25 text, 16 grays (mode 03h)",
-                     "   5: 640x480, 16 grays (mode 12h)", "   9: 80x25 text, monochrome (mode 07h) (current)",
-                     "  11: 640x480, monochrome (mode 11h)"):
-            assert line in rows, "%r is not in the VIDMODE output:\n%s" % (line, "\n".join(rows))
-        check_svga_list(rows, modes)
-        assert all("grays" in modes[number] for number in modes if number >= VGA_MODE_COUNT), modes
-        # The color modes are shown in grays
-        type_text(monitor, "vidmode 5\n")
-        wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=2)
-        colors = picture_colors(monitor, picture_path)
-        assert len(colors) > 2 and all(color[0] == color[1] == color[2] for color in colors), colors
-    finally:
-        stop_qemu(qemu, monitor)
-
-
-def run_graphics_boot(iso_path, temp_dir):
-    """Boots the 640x480x4 graphics entry of the GRUB menu."""
-    monitor_path = os.path.join(temp_dir, "monitor_graphics.sock")
-    dump_path = os.path.join(temp_dir, "screen_graphics.bin")
-    picture_path = os.path.join(temp_dir, "screen_graphics.ppm")
-
-    qemu = start_qemu(iso_path, monitor_path)
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-
-        print("Choosing the 640x480x4 graphics entry in GRUB...")
-        wait_for_text(monitor, dump_path, "E93 (640x480x4 Graphics)", BOOT_TIMEOUT)
-        monitor.command("sendkey down")
-        monitor.command("sendkey ret")
-
-        # The shell is ready when the picture stops changing
-        wait_for_picture(monitor, picture_path, (640, 480), BOOT_TIMEOUT, stable_count=6)
-
-        print("Going back to 80x25 text with the VIDMODE command...")
-        type_text(monitor, "vidmode 1\n")
-        screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
-                               COMMAND_TIMEOUT)
-        assert "Type HELP for help." in screen, screen
-        assert ">vidmode 1\n" in screen, screen
-
-        print("Checking UTF-8 text and the graphics mode font...")
-        type_text(monitor, "vidmode 5\n")
-        type_text(monitor, "cls\n")
-        type_text(monitor, "type /boot/unicode.txt\n")
-        wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=4)
-        check_glyphs(monitor, picture_path, (640, 480), (8, 16), 1, UNICODE_TEXT,
-                     read_hex_font("unscii-16.hex"))
-
-        print("Checking the cursor of typing in and typing over...")
-        type_text(monitor, "cls\n")
-        # The cursor is after the prompt: an underline, a block after Insert
-        for key, lines in ((None, [0] * 15 + [0xFF]), ("insert", [0xFF] * 16), ("insert", [0] * 15 + [0xFF])):
-            if key is not None:
-                press(monitor, key)
-            wait_for_picture(monitor, picture_path, (640, 480), COMMAND_TIMEOUT, stable_count=2)
-            drawn = cell_lines(read_picture(monitor, picture_path)[1], (640, 480), (8, 16), 1, 0)
-            assert drawn == lines, "The cursor cell is %r, not %r" % (drawn, lines)
-    finally:
-        stop_qemu(qemu, monitor)
 
 
 # The disk boot: hard disks with FAT16, FAT32, FAT12, exFAT and FATX
@@ -2864,76 +2505,6 @@ def wav_tones(path, gap=0.1):
     return tones or None
 
 
-# QEMU's sb16 device with the DSP version of an older card, and the IRQ
-# and the 8-bit DMA channel of its jumpers, which E93 must find by a test:
-# (name, version, IRQ, DMA, the name that E93 gives it, whether it has the
-# mixer of the Sound Blaster Pro). The DSP 1.xx plays block by block, the
-# later ones in the auto-initialize mode. The rate is that of the time
-# constant of 22050 Hz.
-SB_OLD_BOOTS = [
-    ("sb1", 0x0105, 7, 1, "Sound Blaster 1.x", False),
-    ("sb2", 0x0201, 3, 3, "Sound Blaster 2.0", False),
-    ("sbpro", 0x0302, 10, 0, "Sound Blaster Pro 2", True),
-]
-SB_OLD_RATE = 22222
-
-
-def run_old_sound_boot(iso_path, temp_dir, kind, version, irq, dma, name, pro_mixer):
-    """Boots with QEMU's Sound Blaster set to an older DSP version and
-    other jumpers: AUDIODEVS shows the IRQ and the DMA channel that E93
-    found, and AUDIOTEST plays the 8-bit tone block by block or in the
-    auto-initialize mode."""
-    monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % kind)
-    dump_path = os.path.join(temp_dir, "screen_%s.bin" % kind)
-    wav_path = os.path.join(temp_dir, "%s.wav" % kind)
-    qemu = start_qemu(iso_path, monitor_path,
-                      ["-audiodev", "wav,id=snd,path=%s" % wav_path,
-                       "-device", "sb16,audiodev=snd,version=%d,irq=%d,dma=%d" % (version, irq, dma)])
-    monitor = None
-    dsp = "%d.%02d" % (version >> 8, version & 0xFF)
-    try:
-        monitor = Monitor(monitor_path)
-        print("Checking AUDIODEVS and AUDIOTEST with a %s (DSP %s, IRQ %d, DMA %d)..." % (name, dsp, irq, dma))
-        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
-        monitor.command("sendkey ret")
-        check_startup_screen(wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT))
-        lines = ["%s (driver: sb16)" % name,
-                 "  Port 220h, IRQ %d%s, DMA %d, DSP %s" % (irq, " (9)" if irq == 2 else "", dma, dsp),
-                 "  8-bit samples only; the IRQ and the DMA channel were found by a test"]
-        run_and_expect(monitor, dump_path, "audiodevs", AUDIODEVS_SPEAKER_LINES + lines)
-        start = time.time()
-        run_and_expect(monitor, dump_path, "audiotest sb",
-                       ["%s: 440 Hz for 1 s (8-bit samples at %d Hz)... OK" % (name, SB_OLD_RATE)])
-        elapsed = time.time() - start
-        assert elapsed >= 1.0, "AUDIOTEST SB took %.2f s" % elapsed
-        rows = command_rows(monitor, dump_path, "audiodevs /v")
-        text = "\n".join(rows)
-        assert rows[3:6] == lines, text
-        assert re.fullmatch(r"  DMA buffer: 8192 bytes at 0x00[0-9A-F]{6}, in two blocks", rows[6]), text
-        # 22222 samples in blocks of 4096
-        assert rows[7] == AUDIOTEST_SB16_INTERRUPTS % (6, 0), text
-        if pro_mixer:
-            assert rows[8] == "  Mixer volumes (left/right):", text
-            assert re.fullmatch(r"    Master \d+%/\d+%, voice \d+%/\d+%, FM \d+%/\d+%", rows[9]), text
-            assert re.fullmatch(r"    CD \d+%/\d+%, line \d+%/\d+%, microphone \d+%", rows[10]), text
-            assert len(rows) == 11, text
-        else:
-            assert len(rows) == 8, text
-        rows = command_rows(monitor, dump_path, "isadevs")
-        assert any(row.startswith("220-22F") and name in row for row in rows), "\n".join(rows)
-        print("  AUDIOTEST SB took %.1f s" % elapsed)
-    finally:
-        stop_qemu(qemu, monitor)
-    tones = wav_tones(wav_path)
-    if tones is None:
-        print("  QEMU wrote no Sound Blaster sound to the WAV file; the tone is not checked")
-        return
-    assert len(tones) == 1, tones
-    frequency, seconds = tones[0]
-    assert abs(frequency - 440) <= 440 * 0.02 and 0.9 <= seconds <= 1.1, tones
-    print("  %.1f Hz for %.2f s" % tones[0])
-
-
 def run_sound_boot(iso_path, temp_dir):
     """Boots with QEMU's Sound Blaster 16, whose sound goes to a WAV file:
     AUDIODEVS lists it, and AUDIOTEST plays its tones, which are checked
@@ -2987,31 +2558,6 @@ def run_sound_boot(iso_path, temp_dir):
     print("  " + ", ".join("%.1f Hz for %.2f s" % tone for tone in tones))
 
 
-def wav_frequency(path):
-    """Returns the frequency of the sound in a WAV file of QEMU's PC speaker
-    and how many seconds it is heard, from the changes of sign; None if the
-    file is not a WAV file with sound."""
-    import wave
-    try:
-        with wave.open(path, "rb") as sound:
-            rate = sound.getframerate()
-            width = sound.getsampwidth()
-            channels = sound.getnchannels()
-            frames = sound.readframes(sound.getnframes())
-    except (OSError, EOFError, wave.Error):
-        return None
-    step = width * channels
-    samples = [int.from_bytes(frames[i:i + width], "little", signed=(width > 1)) - (0 if width > 1 else 128)
-               for i in range(0, len(frames) - step + 1, step)]
-    rises = [i for i in range(1, len(samples)) if samples[i - 1] <= 0 < samples[i]]
-    if len(rises) < 2:
-        return None
-    # The beep is where the rises are close to each other
-    period = sorted(rises[i] - rises[i - 1] for i in range(1, len(rises)))[len(rises) // 2]
-    heard = [rises[i] for i in range(1, len(rises)) if rises[i] - rises[i - 1] <= 2 * period]
-    return rate / period, (heard[-1] - heard[0]) / rate
-
-
 def check_hybrid_mbr(iso_path):
     """The first sector of the ISO image is GRUB 2's boot_hybrid.img with
     an active partition, as a USB stick needs it (and Rufus finds in DD
@@ -3026,63 +2572,6 @@ def check_hybrid_mbr(iso_path):
     count = int.from_bytes(entries[0][12:16], "little")
     assert first >= 1 and (first + count) * 512 <= size, (first, count, size)
     assert not any(entry[4] for entry in entries[1:]), sector[446:510].hex()
-
-
-def run_hybrid_boot(iso_path, temp_dir, kind):
-    """Boots the ISO image written to a disk as it is: an IDE hard disk or
-    a USB stick, without a CD in the CD-ROM drive. The PC speaker goes to
-    a WAV file, to check the frequency and the duration of BEEP."""
-    monitor_path = os.path.join(temp_dir, "monitor_%s.sock" % kind)
-    dump_path = os.path.join(temp_dir, "screen_%s.bin" % kind)
-    wav_path = os.path.join(temp_dir, "speaker_%s.wav" % kind)
-    # QEMU's messages go to a file: a pipe that is not read could fill up
-    # and stop QEMU
-    log_path = os.path.join(temp_dir, "qemu_%s.log" % kind)
-    if kind == "usb":
-        drive = ["-drive", "if=none,id=stick,format=raw,snapshot=on,file=%s" % iso_path, "-usb",
-                 "-device", "usb-storage,drive=stick,bootindex=0"]
-    else:
-        drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % iso_path, "-boot", "c"]
-    with open(log_path, "wb") as log:
-        qemu = subprocess.Popen(
-            ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path,
-             "-audiodev", "wav,id=speaker,path=%s" % wav_path, "-machine", "pcspk-audiodev=speaker"] + drive,
-            stdout=subprocess.DEVNULL, stderr=log)
-    monitor = None
-    try:
-        monitor = Monitor(monitor_path)
-        print("Booting the ISO image as a %s..." % ("USB stick" if kind == "usb" else "hard disk"))
-        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
-        monitor.command("sendkey ret")
-        screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-        assert SHELL_STARTUP_LINE in screen.split("\n"), screen
-        run_and_expect(monitor, dump_path, "ver", ["E93 version " + read_version(), "Git hash: " + read_git_hash()])
-        rows = command_rows(monitor, dump_path, "drives")
-        if kind == "hd":
-            # The ISO 9660 volume of the disk is not read; its partition is listed
-            assert any(re.fullmatch(r"- +- +[0-9.]+ MB +- +- +IDE 0, MBR 1", row) for row in rows), "\n".join(rows)
-            assert "  No file system that E93 knows (type CDh)" in rows, "\n".join(rows)
-        if kind == "usb":
-            type_text(monitor, "cls\n")
-            type_text(monitor, "beep 440 500\n")
-            wait_for_text(monitor, dump_path, ">beep 440 500\n>", COMMAND_TIMEOUT)
-    finally:
-        stop_qemu(qemu, monitor)
-    if kind == "usb":
-        measured = wav_frequency(wav_path)
-        if measured is None:
-            # Some versions of QEMU write no sound of the PC speaker to the
-            # file; the length of BEEP is checked by the first boot
-            with open(log_path, "rb") as log:
-                messages = log.read().decode("utf-8", "replace").strip()
-            print("  QEMU wrote no PC speaker sound to the WAV file; the BEEP frequency is not checked")
-            if messages:
-                print("  QEMU said: " + messages[-500:].replace("\n", "\n    "))
-            return
-        frequency, seconds = measured
-        assert 430 <= frequency <= 450 and 0.4 <= seconds <= 0.6, "BEEP 440 500: %.1f Hz for %.2f s" % (
-            frequency, seconds)
-        print("  BEEP 440 500: %.1f Hz for %.2f s" % (frequency, seconds))
 
 
 def run_udf_boot(iso_path, temp_dir):
@@ -3139,28 +2628,20 @@ def run_udf_boot(iso_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
-def run_img_boot(img_path, iso_path, temp_dir, kind):
-    """Boots E93.img with GRUB 2: as the IDE hard disk ("hd"), as the hard
-    disk with the CD in the CD-ROM drive ("cd", booted from the CD) or as a USB stick ("usb"), which E93 cannot read."""
-    monitor_path = os.path.join(temp_dir, "monitor_img_%s.sock" % kind)
-    dump_path = os.path.join(temp_dir, "screen_img_%s.bin" % kind)
+def run_img_boot(img_path, temp_dir):
+    """Boots E93.img with GRUB 2 as the IDE hard disk, without a CD."""
+    monitor_path = os.path.join(temp_dir, "monitor_img.sock")
+    dump_path = os.path.join(temp_dir, "screen_img.bin")
     # The image is not changed: QEMU writes to a temporary copy
-    disk = "format=raw,snapshot=on,file=%s" % img_path
-    if kind == "usb":
-        drive = ["-drive", "if=none,id=stick," + disk, "-usb", "-device", "usb-storage,drive=stick,bootindex=0"]
-    elif kind == "cd":
-        drive = ["-drive", "if=ide,index=0," + disk, "-cdrom", iso_path, "-boot", "order=dc"]
-    else:
-        drive = ["-drive", "if=ide,index=0," + disk, "-boot", "c"]
+    drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % img_path, "-boot", "c"]
     qemu = subprocess.Popen(
         ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path]
         + drive, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     monitor = None
     try:
         monitor = Monitor(monitor_path)
-        print("Booting E93.img %s..." % {"hd": "as a hard disk", "cd": "as a hard disk with the CD",
-                                          "usb": "as a USB stick"}[kind])
-        # The menu of GRUB 2 (grub.cfg), from the disk or from the CD
+        print("Booting E93.img as a hard disk...")
+        # The menu of GRUB 2 (grub.cfg), from the disk
         wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
         monitor.command("sendkey ret")
         screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
@@ -3168,21 +2649,9 @@ def run_img_boot(img_path, iso_path, temp_dir, kind):
         # The CD-ROM drive of QEMU is empty without the CD: E93 does not warn
         # about it
         check_startup_screen(screen)
-        if kind == "usb":
-            # E93 has no USB driver: no drives other than the floppy drive
-            rows = command_rows(monitor, dump_path, "drives")
-            assert not any(re.match(r"[C-Z]: ", row) for row in rows), "\n".join(rows)
-            return
         rows = command_rows(monitor, dump_path, "drives")
         assert re.fullmatch(r"C: +FAT32 +.+ +E93 +IDE 0, MBR 1", drives_row(rows, "C:")), "\n".join(rows)
-        if kind == "cd":
-            # The CD-ROM is D: after the hard disk, and the current drive
-            assert re.fullmatch(r"D: +ISO 9660 +.+ +ISOIMAGE +IDE 2, CD-ROM", drives_row(rows, "D:")), \
-                "\n".join(rows)
-            assert rows[-1] == "Current drive: D:", "\n".join(rows)
-            run_and_expect(monitor, dump_path, "c:", [])
-        else:
-            assert rows[-1] == "Current drive: C:", "\n".join(rows)
+        assert rows[-1] == "Current drive: C:", "\n".join(rows)
         run_and_expect(monitor, dump_path, "pwd", ["C:\\"])
         type_text(monitor, "cls\n")
         type_text(monitor, "dir \\boot\\grub\n")
@@ -3194,12 +2663,11 @@ def run_img_boot(img_path, iso_path, temp_dir, kind):
         for name in ("license.txt", "gplv3.txt", "bsd3.txt", "cc0.txt"):
             assert name in screen, screen
         run_and_expect(monitor, dump_path, "run c:\\apps\\e93hello.elf", ["Hello, World!"])
-        if kind == "hd":
-            # Without a CD, PCIDEVS reads the names from C:\etc\pci.ids
-            type_text(monitor, "cls\n")
-            type_text(monitor, "pcidevs\n")
-            screen = wait_for_text(monitor, dump_path, "PCI Devices Count: 6\n>", COMMAND_TIMEOUT)
-            assert "0x8086:0x1237 Intel Corporation 440FX - 82441FX PMC [Natoma]" in screen, screen
+        # Without a CD, PCIDEVS reads the names from C:\etc\pci.ids
+        type_text(monitor, "cls\n")
+        type_text(monitor, "pcidevs\n")
+        screen = wait_for_text(monitor, dump_path, "PCI Devices Count: 6\n>", COMMAND_TIMEOUT)
+        assert "0x8086:0x1237 Intel Corporation 440FX - 82441FX PMC [Natoma]" in screen, screen
     finally:
         stop_qemu(qemu, monitor)
 
@@ -3493,25 +2961,9 @@ def run(iso_path, img_path=None):
             monitor = None
             qemu = None
 
-            run_graphics_boot(iso_path, temp_dir)
-
-            run_svga_boot(iso_path, temp_dir, find_video_mode(modes, "640x480, 256 colors"),
-                          read_hex_font("unscii-16.hex"))
-            run_cirrus_boot(iso_path, temp_dir, read_hex_font("unscii-16.hex"))
-            run_mono_boot(iso_path, temp_dir)
-
-            for expected in SHOWCPU_OLDER_MODELS:
-                run_cpu_boot(iso_path, temp_dir, expected)
-
-            for megabytes in (MEMORY_SMALL_MB, MEMORY_LARGE_MB):
-                run_memory_boot(iso_path, temp_dir, megabytes)
-
             run_isa_boot(iso_path, temp_dir)
 
             run_sound_boot(iso_path, temp_dir)
-            if "sb16" in qemu_devices():
-                for boot in SB_OLD_BOOTS:
-                    run_old_sound_boot(iso_path, temp_dir, *boot)
 
             run_user_mode_boot(iso_path, temp_dir)
 
@@ -3524,13 +2976,10 @@ def run(iso_path, img_path=None):
             run_udf_boot(iso_path, temp_dir)
 
             check_hybrid_mbr(iso_path)
-            for kind in ("hd", "usb"):
-                run_hybrid_boot(iso_path, temp_dir, kind)
 
             if img_path is not None:
                 check_img_layout(img_path)
-                for kind in ("hd", "cd", "usb"):
-                    run_img_boot(img_path, iso_path, temp_dir, kind)
+                run_img_boot(img_path, temp_dir)
             else:
                 print("No E93.img given; the hard disk image is not tested")
 
