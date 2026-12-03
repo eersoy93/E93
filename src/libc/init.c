@@ -7,11 +7,11 @@
 #include "init.h"
 
 #include "../cpu/cpu.h"
+#include "../cpu/halt.h"
 #include "../cpu/isr.h"
 #include "../cpu/usermode.h"
 #include "../drivers/ide.h"
 #include "../drivers/sb16.h"
-#include "ending.h"
 #include "file_libc.h"
 #include "io.h"
 #include "video.h"
@@ -33,7 +33,8 @@ void init(void)
     else
     {
         println("E93 requires a VGA compatible video card!", ERROR_COLOR);
-        end();
+        println("Halting the CPU...", ERROR_COLOR);
+        halt();
     }
 
     isr_install();

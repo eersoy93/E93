@@ -4,7 +4,9 @@ The sources that E93 was written with.
 
 - [86Box Source Code (GitHub)](https://github.com/86Box/86Box): facts only (no code), for testing in 86Box 6.0: the POS registers of the INMOS XGA (ISA) at ports 96h and 100h-107h (`src/video/vid_xga.c`), the DSP versions of the Sound Blaster cards and the commands that each version has (`src/sound/snd_sb.c`, `src/sound/snd_sb_dsp.c`), and the logical device IDs of the Creative Plug and Play cards (from the card ROMs that 86Box uses)
 - [Accelerated Graphics Port (Wikipedia)](https://en.wikipedia.org/wiki/Accelerated_Graphics_Port)
+- [ACPI Specification 6.5](https://uefi.org/specs/ACPI/6.5/): the RSDP, RSDT, XSDT and FADT, the PM1 control registers and SLP_TYP/SLP_EN, the reset register and the AML encoding of the \_S5 package (SHUTDOWN and REBOOT)
 - [ACPI Specification, System Address Map Interfaces](https://uefi.org/specs/ACPI/6.5/15_System_Address_Map_Interfaces.html)
+- Advanced Power Management (APM) BIOS Interface Specification, Revision 1.2 (Intel and Microsoft): INT 15h AX=5300h-530Eh
 - [ATA/ATAPI Command Set - 3 (ACS-3), T13/2161-D (INCITS 522-2014)](https://www.t13.org/)
 - [ATA/ATAPI-6 Standard, T13/1410D (INCITS 361-2002)](https://www.t13.org/)
 - [BIOS Enhanced Disk Drive Specification, Version 3.0, T13/1572D](https://www.t13.org/)
@@ -69,7 +71,9 @@ The sources that E93 was written with.
 - [OSDev Wiki PCI Page](https://wiki.osdev.org/PCI)
 - [OSDev Wiki PS/2 Keyboard Page](https://wiki.osdev.org/PS/2_Keyboard)
 - [OSDev Wiki Programmable Interval Timer Page](https://wiki.osdev.org/Programmable_Interval_Timer)
+- [OSDev Wiki Reboot Page](https://wiki.osdev.org/Reboot): the idea of restarting through the keyboard controller and a triple fault
 - [OSDev Wiki Serial Ports Page](https://wiki.osdev.org/Serial_Ports)
+- [OSDev Wiki Shutdown Page](https://wiki.osdev.org/Shutdown) and [ACPI Page](https://wiki.osdev.org/ACPI): the idea of finding the \_S5_ package by its bytes in the DSDT instead of running AML
 - [OSDev Wiki Sound Blaster 16 Page](https://wiki.osdev.org/Sound_Blaster_16)
 - [OSDev Wiki Text Mode Cursor Page](https://wiki.osdev.org/Text_Mode_Cursor)
 - [OSDev Wiki VGA Hardware Page](https://wiki.osdev.org/VGA_Hardware)

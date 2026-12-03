@@ -48,7 +48,6 @@ HELP_LINES = [
     "DELETE: Deletes files (same as DEL).",
     "DIR: Lists a directory.",
     "DRIVES: Lists the drives, their file systems and free space.",
-    "END: Halts the CPU.",
     "HELP: Lists the commands or shows how a command is used.",
     "IDEDEVS: Lists IDE devices.",
     "ISADEVS: Lists ISA devices and their ports.",
@@ -62,9 +61,11 @@ HELP_LINES = [
     "PCIDEVS: Lists PCI devices.",
     "PWD: Prints the current directory.",
     "RD: Removes an empty directory (short for RMDIR).",
+    "REBOOT: Restarts the computer (same as SHUTDOWN /R).",
     "RMDIR: Removes an empty directory.",
     "RUN: Runs an application in user mode.",
     "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
+    "SHUTDOWN: Turns off or restarts the computer.",
     "TYPE: Prints a text file.",
     "VER: Shows the version of E93.",
     "VIDMODE: Lists or sets the video modes.",
@@ -1369,11 +1370,13 @@ def type_text(monitor, text):
         time.sleep(0.05)
 
 
-def start_qemu(iso_path, monitor_path, extra_arguments=()):
+def start_qemu(iso_path, monitor_path, extra_arguments=(), reboot=False):
+    """Starts QEMU; a restart of the machine ends QEMU unless reboot is
+    TRUE."""
     return subprocess.Popen(
         ["qemu-system-i386", "-cdrom", iso_path, "-boot", "d",
-         "-display", "none", "-no-reboot",
-         "-monitor", "unix:%s,server,nowait" % monitor_path] + list(extra_arguments),
+         "-display", "none"] + ([] if reboot else ["-no-reboot"]) +
+        ["-monitor", "unix:%s,server,nowait" % monitor_path] + list(extra_arguments),
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
@@ -1389,6 +1392,64 @@ def stop_qemu(qemu, monitor):
     except subprocess.TimeoutExpired:
         qemu.kill()
         qemu.wait()
+
+
+def wait_for_restart(monitor, dump_path, command):
+    """Types the command, which restarts the machine, and waits for the
+    shell of the new boot. The screen that CLS cleared has no "Type HELP"
+    until then; the restart is too quick to see its message."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    wait_for_screen(monitor, dump_path,
+                    lambda rows: "Type HELP for help." in "\n".join(rows) and command not in "\n".join(rows),
+                    "the shell after %s" % command, BOOT_TIMEOUT)
+
+
+def run_power_boot(iso_path, temp_dir):
+    """Checks REBOOT, SHUTDOWN /R and SHUTDOWN, which turns the machine off
+    through ACPI and ends QEMU."""
+    monitor_path = os.path.join(temp_dir, "monitor_power.sock")
+    dump_path = os.path.join(temp_dir, "screen_power.bin")
+
+    qemu = start_qemu(iso_path, monitor_path, reboot=True)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+
+        print("Checking HELP SHUTDOWN and the wrong arguments...")
+        type_text(monitor, "cls\n")
+        type_text(monitor, "help shutdown\n")
+        wait_for_text(monitor, dump_path,
+                      ">help shutdown\n"
+                      "SHUTDOWN: Turns off or restarts the computer.\n"
+                      "Usage: SHUTDOWN [/R]\n"
+                      "  /R: Restarts the computer. Without it, SHUTDOWN turns it off through ACPI\n"
+                      "  or APM, or says when it is safe to turn it off.\n"
+                      ">", COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shutdown /x\n")
+        wait_for_text(monitor, dump_path,
+                      ">shutdown /x\nUnknown argument: /x\nType HELP SHUTDOWN for its usage.\n>", COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "reboot now\n")
+        wait_for_text(monitor, dump_path, ">reboot now\nREBOOT does not take arguments.\n>", COMMAND_TIMEOUT)
+
+        print("Checking the REBOOT command...")
+        wait_for_restart(monitor, dump_path, "reboot")
+        print("Checking the SHUTDOWN /R command...")
+        wait_for_restart(monitor, dump_path, "shutdown /r")
+
+        print("Checking the SHUTDOWN command...")
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shutdown\n")
+        try:
+            qemu.wait(timeout=BOOT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("QEMU was not turned off by SHUTDOWN:\n" + read_screen(monitor, dump_path))
+        assert qemu.returncode == 0, "QEMU ended with %d after SHUTDOWN" % qemu.returncode
+    finally:
+        stop_qemu(qemu, monitor)
 
 
 # What VIDMODE lists for the VGA, in its order. Modes 0-8 keep the numbers
@@ -3310,6 +3371,8 @@ def run(iso_path, img_path=None):
                     run_old_sound_boot(iso_path, temp_dir, *boot)
 
             run_user_mode_boot(iso_path, temp_dir)
+
+            run_power_boot(iso_path, temp_dir)
 
             run_disk_boot(iso_path, temp_dir)
 

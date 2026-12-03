@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "../src/cpu/cpu_decode.h"
+#include "../src/drivers/acpi_decode.h"
 #include "../src/drivers/ata_identify.h"
 #include "../src/drivers/block.h"
 #include "../src/drivers/floppy_decode.h"
@@ -4533,6 +4534,186 @@ static void test_app_elf(void)
     CHECK(app_elf_read(file, sizeof(file), 0x400, 65536, 4096, &image) == APP_ELF_TOO_LARGE);
 }
 
+// Makes the checksum byte at offset right for size bytes
+static void acpi_fix_checksum(uint8_t * data, uint32_t size, uint32_t offset)
+{
+    uint8_t sum = 0;
+
+    data[offset] = 0;
+    for (uint32_t i = 0; i < size; i++)
+    {
+        sum = (uint8_t) (sum + data[i]);
+    }
+    data[offset] = (uint8_t) (0x100 - sum);
+}
+
+static void acpi_put32(uint8_t * bytes, uint32_t value)
+{
+    for (int i = 0; i < 4; i++)
+    {
+        bytes[i] = (uint8_t) (value >> (8 * i));
+    }
+}
+
+// A table header with the signature and the length, checksum not yet made
+static void acpi_header(uint8_t * table, const char * signature, uint32_t length)
+{
+    for (uint32_t i = 0; i < length; i++)
+    {
+        table[i] = 0;
+    }
+    for (int i = 0; i < 4; i++)
+    {
+        table[i] = (uint8_t) signature[i];
+    }
+    acpi_put32(table + 4, length);
+}
+
+static void test_acpi_rsdp(void)
+{
+    uint8_t memory[256] = {0};
+    struct acpi_rsdp rsdp;
+
+    CHECK(acpi_find_rsdp(memory, sizeof(memory), &rsdp) == ACPI_NOT_FOUND);
+
+    // An ACPI 1.0 RSDP at offset 48
+    uint8_t * candidate = memory + 48;
+    for (int i = 0; i < 8; i++)
+    {
+        candidate[i] = (uint8_t) "RSD PTR "[i];
+    }
+    acpi_put32(candidate + 16, 0x07FE1234);
+    acpi_fix_checksum(candidate, ACPI_RSDP_SIZE, 8);
+    CHECK(acpi_find_rsdp(memory, sizeof(memory), &rsdp) == 48);
+    CHECK(rsdp.revision == 0 && rsdp.rsdt == 0x07FE1234 && rsdp.xsdt == 0);
+
+    // Not on a 16-byte boundary, or with a wrong checksum: not found
+    CHECK(acpi_find_rsdp(memory + 8, sizeof(memory) - 8, &rsdp) == ACPI_NOT_FOUND);
+    candidate[8]++;
+    CHECK(acpi_find_rsdp(memory, sizeof(memory), &rsdp) == ACPI_NOT_FOUND);
+
+    // ACPI 2.0: the XSDT, when the extended checksum is right too
+    candidate[15] = 2;
+    acpi_put32(candidate + 20, ACPI_RSDP_SIZE_2);
+    acpi_put32(candidate + 24, 0x07FE2000);
+    acpi_put32(candidate + 28, 0);
+    acpi_fix_checksum(candidate, ACPI_RSDP_SIZE, 8);
+    acpi_fix_checksum(candidate, ACPI_RSDP_SIZE_2, 32);
+    CHECK(acpi_find_rsdp(memory, sizeof(memory), &rsdp) == 48);
+    CHECK(rsdp.revision == 2 && rsdp.rsdt == 0x07FE1234 && rsdp.xsdt == 0x07FE2000);
+    candidate[32]++;
+    CHECK(acpi_find_rsdp(memory, sizeof(memory), &rsdp) == 48);
+    CHECK(rsdp.xsdt == 0);
+}
+
+static void test_acpi_tables(void)
+{
+    uint8_t rsdt[ACPI_HEADER_SIZE + 8];
+    uint8_t xsdt[ACPI_HEADER_SIZE + 16];
+
+    acpi_header(rsdt, "RSDT", sizeof(rsdt));
+    acpi_put32(rsdt + ACPI_HEADER_SIZE, 0x1000);
+    acpi_put32(rsdt + ACPI_HEADER_SIZE + 4, 0x2000);
+    acpi_fix_checksum(rsdt, sizeof(rsdt), 9);
+    CHECK(acpi_table_ok(rsdt, sizeof(rsdt), "RSDT"));
+    CHECK(!acpi_table_ok(rsdt, sizeof(rsdt), "XSDT"));
+    CHECK(!acpi_table_ok(rsdt, sizeof(rsdt) - 1, "RSDT"));
+    CHECK(acpi_sdt_count(rsdt, 4) == 2);
+    CHECK(acpi_sdt_entry(rsdt, 4, 1) == 0x2000);
+    rsdt[20]++;
+    CHECK(!acpi_table_ok(rsdt, sizeof(rsdt), "RSDT"));
+
+    acpi_header(xsdt, "XSDT", sizeof(xsdt));
+    acpi_put32(xsdt + ACPI_HEADER_SIZE + 8, 0x3000);
+    acpi_put32(xsdt + ACPI_HEADER_SIZE + 12, 0x1);
+    acpi_fix_checksum(xsdt, sizeof(xsdt), 9);
+    CHECK(acpi_table_ok(xsdt, sizeof(xsdt), "XSDT"));
+    CHECK(acpi_sdt_count(xsdt, 8) == 2);
+    CHECK(acpi_sdt_entry(xsdt, 8, 1) == 0x100003000ULL);
+
+    // A length shorter than the header
+    acpi_put32(xsdt + 4, 20);
+    CHECK(!acpi_table_ok(xsdt, sizeof(xsdt), "XSDT"));
+}
+
+static void test_acpi_fadt(void)
+{
+    uint8_t table[244];
+    struct acpi_fadt fadt;
+
+    // An ACPI 1.0 FADT (116 bytes): no reset register
+    acpi_header(table, "FACP", 116);
+    acpi_put32(table + 40, 0x07FE0040);
+    acpi_put32(table + 48, 0xB2);
+    table[52] = 0xF1;
+    acpi_put32(table + 64, 0x604);
+    acpi_put32(table + 68, 0);
+    acpi_put32(table + 112, 1u << 10);
+    acpi_read_fadt(table, &fadt);
+    CHECK(fadt.dsdt == 0x07FE0040 && fadt.smi_command == 0xB2 && fadt.acpi_enable == 0xF1);
+    CHECK(fadt.pm1a_control == 0x604 && fadt.pm1b_control == 0);
+    CHECK(!fadt.reset_supported);
+
+    // A later FADT with the reset register in I/O space, and X_DSDT
+    acpi_put32(table + 4, sizeof(table));
+    table[116] = ACPI_SPACE_IO;
+    table[117] = 8;
+    acpi_put32(table + 120, 0xCF9);
+    table[128] = 0x06;
+    acpi_read_fadt(table, &fadt);
+    CHECK(fadt.reset_supported && fadt.reset_space == ACPI_SPACE_IO);
+    CHECK(fadt.reset_address == 0xCF9 && fadt.reset_value == 0x06);
+    acpi_put32(table + 40, 0);
+    acpi_put32(table + 140, 0x07FE5000);
+    acpi_read_fadt(table, &fadt);
+    CHECK(fadt.dsdt == 0x07FE5000);
+
+    // Without the flag, or in another address space, there is no reset
+    acpi_put32(table + 112, 0);
+    acpi_read_fadt(table, &fadt);
+    CHECK(!fadt.reset_supported);
+    acpi_put32(table + 112, 1u << 10);
+    table[116] = 2;
+    acpi_read_fadt(table, &fadt);
+    CHECK(!fadt.reset_supported);
+}
+
+static void test_acpi_s5(void)
+{
+    uint8_t type_a = 0xEE;
+    uint8_t type_b = 0xEE;
+
+    // Name (_S5_, Package (4) {Zero, Zero, Zero, Zero}), as QEMU has it
+    const uint8_t qemu[] = {0x10, 0x08, 0x08, '_', 'S', '5', '_', 0x12, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00};
+    CHECK(acpi_find_s5(qemu, sizeof(qemu), &type_a, &type_b));
+    CHECK(type_a == 0 && type_b == 0);
+
+    // Name (\_S5_, Package (2) {0x07, One}), after a use of the name
+    const uint8_t root[] = {0xA0, '_', 'S', '5', '_', 0x08, '\\', '_', 'S', '5', '_', 0x12, 0x07, 0x02,
+                            0x0A, 0x07, 0x01};
+    CHECK(acpi_find_s5(root, sizeof(root), &type_a, &type_b));
+    CHECK(type_a == 7 && type_b == 1);
+
+    // A package length of two bytes and word values
+    const uint8_t longer[] = {0x08, '_', 'S', '5', '_', 0x12, 0x40, 0x00, 0x02, 0x0B, 0x05, 0x00, 0x0A, 0x05};
+    CHECK(acpi_find_s5(longer, sizeof(longer), &type_a, &type_b));
+    CHECK(type_a == 5 && type_b == 5);
+
+    // One element: SLP_TYPb is the same
+    const uint8_t one[] = {0x08, '_', 'S', '5', '_', 0x12, 0x03, 0x01, 0x0A, 0x03};
+    CHECK(acpi_find_s5(one, sizeof(one), &type_a, &type_b));
+    CHECK(type_a == 3 && type_b == 3);
+
+    // No package, not there, or cut off
+    const uint8_t no_package[] = {0x08, '_', 'S', '5', '_', 0x0A, 0x05};
+    CHECK(!acpi_find_s5(no_package, sizeof(no_package), &type_a, &type_b));
+    const uint8_t s4[] = {0x08, '_', 'S', '4', '_', 0x12, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00};
+    CHECK(!acpi_find_s5(s4, sizeof(s4), &type_a, &type_b));
+    CHECK(!acpi_find_s5(qemu, 9, &type_a, &type_b));
+    const uint8_t cut[] = {0x08, '_', 'S', '5', '_', 0x12, 0x06, 0x02, 0x0A};
+    CHECK(!acpi_find_s5(cut, sizeof(cut), &type_a, &type_b));
+}
+
 int main(void)
 {
     test_app_elf();
@@ -4614,6 +4795,10 @@ int main(void)
     test_vbe_insert_mode();
     test_ibm8514_decode();
     test_xga_decode();
+    test_acpi_rsdp();
+    test_acpi_tables();
+    test_acpi_fadt();
+    test_acpi_s5();
 
     printf("%d checks, %d failures\n", checks, failures);
 

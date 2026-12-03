@@ -99,6 +99,14 @@ image (`E93.img`).
   switch to real mode and use conventional memory 0x600-0x1FFF; nothing
   else may use it, and the Multiboot information must be read before the
   first BIOS call (`display_init()`).
+- SHUTDOWN and REBOOT are in `src/libc/ending.c`. `src/drivers/power.c`
+  turns the computer off through ACPI (the S5 sleep type from the `\_S5_`
+  package of the DSDT, written to the PM1 control registers), then the APM
+  BIOS (INT 15h through `realmode.c`), and otherwise halts and says that
+  the computer can be turned off; it restarts through the ACPI reset
+  register, the keyboard controller and at last a triple fault. Its pure
+  part (the RSDP, the RSDT/XSDT, the FADT and the AML of `\_S5_`) is
+  `acpi_decode.c`.
 - DEL/DELETE, COPY, MOVE and NEWFILE are in `src/libc/file_ops_libc.c`;
   wildcard matching is `fs_name_matches()` in `src/fs/fs_name.c`.
 - `src/drivers/sb16.c` is the Sound Blaster driver (all the Creative cards
@@ -118,6 +126,7 @@ image (`E93.img`).
   hard disk), and is the current drive at startup.
 - The decoding code that has no hardware access (`cpu_decode.c`,
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
+  `acpi_decode.c`,
   `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`, `src/fs/`) is tested on
   the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
@@ -135,7 +144,8 @@ image (`E93.img`).
   `udf_image.py` making UDF images; `exfat_image.py check` finds allocation
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
-  devices, hard disks, floppy disks, test applications in user mode and a
+  devices, hard disks, floppy disks, test applications in user mode,
+  REBOOT, SHUTDOWN /R and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST
   tones are recorded to a WAV file and checked; QEMU's sb16 also plays the
   Sound Blaster 1.x, 2.0 and Pro 2 with other DSP versions and jumpers),

@@ -7,6 +7,11 @@
 #ifndef ENDING_H
 #define ENDING_H
 
-void end();
+// SHUTDOWN [/R]: turns the computer off through ACPI or APM, or halts the
+// CPU and says that it can be turned off; /R restarts it instead
+void shutdown_command(char * arguments);
+
+// REBOOT: restarts the computer (SHUTDOWN /R)
+void reboot_command(void);
 
 #endif

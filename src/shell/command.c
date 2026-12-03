@@ -84,11 +84,6 @@ static struct command commands[] = {
         .arguments_help = "Type a drive letter and a colon, such as C:, to make it the current drive."
     },
     {
-        .name = "END",
-        .description = "Halts the CPU.",
-        .usage = "END"
-    },
-    {
         .name = "HELP",
         .description = "Lists the commands or shows how a command is used.",
         .usage = "HELP [command]",
@@ -168,6 +163,11 @@ static struct command commands[] = {
         .arguments_help = "path: The directory to remove; it must be empty."
     },
     {
+        .name = "REBOOT",
+        .description = "Restarts the computer (same as SHUTDOWN /R).",
+        .usage = "REBOOT"
+    },
+    {
         .name = "RMDIR",
         .description = "Removes an empty directory.",
         .usage = "RMDIR <path>",
@@ -186,6 +186,13 @@ static struct command commands[] = {
         .description = "Shows the brand, model, speed and FPU of the CPU.",
         .usage = "SHOWCPU [/V]",
         .arguments_help = "/V: Also shows the CPUID details, the features, the caches and CR0."
+    },
+    {
+        .name = "SHUTDOWN",
+        .description = "Turns off or restarts the computer.",
+        .usage = "SHUTDOWN [/R]",
+        .arguments_help = "/R: Restarts the computer. Without it, SHUTDOWN turns it off through ACPI\n"
+                          "or APM, or says when it is safe to turn it off."
     },
     {
         .name = "TYPE",

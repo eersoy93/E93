@@ -48,7 +48,6 @@ static const struct command_service services[] = {
     { "DELETE", NULL, &delete_command_long },
     { "DIR", NULL, &list_directory },
     { "DRIVES", &list_drives, NULL },
-    { "END", &end, NULL },
     { "IDEDEVS", NULL, &list_ide_devices },
     { "ISADEVS", &list_isa_devices, NULL },
     { "MD", NULL, &make_directory_short },
@@ -61,8 +60,10 @@ static const struct command_service services[] = {
     { "PCIDEVS", NULL, &list_pci_devices },
     { "PWD", &print_working_directory, NULL },
     { "RD", NULL, &remove_directory_short },
+    { "REBOOT", &reboot_command, NULL },
     { "RMDIR", NULL, &remove_directory },
     { "SHOWCPU", NULL, &show_cpu },
+    { "SHUTDOWN", NULL, &shutdown_command },
     { "TYPE", NULL, &print_file },
     { "VER", NULL, &version_command },
     { "VIDMODE", NULL, &video_mode_command }
