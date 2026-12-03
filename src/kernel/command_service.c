@@ -19,6 +19,7 @@
 #include "../libc/isa_libc.h"
 #include "../libc/mem_libc.h"
 #include "../libc/pci_libc.h"
+#include "../libc/process_libc.h"
 #include "../libc/sound.h"
 #include "../libc/string.h"
 #include "../libc/vidmode_libc.h"
@@ -50,6 +51,7 @@ static const struct command_service services[] = {
     { "DRIVES", &list_drives, NULL },
     { "IDEDEVS", NULL, &list_ide_devices },
     { "ISADEVS", &list_isa_devices, NULL },
+    { "KILL", NULL, &kill_command },
     { "MD", NULL, &make_directory_short },
     { "MEM", NULL, &memory_command },
     { "MEMMAP", &memory_map_command, NULL },
@@ -64,6 +66,8 @@ static const struct command_service services[] = {
     { "RMDIR", NULL, &remove_directory },
     { "SHOWCPU", NULL, &show_cpu },
     { "SHUTDOWN", NULL, &shutdown_command },
+    { "TASKKILL", NULL, &task_kill_command },
+    { "TASKLIST", &task_list_command, NULL },
     { "TYPE", NULL, &print_file },
     { "VER", NULL, &version_command },
     { "VIDMODE", NULL, &video_mode_command }

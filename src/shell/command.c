@@ -116,6 +116,14 @@ static struct command commands[] = {
         .usage = "ISADEVS"
     },
     {
+        .name = "KILL",
+        .description = "Ends a process (same as TASKKILL).",
+        .usage = "KILL <PID>",
+        .arguments_help = "PID: The number of the process, as TASKLIST shows it. The processes that it\n"
+                          "started end too, and the shell before them goes on. The first shell (PID 1\n"
+                          "after startup) cannot be ended."
+    },
+    {
         .name = "MD",
         .description = "Makes a directory (short for MKDIR).",
         .usage = "MD <path>",
@@ -213,6 +221,22 @@ static struct command commands[] = {
         .usage = "SHUTDOWN [/R]",
         .arguments_help = "/R: Restarts the computer. Without it, SHUTDOWN turns it off through ACPI\n"
                           "or APM, or says when it is safe to turn it off."
+    },
+    {
+        .name = "TASKKILL",
+        .description = "Ends a process and the processes that it started.",
+        .usage = "TASKKILL <PID>",
+        .arguments_help = "PID: The number of the process, as TASKLIST shows it. The processes that it\n"
+                          "started end too, and the shell before them goes on. The first shell (PID 1\n"
+                          "after startup) cannot be ended."
+    },
+    {
+        .name = "TASKLIST",
+        .description = "Lists the processes.",
+        .usage = "TASKLIST",
+        .arguments_help = "PID is the number of a process, PPID that of the process that started it\n"
+                          "(0: the kernel). The shell that runs TASKLIST is Running; the processes\n"
+                          "before it are Waiting for the one that each of them started."
     },
     {
         .name = "TYPE",

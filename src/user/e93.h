@@ -59,4 +59,9 @@ int e93_run(const char * path, int * exit_code);
 int e93_shell(void);
 int e93_shell_level(void);
 
+// The number (PID) of this process, and of the process that started it
+// (0 for the first shell)
+uint32_t e93_process_id(void);
+uint32_t e93_parent_id(void);
+
 #endif

@@ -53,6 +53,7 @@ HELP_LINES = [
     "HELP: Lists the commands or shows how a command is used.",
     "IDEDEVS: Lists IDE devices.",
     "ISADEVS: Lists ISA devices and their ports.",
+    "KILL: Ends a process (same as TASKKILL).",
     "MD: Makes a directory (short for MKDIR).",
     "MEM: Shows the total, used and free memory.",
     "MEMMAP: Shows the BIOS memory map and where E93 is in it.",
@@ -69,6 +70,8 @@ HELP_LINES = [
     "SHELL: Starts a new shell; END or EXIT goes back to this one.",
     "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
     "SHUTDOWN: Turns off or restarts the computer.",
+    "TASKKILL: Ends a process and the processes that it started.",
+    "TASKLIST: Lists the processes.",
     "TYPE: Prints a text file.",
     "VER: Shows the version of E93.",
     "VIDMODE: Lists or sets the video modes.",
@@ -1408,6 +1411,31 @@ def wait_for_restart(monitor, dump_path, command):
                     "the shell after %s" % command, BOOT_TIMEOUT)
 
 
+# A line of TASKLIST: PID, PPID, file, state, memory and run time
+TASKLIST_LINE = re.compile(r"^ {0,4}(\d+) {1,5}(\d+)  (\S+) +(Running|Waiting) +(\d+) KB +(\d+):([0-5]\d):([0-5]\d)$")
+
+
+def check_tasklist(monitor, dump_path, expected):
+    """Runs TASKLIST and checks its processes: a (PID, PPID, file) for each,
+    in their order; the last one runs, the others wait."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "tasklist\n")
+    count = len(expected)
+    summary = "%d process%s" % (count, "" if count == 1 else "es")
+    screen = wait_for_text(monitor, dump_path, summary + "\n>", COMMAND_TIMEOUT)
+    rows = [row.rstrip() for row in screen.split("\n")]
+    start = rows.index(">tasklist")
+    assert rows[start + 1] == "  PID  PPID  Image name    State      Memory  Run time", screen
+    assert rows[start + 2] == "  ---  ----  ------------  -------  --------  --------", screen
+    for index, (pid, ppid, image) in enumerate(expected):
+        match = TASKLIST_LINE.match(rows[start + 3 + index])
+        assert match, screen
+        state = "Running" if index == count - 1 else "Waiting"
+        assert match.group(1, 2, 3, 4) == (str(pid), str(ppid), image, state), screen
+        assert 0 < int(match.group(5)) <= 64, screen
+    assert rows[start + 3 + count] == summary, screen
+
+
 def run_power_boot(iso_path, temp_dir):
     """Checks END, EXIT and SHELL, then REBOOT, SHUTDOWN /R and SHUTDOWN,
     which turns the machine off through ACPI and ends QEMU."""
@@ -1470,6 +1498,33 @@ def run_power_boot(iso_path, temp_dir):
         type_text(monitor, "cls\n")
         type_text(monitor, "shell x\n")
         wait_for_text(monitor, dump_path, ">shell x\nSHELL does not take arguments.\n>", COMMAND_TIMEOUT)
+        # Each shell is a process, started by the one before it
+        print("Checking TASKLIST...")
+        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf"), (2, 1, "shell.elf"), (3, 2, "shell.elf"),
+                                            (4, 3, "shell.elf")])
+        type_text(monitor, "cls\n")
+        type_text(monitor, "tasklist /v\n")
+        wait_for_text(monitor, dump_path, ">tasklist /v\nTASKLIST does not take arguments.\n>", COMMAND_TIMEOUT)
+        print("Checking TASKKILL and KILL with the wrong arguments...")
+        for command, lines in (("taskkill", ["Usage: TASKKILL <PID>"]),
+                               ("kill", ["Usage: KILL <PID>"]),
+                               ("kill x", ["Unknown argument: x", "Type HELP KILL for its usage."]),
+                               ("taskkill 2 3", ["Unknown argument: 2 3", "Type HELP TASKKILL for its usage."]),
+                               ("taskkill 99999999999", ["Unknown argument: 99999999999",
+                                                         "Type HELP TASKKILL for its usage."]),
+                               ("taskkill 9", ["No process has the PID 9."]),
+                               ("kill 1", ["Process 1 (shell.elf) is the first shell and cannot be ended."])):
+            run_and_expect(monitor, dump_path, command, lines)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "help kill\n")
+        wait_for_text(monitor, dump_path,
+                      ">help kill\n"
+                      "KILL: Ends a process (same as TASKKILL).\n"
+                      "Usage: KILL <PID>\n"
+                      "  PID: The number of the process, as TASKLIST shows it. The processes that it\n"
+                      "  started end too, and the shell before them goes on. The first shell (PID 1\n"
+                      "  after startup) cannot be ended.\n"
+                      ">", COMMAND_TIMEOUT)
         # The last shell runs applications too
         type_text(monitor, "cls\n")
         type_text(monitor, "run /apps/e93hello\n")
@@ -1478,6 +1533,27 @@ def run_power_boot(iso_path, temp_dir):
         type_text(monitor, "cls\n")
         type_text(monitor, "exit\nend\nEXIT\n")
         wait_for_text(monitor, dump_path, ">exit\n>end\n>EXIT\n>", COMMAND_TIMEOUT)
+        # The numbers are not used again: E93HELLO.elf was process 5
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shell\n")
+        wait_for_text(monitor, dump_path,
+                      ">shell\n\nThis is shell 2. Type END or EXIT to go back to shell 1.\n>", COMMAND_TIMEOUT)
+        for level in (3, 4):
+            type_text(monitor, "cls\n")
+            type_text(monitor, "shell\n")
+            wait_for_text(monitor, dump_path,
+                          ">shell\n\nThis is shell %d. Type END or EXIT to go back to shell %d.\n>"
+                          % (level, level - 1), COMMAND_TIMEOUT)
+        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf"), (6, 1, "shell.elf"), (7, 6, "shell.elf"),
+                                            (8, 7, "shell.elf")])
+        # TASKKILL ends a waiting shell and the one that it started; KILL
+        # ends the shell that runs it
+        print("Checking TASKKILL and KILL...")
+        run_and_expect(monitor, dump_path, "taskkill 7",
+                       ["Ending process 8 (shell.elf).", "Ending process 7 (shell.elf)."])
+        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf"), (6, 1, "shell.elf")])
+        run_and_expect(monitor, dump_path, "KILL 6", ["Ending process 6 (shell.elf)."])
+        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf")])
         type_text(monitor, "cls\n")
         type_text(monitor, "pwd\nend\n")
         wait_for_text(monitor, dump_path,
@@ -2020,6 +2096,8 @@ USER_MODE_PROGRAMS = [
     # E93_SYS_COMMAND and E93_SYS_RUN are for the shell only
     ("COMMAND.ELF", b"\xb8\x07\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
     ("NESTED.ELF", b"\xb8\x08\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
+    # E93_SYS_PARENT_ID: the first shell (PID 1) started it
+    ("PARENT.ELF", b"\xb8\x0c\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code 1."]),
     # An unknown system call
     ("UNKNOWN.ELF", b"\xb8\x63\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
 ]

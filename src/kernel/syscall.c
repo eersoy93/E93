@@ -10,6 +10,7 @@
 
 #include "app_loader.h"
 #include "command_service.h"
+#include "process.h"
 #include "../cpu/usermode.h"
 #include "../drivers/screen.h"
 #include "../libc/boolean.h"
@@ -165,8 +166,30 @@ void syscall_handler(registers_struct_type * registers)
             result = app_loader_shell_level(program);
             break;
 
+        case E93_SYS_PROCESS_ID:
+        case E93_SYS_PARENT_ID:
+        {
+            struct process * process = process_of(program);
+
+            if (process != NULL)
+            {
+                result = (registers->eax == E93_SYS_PROCESS_ID) ? process->id : process->parent_id;
+            }
+
+            break;
+        }
+
         default:
             break;
+    }
+
+    // TASKKILL ended this process: in this call, or in the process that it
+    // started and that has now ended
+    struct process * process = process_of(program);
+
+    if (process != NULL && process->ended)
+    {
+        usermode_exit(PROCESS_KILLED_EXIT_CODE);
     }
 
     registers->eax = result;

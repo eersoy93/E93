@@ -62,6 +62,11 @@
 // one that it started, ...; 0 for an application
 #define E93_SYS_SHELL_LEVEL 10
 
+// Return the number (PID) of the calling process, and of the process that
+// started it (0 for the first shell, which the kernel started)
+#define E93_SYS_PROCESS_ID 11
+#define E93_SYS_PARENT_ID  12
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception

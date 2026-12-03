@@ -108,3 +108,13 @@ int e93_shell_level(void)
 {
     return (int) system_call(E93_SYS_SHELL_LEVEL, 0, 0, 0);
 }
+
+uint32_t e93_process_id(void)
+{
+    return system_call(E93_SYS_PROCESS_ID, 0, 0, 0);
+}
+
+uint32_t e93_parent_id(void)
+{
+    return system_call(E93_SYS_PARENT_ID, 0, 0, 0);
+}

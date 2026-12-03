@@ -31,6 +31,15 @@ image (`E93.img`).
   first get 64 KB each from the heap at their first start), which `END` or
   `EXIT` ends; the shell that started it goes on. The Hello, World! application is
   `src/apps/E93HELLO` (`E93HELLO.elf`).
+- Each program that runs in user mode is a process (`src/kernel/process.c`,
+  started and ended by `app_loader.c`): it has a PID of its own (from 1,
+  not used again) and its parent's PID (0 for the first shell). The
+  processes form a chain, as a process waits for the one that it started;
+  the last one runs. `TASKLIST` lists them and `TASKKILL` or `KILL` ends one
+  and the ones that it started (`src/libc/process_libc.c`): they are marked,
+  and each one ends when its system call returns (`kernel/syscall.c`). The
+  first shell is not ended. `E93_SYS_PROCESS_ID` and `E93_SYS_PARENT_ID`
+  give a program its PID and its parent's.
 - GRUB 2 for BIOS PCs is taken from the host (`/usr/lib/grub/i386-pc`,
   `grub-pc-bin`) by `src/Makefile`; it is not in the repository. Both
   images use the menu `src/grub.cfg` (`/boot/grub/grub.cfg`), whose paths
@@ -149,7 +158,8 @@ image (`E93.img`).
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
   devices, hard disks, floppy disks, test applications in user mode,
-  nested shells (SHELL, END and EXIT), REBOOT, SHUTDOWN /R and
+  nested shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL and
+  KILL), REBOOT, SHUTDOWN /R and
   SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST
   tones are recorded to a WAV file and checked; QEMU's sb16 also plays the

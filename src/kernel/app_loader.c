@@ -9,6 +9,7 @@
 #include <stddef.h>
 
 #include "app_elf.h"
+#include "process.h"
 #include "../cpu/gdt.h"
 #include "../cpu/halt.h"
 #include "../fs/vfs.h"
@@ -141,6 +142,27 @@ static uint8_t load_program(struct program_source * source, uint8_t * memory, ui
     return APP_ELF_OK;
 }
 
+// The name of the shell's process: the file that it is built as
+#define SHELL_IMAGE_NAME "shell.elf"
+
+// Runs the loaded program as a process (kernel/process.h) until it ends,
+// and returns its exit code in *code. Returns FALSE, after printing why,
+// if no more processes can run.
+static boolean run_process(struct user_program * program, const char * image, uint32_t * code)
+{
+    struct process * process = process_create(program, image);
+
+    if (process == NULL)
+    {
+        println("No more processes can run.", ERROR_COLOR);
+        return FALSE;
+    }
+
+    *code = usermode_run(program);
+    process_end(process);
+    return TRUE;
+}
+
 // Loads the shell of the level (0 for the first shell) from the kernel
 // image into its memory, and runs it until it ends. Returns FALSE if it
 // could not be loaded.
@@ -165,10 +187,11 @@ static boolean run_shell(uint32_t level)
         return FALSE;
     }
 
+    uint32_t code = 0;
     shell_count = level + 1;
-    usermode_run(program);
+    boolean ran = run_process(program, SHELL_IMAGE_NAME, &code);
     shell_count = level;
-    return TRUE;
+    return ran;
 }
 
 void app_loader_start_shell(void)
@@ -373,7 +396,12 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
     app_program.code_selector = USER_APP_CODE_SELECTOR;
     app_program.data_selector = USER_APP_DATA_SELECTOR;
 
-    uint32_t code = usermode_run(&app_program);
+    uint32_t code = 0;
+
+    if (!run_process(&app_program, app_name, &code))
+    {
+        return E93_RUN_FAILED;
+    }
 
     if (app_program.stopped)
     {
