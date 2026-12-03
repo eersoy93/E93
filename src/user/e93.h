@@ -53,4 +53,10 @@ void e93_screen_size(int * cols, int * rows);
 int e93_command(const char * name, const char * arguments);
 int e93_run(const char * path, int * exit_code);
 
+// For the shell: starts a new shell and waits until it ends (E93_RUN_OK,
+// or another E93_RUN_ result after the kernel printed why), and the level
+// of this shell (1 for the first one, 0 in an application)
+int e93_shell(void);
+int e93_shell_level(void);
+
 #endif

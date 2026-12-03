@@ -72,6 +72,16 @@ uint32_t usermode_run(struct user_program * program)
 
     current_program = program->caller;
     tss.esp0 = caller_esp0;
+
+    // A shell that another shell started has the same selectors as that
+    // one, so they get its memory back; the segment registers load them
+    // again on the way back to ring 3
+    if (current_program != NULL)
+    {
+        gdt_set_user_segments(current_program->code_selector, current_program->data_selector,
+                              current_program->base, current_program->size);
+    }
+
     return code;
 }
 

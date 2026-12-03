@@ -98,3 +98,13 @@ int e93_run(const char * path, int * exit_code)
     *exit_code = (int) code;
     return (int) result;
 }
+
+int e93_shell(void)
+{
+    return (int) system_call(E93_SYS_SHELL, 0, 0, 0);
+}
+
+int e93_shell_level(void)
+{
+    return (int) system_call(E93_SYS_SHELL_LEVEL, 0, 0, 0);
+}

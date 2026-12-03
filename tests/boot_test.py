@@ -66,6 +66,7 @@ HELP_LINES = [
     "REBOOT: Restarts the computer (same as SHUTDOWN /R).",
     "RMDIR: Removes an empty directory.",
     "RUN: Runs an application in user mode.",
+    "SHELL: Starts a new shell; END or EXIT goes back to this one.",
     "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
     "SHUTDOWN: Turns off or restarts the computer.",
     "TYPE: Prints a text file.",
@@ -1408,7 +1409,7 @@ def wait_for_restart(monitor, dump_path, command):
 
 
 def run_power_boot(iso_path, temp_dir):
-    """Checks END and EXIT, then REBOOT, SHUTDOWN /R and SHUTDOWN,
+    """Checks END, EXIT and SHELL, then REBOOT, SHUTDOWN /R and SHUTDOWN,
     which turns the machine off through ACPI and ends QEMU."""
     monitor_path = os.path.join(temp_dir, "monitor_power.sock")
     dump_path = os.path.join(temp_dir, "screen_power.bin")
@@ -1448,6 +1449,41 @@ def run_power_boot(iso_path, temp_dir):
         type_text(monitor, "cls\n")
         type_text(monitor, "end now\n")
         wait_for_text(monitor, dump_path, ">end now\nEND and EXIT do not take arguments.\n>", COMMAND_TIMEOUT)
+
+        print("Checking SHELL, END and EXIT with more shells...")
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shell\n")
+        wait_for_text(monitor, dump_path,
+                      ">shell\n\nThis is shell 2. Type END or EXIT to go back to shell 1.\n>", COMMAND_TIMEOUT)
+        # The shells share the current directory, as in DOS
+        type_text(monitor, "cd /docs\n")
+        for level in (3, 4):
+            type_text(monitor, "cls\n")
+            type_text(monitor, "shell\n")
+            wait_for_text(monitor, dump_path,
+                          ">shell\n\nThis is shell %d. Type END or EXIT to go back to shell %d.\n>"
+                          % (level, level - 1), COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shell\n")
+        wait_for_text(monitor, dump_path, ">shell\nNo more shells can be started: at most 4 can run.\n>",
+                      COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shell x\n")
+        wait_for_text(monitor, dump_path, ">shell x\nSHELL does not take arguments.\n>", COMMAND_TIMEOUT)
+        # The last shell runs applications too
+        type_text(monitor, "cls\n")
+        type_text(monitor, "run /apps/e93hello\n")
+        wait_for_text(monitor, dump_path, ">run /apps/e93hello\nHello, World!\n>", COMMAND_TIMEOUT)
+        # Back to the first shell: each END or EXIT ends one shell
+        type_text(monitor, "cls\n")
+        type_text(monitor, "exit\nend\nEXIT\n")
+        wait_for_text(monitor, dump_path, ">exit\n>end\n>EXIT\n>", COMMAND_TIMEOUT)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "pwd\nend\n")
+        wait_for_text(monitor, dump_path,
+                      ">pwd\nD:\\docs\n>end\n"
+                      "This is the first shell; there is no other shell to go back to.\n"
+                      "Type SHUTDOWN to turn off the computer.\n>", COMMAND_TIMEOUT)
 
         print("Checking the REBOOT command...")
         wait_for_restart(monitor, dump_path, "reboot")

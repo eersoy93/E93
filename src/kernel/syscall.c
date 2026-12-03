@@ -131,7 +131,7 @@ void syscall_handler(registers_struct_type * registers)
 
         case E93_SYS_COMMAND:
             // The commands reach the hardware and the files: for the shell only
-            if (program == app_loader_shell() &&
+            if (app_loader_shell_level(program) != 0 &&
                 copy_text(program, registers->ebx, command_name, sizeof(command_name)) &&
                 copy_text(program, registers->ecx, command_arguments, sizeof(command_arguments)))
             {
@@ -141,8 +141,8 @@ void syscall_handler(registers_struct_type * registers)
             break;
 
         case E93_SYS_RUN:
-            // One application runs at a time, started by the shell
-            if (program == app_loader_shell() &&
+            // One application runs at a time, started by a shell
+            if (app_loader_shell_level(program) != 0 &&
                 copy_text(program, registers->ebx, command_arguments, sizeof(command_arguments)))
             {
                 uint32_t exit_code = 0;
@@ -150,6 +150,19 @@ void syscall_handler(registers_struct_type * registers)
                 registers->edx = exit_code;
             }
 
+            break;
+
+        case E93_SYS_SHELL:
+            // A shell starts another one, not an application
+            if (app_loader_shell_level(program) != 0)
+            {
+                result = app_loader_run_shell();
+            }
+
+            break;
+
+        case E93_SYS_SHELL_LEVEL:
+            result = app_loader_shell_level(program);
             break;
 
         default:

@@ -26,7 +26,10 @@ image (`E93.img`).
   image (`kernel/shell_image.asm`); its memory is 64 KB in the BSS. The
   applications are copied to `/apps` on both images, and `RUN` loads one
   at a time into 256 KB that the heap gives at the first `RUN`; `RUN` adds
-  `.ELF` to a name without an extension. The Hello, World! application is
+  `.ELF` to a name without an extension. `SHELL` starts another shell from
+  the running one (at most `SHELL_LEVELS_MAX`, 4, run; the ones after the
+  first get 64 KB each from the heap at their first start), which `END` or
+  `EXIT` ends; the shell that started it goes on. The Hello, World! application is
   `src/apps/E93HELLO` (`E93HELLO.elf`).
 - GRUB 2 for BIOS PCs is taken from the host (`/usr/lib/grub/i386-pc`,
   `grub-pc-bin`) by `src/Makefile`; it is not in the repository. Both
@@ -69,8 +72,8 @@ image (`E93.img`).
   version number is in `src/kernel/version.h`.
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage
-  and argument help for `HELP`. The shell runs `END`, `EXIT`, `HELP` and
-  `RUN` itself; the
+  and argument help for `HELP`. The shell runs `END`, `EXIT`, `HELP`,
+  `RUN` and `SHELL` itself; the
   others run in the kernel, so they also need an entry in `services[]` of
   `src/kernel/command_service.c` (`tests/test_commands.py` checks that the
   two tables agree). The shell reaches the console only through system
@@ -146,7 +149,8 @@ image (`E93.img`).
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with other CPUs, memory sizes, ISA
   devices, hard disks, floppy disks, test applications in user mode,
-  REBOOT, SHUTDOWN /R and SHUTDOWN (which must end QEMU) and a
+  nested shells (SHELL, END and EXIT), REBOOT, SHUTDOWN /R and
+  SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST
   tones are recorded to a WAV file and checked; QEMU's sb16 also plays the
   Sound Blaster 1.x, 2.0 and Pro 2 with other DSP versions and jumpers),

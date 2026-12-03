@@ -12,6 +12,8 @@
 #include "input.h"
 #include "../libc/boolean.h"
 #include "../libc/io.h"
+#include "../libc/string.h"
+#include "../user/e93.h"
 
 static void show_prompt(void)
 {
@@ -20,8 +22,26 @@ static void show_prompt(void)
 
 int main(void)
 {
-    println("\nWelcome to E93!", OUTPUT_COLOR);
-    println("Type HELP for help.", OUTPUT_COLOR);
+    int level = e93_shell_level();
+
+    if (level > 1)
+    {
+        // A shell that SHELL started
+        char number[12] = "";
+        char previous[12] = "";
+        int_to_ascii(level, number);
+        int_to_ascii(level - 1, previous);
+        print("\nThis is shell ", OUTPUT_COLOR);
+        print(number, OUTPUT_COLOR);
+        print(". Type END or EXIT to go back to shell ", OUTPUT_COLOR);
+        print(previous, OUTPUT_COLOR);
+        println(".", OUTPUT_COLOR);
+    }
+    else
+    {
+        println("\nWelcome to E93!", OUTPUT_COLOR);
+        println("Type HELP for help.", OUTPUT_COLOR);
+    }
 
     while (TRUE)
     {

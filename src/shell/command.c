@@ -13,9 +13,10 @@
 
 static void exit_command(char * arguments);
 static void run_command(char * arguments);
+static void shell_command(char * arguments);
 
 // The commands in alphabetical order, as HELP lists them. The shell runs
-// END, EXIT, HELP and RUN itself (function); the kernel runs the others
+// END, EXIT, HELP, RUN and SHELL itself (function); the kernel runs the others
 // (kernel/command_service.c), so a new command needs an entry there too.
 static struct command commands[] = {
     {
@@ -195,6 +196,12 @@ static struct command commands[] = {
         .function = &run_command
     },
     {
+        .name = "SHELL",
+        .description = "Starts a new shell; END or EXIT goes back to this one.",
+        .usage = "SHELL",
+        .function = &shell_command
+    },
+    {
         .name = "SHOWCPU",
         .description = "Shows the brand, model, speed and FPU of the CPU.",
         .usage = "SHOWCPU [/V]",
@@ -366,9 +373,8 @@ void commands_help(char * arguments)
     }
 }
 
-// END and EXIT: as EXIT in DOS, they leave a shell that another shell
-// started and go back to that one. The first shell cannot be left, and E93
-// does not start other shells yet, so this shell is always the first one.
+// END and EXIT: as EXIT in DOS, they end a shell that SHELL started, and
+// the shell that started it goes on. The first shell is not ended.
 static void exit_command(char * arguments)
 {
     if (*arguments != '\0')
@@ -377,8 +383,27 @@ static void exit_command(char * arguments)
         return;
     }
 
+    if (e93_shell_level() > 1)
+    {
+        e93_exit(0);
+    }
+
     println("This is the first shell; there is no other shell to go back to.", WARNING_COLOR);
     println("Type SHUTDOWN to turn off the computer.", WARNING_COLOR);
+}
+
+// SHELL: the kernel starts a new shell, and this call returns when it has
+// ended. The kernel prints why it could not be started, or which
+// exception stopped it.
+static void shell_command(char * arguments)
+{
+    if (*arguments != '\0')
+    {
+        println("SHELL does not take arguments.", ERROR_COLOR);
+        return;
+    }
+
+    e93_shell();
 }
 
 // RUN: the kernel loads the application and runs it in user mode, and this

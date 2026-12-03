@@ -53,6 +53,15 @@
 // why then.
 #define E93_SYS_RUN 8
 
+// For a shell only: starts a new shell, which runs until END or EXIT
+// ends it, and waits for it. Returns E93_RUN_OK, or E93_RUN_FAILED or
+// E93_RUN_STOPPED after the kernel has printed why.
+#define E93_SYS_SHELL 9
+
+// Returns the level of the calling shell: 1 for the first shell, 2 for the
+// one that it started, ...; 0 for an application
+#define E93_SYS_SHELL_LEVEL 10
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception

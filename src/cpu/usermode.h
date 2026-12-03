@@ -11,8 +11,8 @@
 
 #include "registers.h"
 
-// Programs in user mode (ring 3): the shell, and the application that it
-// runs. Each has its own memory, and code and data segments that cover
+// Programs in user mode (ring 3): the shells, and the application that
+// one of them runs. Each has its own memory, and code and data segments that cover
 // only that memory (cpu/gdt.h), so the addresses of a program are offsets
 // in its memory. Without paging, the segments are what keeps a program
 // out of the kernel's memory. The I/O ports are closed to ring 3 (IOPL 0

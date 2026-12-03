@@ -34,8 +34,8 @@ def main(source):
         errors.append("the shell's commands are not in alphabetical order")
     if kernel_names != sorted(kernel_names):
         errors.append("the kernel's commands are not in alphabetical order")
-    if own != ["END", "EXIT", "HELP", "RUN"]:
-        errors.append("the shell runs %s itself, not END, EXIT, HELP and RUN" % own)
+    if own != ["END", "EXIT", "HELP", "RUN", "SHELL"]:
+        errors.append("the shell runs %s itself, not END, EXIT, HELP, RUN and SHELL" % own)
     expected = [name for name in shell_names if name not in own]
     if kernel_names != expected:
         errors.append("the kernel has %s, the shell %s" % (kernel_names, expected))

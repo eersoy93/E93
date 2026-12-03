@@ -23,8 +23,14 @@
 extern const uint8_t shell_image[];
 extern const uint8_t shell_image_end[];
 
+// The shells that run: shell_programs[0] is the first one, and
+// shell_count is how many run. The first shell's memory is in the BSS, the
+// others' from the heap (NULL until a SHELL needs it), kept for the next
+// shells of that level.
 static uint8_t shell_memory[SHELL_MEMORY_SIZE] __attribute__((aligned(16)));
-static struct user_program shell_program;
+static uint8_t * shell_memories[SHELL_LEVELS_MAX] = { shell_memory };
+static struct user_program shell_programs[SHELL_LEVELS_MAX];
+static uint32_t shell_count = 0;
 
 // The application's memory (from the heap at the first RUN), and its name
 // for the messages
@@ -135,38 +141,94 @@ static uint8_t load_program(struct program_source * source, uint8_t * memory, ui
     return APP_ELF_OK;
 }
 
+// Loads the shell of the level (0 for the first shell) from the kernel
+// image into its memory, and runs it until it ends. Returns FALSE if it
+// could not be loaded.
+static boolean run_shell(uint32_t level)
+{
+    struct program_source source = {
+        .volume = NULL,
+        .bytes = shell_image,
+        .size = (uint32_t) (shell_image_end - shell_image)
+    };
+    struct user_program * program = &shell_programs[level];
+    uint8_t read_result = VFS_OK;
+
+    program->name = "The shell";
+    program->code_selector = USER_SHELL_CODE_SELECTOR;
+    program->data_selector = USER_SHELL_DATA_SELECTOR;
+
+    if (load_program(&source, shell_memories[level], SHELL_MEMORY_SIZE, SHELL_STACK_SIZE, program,
+                     &read_result) != APP_ELF_OK)
+    {
+        println("The shell cannot be loaded.", ERROR_COLOR);
+        return FALSE;
+    }
+
+    shell_count = level + 1;
+    usermode_run(program);
+    shell_count = level;
+    return TRUE;
+}
+
 void app_loader_start_shell(void)
 {
     while (TRUE)
     {
-        struct program_source source = {
-            .volume = NULL,
-            .bytes = shell_image,
-            .size = (uint32_t) (shell_image_end - shell_image)
-        };
-        uint8_t read_result = VFS_OK;
-
-        shell_program.name = "The shell";
-        shell_program.code_selector = USER_SHELL_CODE_SELECTOR;
-        shell_program.data_selector = USER_SHELL_DATA_SELECTOR;
-
-        if (load_program(&source, shell_memory, sizeof(shell_memory), SHELL_STACK_SIZE, &shell_program,
-                         &read_result) != APP_ELF_OK)
+        if (!run_shell(0))
         {
-            println("The shell cannot be loaded.", ERROR_COLOR);
             halt();
         }
 
-        usermode_run(&shell_program);
-
-        // An exception stopped it (it does not end otherwise)
+        // An exception stopped it (the first shell does not end otherwise)
         println("Starting the shell again...", WARNING_COLOR);
     }
 }
 
-struct user_program * app_loader_shell(void)
+uint32_t app_loader_shell_level(struct user_program * program)
 {
-    return &shell_program;
+    for (uint32_t i = 0; i < shell_count; i++)
+    {
+        if (program == &shell_programs[i])
+        {
+            return i + 1;
+        }
+    }
+
+    return 0;
+}
+
+uint32_t app_loader_run_shell(void)
+{
+    uint32_t level = shell_count;
+
+    if (level >= SHELL_LEVELS_MAX)
+    {
+        char number[12] = "";
+        int_to_ascii(SHELL_LEVELS_MAX, number);
+        print("No more shells can be started: at most ", ERROR_COLOR);
+        print(number, ERROR_COLOR);
+        println(" can run.", ERROR_COLOR);
+        return E93_RUN_FAILED;
+    }
+
+    if (shell_memories[level] == NULL)
+    {
+        shell_memories[level] = (uint8_t *) kmalloc(SHELL_MEMORY_SIZE, 1, NULL);
+
+        if (shell_memories[level] == NULL)
+        {
+            println("Out of memory: the kernel heap has no room for another shell.", ERROR_COLOR);
+            return E93_RUN_FAILED;
+        }
+    }
+
+    if (!run_shell(level))
+    {
+        return E93_RUN_FAILED;
+    }
+
+    return shell_programs[level].stopped ? E93_RUN_STOPPED : E93_RUN_OK;
 }
 
 // Whether the last name of the path has a '.', as in "HELLO.ELF"
