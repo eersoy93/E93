@@ -231,3 +231,21 @@ files) for copied code:
 
 At the end of the response, state the result of the check: either that no
 copied code was found, or which parts look copied and how they were rewritten.
+
+## Commits
+
+Make a separate commit for each piece of work:
+
+- When a request asks for several things (for example a bug fix, a new
+  command and a documentation change), commit each of them on its own, in
+  the order they are done. Do not put unrelated changes into one commit.
+- Commit a piece of work when it is finished and, for code changes, after the
+  three required checks above have passed for it. Do not commit a change whose
+  tests fail.
+- A commit holds everything that belongs to its piece of work: the code, its
+  tests and the documentation (`README.md`, `CLAUDE.md`, `REFERENCES.md`)
+  that describes it.
+- The subject line says briefly what the commit does; when there is more to
+  say, the body lists the changes in plain sentences, as the earlier commits
+  do.
+- Commit on the current branch and do not push unless the user asks for it.
