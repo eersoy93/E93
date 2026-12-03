@@ -182,14 +182,15 @@ Run these from the `src/` directory:
 - `make run-img`: build `E93.img` and boot it in QEMU as the hard disk
 - `make clean`: remove the build outputs (`build/`)
 
-## Required checks after every code change
+## Checks of code changes
 
-When a response adds, removes or changes any code (C, assembly, headers,
-Makefiles, linker script, GRUB menu or tests), do all three steps below before
-the response ends. Do them again after each round of changes, even small ones.
-Skip them only when the response changed nothing but documentation.
+Do not run the tests (step 1) or `make run` (step 2) after each piece of
+work: run them only when the user asks for it. The plagiarism check (step 3)
+is done for every response that adds, removes or changes any code (C,
+assembly, headers, Makefiles, linker script, GRUB menu or tests). When the
+tests have not been run, say so at the end of the response.
 
-### 1. Run the tests
+### 1. Run the tests (when the user asks)
 
 ```bash
 make -C src test
@@ -199,7 +200,7 @@ All unit tests and the boot test must pass. If a test fails, fix the cause and
 run the tests again. Do not end the response with failing tests without saying
 so clearly, together with the failing output.
 
-### 2. Try the OS with `make run`
+### 2. Try the OS with `make run` (when the user asks)
 
 `make run` starts QEMU and keeps running until its window is closed, so run it
 with a time limit:
@@ -245,18 +246,18 @@ copied code was found, or which parts look copied and how they were rewritten.
 
 ## Commits
 
-Make a separate commit for each piece of work:
+Do not commit or push after each piece of work on your own: commit, and
+push, only when the user asks for it. Then make a separate commit for each
+piece of work:
 
 - When a request asks for several things (for example a bug fix, a new
   command and a documentation change), commit each of them on its own, in
   the order they are done. Do not put unrelated changes into one commit.
-- Commit a piece of work when it is finished and, for code changes, after the
-  three required checks above have passed for it. Do not commit a change whose
-  tests fail.
+- Do not commit a change whose tests are known to fail.
 - A commit holds everything that belongs to its piece of work: the code, its
   tests and the documentation (`README.md`, `CLAUDE.md`, `REFERENCES.md`)
   that describes it.
 - The subject line says briefly what the commit does; when there is more to
   say, the body lists the changes in plain sentences, as the earlier commits
   do.
-- Commit on the current branch and do not push unless the user asks for it.
+- Commit on the current branch, and push only when the user asks for it.
