@@ -2,7 +2,7 @@
 
 The sources that E93 was written with.
 
-- [86Box Source Code (GitHub)](https://github.com/86Box/86Box): facts only (no code), for testing in 86Box 6.0: the POS registers of the INMOS XGA (ISA) at ports 96h and 100h-107h (`src/video/vid_xga.c`), the DSP versions of the Sound Blaster cards and the commands that each version has (`src/sound/snd_sb.c`, `src/sound/snd_sb_dsp.c`), and the logical device IDs of the Creative Plug and Play cards (from the card ROMs that 86Box uses)
+- [86Box Source Code (GitHub)](https://github.com/86Box/86Box): facts only (no code), for testing in 86Box 6.0: the POS registers of the INMOS XGA (ISA) at ports 96h and 100h-107h (`src/video/vid_xga.c`), the DSP versions of the Sound Blaster cards and the commands that each version has (`src/sound/snd_sb.c`, `src/sound/snd_sb_dsp.c`), the logical device IDs of the Creative Plug and Play cards (from the card ROMs that 86Box uses), the Plantronics ColorPlus mode register (3DDh) and how its planes give the colors (`src/video/vid_cga_colorplus.c`), and the shared memory, FIFOs, warm restart and hexadecimal commands of the IBM PGC (`src/video/vid_pgc.c`)
 - [Accelerated Graphics Port (Wikipedia)](https://en.wikipedia.org/wiki/Accelerated_Graphics_Port)
 - [ACPI Specification 6.5](https://uefi.org/specs/ACPI/6.5/): the RSDP, RSDT, XSDT and FADT, the PM1 control registers and SLP_TYP/SLP_EN, the reset register and the AML encoding of the \_S5 package (SHUTDOWN and REBOOT)
 - [ACPI Specification, System Address Map Interfaces](https://uefi.org/specs/ACPI/6.5/15_System_Address_Map_Interfaces.html)
@@ -30,6 +30,9 @@ The sources that E93 was written with.
 - [GNU GRUB 2.12 Source, configure.ac (`-march=i386` for i386 targets, so GRUB 2 runs on a 386)](https://git.savannah.gnu.org/cgit/grub.git/tree/configure.ac?h=grub-2.12)
 - [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
 - [GUID Partition Table (Wikipedia)](https://en.wikipedia.org/wiki/GUID_Partition_Table)
+- IBM Enhanced Graphics Adapter Technical Reference (INT 10h AH=12h BL=10h and the configuration switches, the BIOS modes 0Dh, 0Eh and 10h)
+- [IBM Professional Graphics Controller (John Elliott, seasip.info)](https://www.seasip.info/VintagePC/pgc.html)
+- [IBM Professional Graphics Controller Technical Reference, 6138161 (minuszerodegrees.net)](http://www.minuszerodegrees.net/oa/OA%20-%20IBM%20Professional%20Graphics%20Controller.pdf): the communication area at C6000h, the FIFO pointers and the hexadecimal commands CX, DISPLA, CLEARS, LUT and IMAGEW
 - [IBM PS/2 Hardware Interface Technical Reference, Video Subsystems (bitsavers)](https://bitsavers.org/pdf/ibm/pc/ps2/42G2193_PS2_Hardware_Interface_Technical_Reference_Video_Subsystems_Sep92.pdf)
 - [IBM VGA XGA Technical Reference Manual (bitsavers)](https://bitsavers.org/pdf/ibm/pc/cards/IBM_VGA_XGA_Technical_Reference_Manual_May92.pdf)
 - [Intel 64 and IA-32 Architectures Software Developer's Manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
@@ -85,6 +88,7 @@ The sources that E93 was written with.
 - [PCI IDE Controller Specification, Revision 1.0](https://pcisig.com/specifications)
 - [PCI Local Bus Specification, Revision 3.0 (PCI-SIG)](https://pcisig.com/specifications)
 - [PCI-to-PCI Bridge Architecture Specification, Revision 1.2 (PCI-SIG)](https://pcisig.com/specifications)
+- [Plantronics ColorPlus (John Elliott, seasip.info)](https://www.seasip.info/VintagePC/plantronics.html)
 - [Plug and Play ISA Specification Version 1.0a](http://www.osdever.net/documents/PNP-ISA-v1.0a.pdf)
 - [Ralf Brown's Interrupt List (INT 10h AX=4F00h-4F09h, INT 15h AH=C0h) and Port List](https://www.cs.cmu.edu/~ralf/files.html)
 - [RapidTables ASCII Table](https://www.rapidtables.com/code/text/ascii-table.html)

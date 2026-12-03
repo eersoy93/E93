@@ -518,7 +518,8 @@ uint8_t vga_set_mode(uint8_t index, uint8_t palette_style)
     return 1;
 }
 
-void vga_use_planar_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height, uint8_t rows)
+static void use_planar_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height, uint8_t rows,
+                               uint8_t graphics_mode)
 {
     surface.model = VIDEO_MODEL_PLANAR;
     surface.width = width;
@@ -526,13 +527,25 @@ void vga_use_planar_surface(uint16_t width, uint16_t height, uint32_t pitch, uin
     surface.pitch = pitch;
     surface.char_height = char_height;
     surface.rows = rows;
-    surface.graphics_mode = gc_read(GC_MODE);
+    surface.graphics_mode = graphics_mode;
 
     // Write mode 0 with all planes and bits, whatever the BIOS left
     seq_write(SEQ_MAP_MASK, 0x0F);
     gc_write(GC_SET_RESET_ENABLE, 0x00);
     gc_write(GC_DATA_ROTATE, 0x00);
     gc_write(GC_BIT_MASK, 0xFF);
+}
+
+void vga_use_planar_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height, uint8_t rows)
+{
+    use_planar_surface(width, height, pitch, char_height, rows, gc_read(GC_MODE));
+}
+
+void vga_use_ega_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height, uint8_t rows)
+{
+    // The EGA registers cannot be read; its BIOS sets the graphics mode
+    // register of the 16 color modes to 0 (write mode 0, read mode 0)
+    use_planar_surface(width, height, pitch, char_height, rows, 0x00);
 }
 
 // A scan line of a character cell with the cursor: the underline fills the

@@ -63,6 +63,10 @@ void vga_set_identity_palette(void);
 void vga_use_planar_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height,
                             uint8_t rows);
 
+// The same for a 16 color mode that the BIOS of an EGA has set (0Dh, 0Eh
+// or 10h); no register is read
+void vga_use_ega_surface(uint16_t width, uint16_t height, uint32_t pitch, uint8_t char_height, uint8_t rows);
+
 // Drawing for the text console in graphics modes; the character is a
 // Unicode code point, and the colors of the attribute are palette indexes
 // The cursor of vga_draw_char()

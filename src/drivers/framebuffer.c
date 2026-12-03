@@ -25,6 +25,17 @@ static uint32_t pixel_bytes(uint32_t pixels)
     return pixels * bpp / 8;
 }
 
+// The offset of a scan line
+static uint32_t line_offset(uint32_t y)
+{
+    if (current->odd_lines != 0)
+    {
+        return (y & 1) * current->odd_lines + (y >> 1) * current->pitch;
+    }
+
+    return y * current->pitch;
+}
+
 // Writes bytes at an offset of the framebuffer, through the banks of a
 // window if it has them
 static void write_bytes(uint32_t offset, const uint8_t * bytes, uint32_t count)
@@ -92,6 +103,10 @@ static uint32_t make_pixels(uint8_t bits, uint32_t foreground, uint32_t backgrou
                     bytes[0] |= current->lsb_first ? (uint8_t) (1 << x) : (uint8_t) (0x80 >> x);
                 }
                 break;
+            case 2:
+                // Four pixels in a byte, the first in the high bits
+                bytes[x / 4] |= (uint8_t) ((value & 0x03) << (6 - 2 * (x % 4)));
+                break;
             case 4:
             {
                 // Two pixels in a byte; the first is in the high nibble,
@@ -143,15 +158,15 @@ void framebuffer_draw_char(int col, int row, uint32_t character, uint8_t attribu
     const uint8_t * glyph = font_unicode_glyph(character, height);
     uint32_t foreground = current->pixels[attribute & 0x0F];
     uint32_t background = current->pixels[(attribute >> 4) & 0x07];  // Bit 7 blinks in text modes
-    uint32_t offset = (uint32_t) row * height * current->pitch + pixel_bytes((uint32_t) col * 8);
+    uint32_t first_line = (uint32_t) row * height;
+    uint32_t column_offset = pixel_bytes((uint32_t) col * 8);
     uint8_t bytes[32];
 
     for (uint8_t line = 0; line < height; line++)
     {
         uint32_t count = make_pixels(vga_cell_line_bits(glyph, line, height, cursor), foreground, background, bytes);
 
-        write_bytes(offset, bytes, count);
-        offset += current->pitch;
+        write_bytes(line_offset(first_line + line) + column_offset, bytes, count);
     }
 }
 
@@ -169,7 +184,7 @@ void framebuffer_fill(uint8_t color)
 
     for (uint32_t y = 0; y < current->height; y++)
     {
-        uint32_t offset = y * current->pitch;
+        uint32_t offset = line_offset(y);
 
         if (current->set_bank == NULL && current->bpp != 24 && count >= 4 &&
             ((uintptr_t) current->base + offset) % 4 == 0)

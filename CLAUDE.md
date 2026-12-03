@@ -110,7 +110,18 @@ image (`E93.img`).
   in a Micro Channel slot, or the INMOS XGA and XGA-2 on the ISA bus, whose
   POS registers are at the same ports and which E93 enables as instance 1
   if needed); `framebuffer.c` draws
-  the console in packed-pixel modes. The VIDMODE command is in
+  the console in packed-pixel modes. Without a VGA, an EGA, CGA or MDA
+  is found (`libc/video.c`: INT 10h AH=12h BL=10h for the EGA, then the
+  BIOS equipment word and a 6845 at 3B4h or 3D4h) and its modes are set
+  by the video BIOS (`legacy_video.c`), as its registers cannot be read;
+  EGA graphics modes are drawn by `vga.c` (`vga_use_ega_surface()`), CGA
+  ones by `framebuffer.c` (the odd scan lines 8 KB after the even ones).
+  A Plantronics ColorPlus (a CGA whose memory at BC000h is its own in its
+  modes) adds 320x200x16 and 640x200x4 through port 3DDh, drawn into its
+  two planes. An IBM PGC (`pgc.c`, found by a warm restart of its shared
+  memory at C6000h) is drawn with hexadecimal commands (IMAGEW, CLEARS,
+  LUT) through its FIFO, and DISPLA switches between it and the CGA
+  emulation. Their pure parts are in `video_decode.c`. The VIDMODE command is in
   `src/libc/vidmode_libc.c`; the GRUB parameters are `video_mode=N`,
   `vga_mode=N` (the older name) and `mono=1`. The console is at most 160x64
   cells.

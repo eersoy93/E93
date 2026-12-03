@@ -4714,6 +4714,120 @@ static void test_acpi_s5(void)
     CHECK(!acpi_find_s5(cut, sizeof(cut), &type_a, &type_b));
 }
 
+static void test_legacy_video_decode(void)
+{
+    struct ega_info ega;
+    struct video_mode modes[EGA_MODE_LIMIT];
+
+    // Without an EGA BIOS, BX comes back as it was given (BL = 10h)
+    CHECK(!ega_decode_info(0x0010, 0x0000, &ega));
+    CHECK(!ega_decode_info(0x0203, 0x0009, &ega));
+
+    // 256 KB and an Enhanced Color Display (switches 1001b)
+    CHECK(ega_decode_info(0x0003, 0x0009, &ega));
+    CHECK(ega.memory_kb == 256 && !ega.mono && ega.high_resolution && ega.switches == 9);
+    CHECK(same(ega_display_name(&ega), "Enhanced Color Display"));
+    CHECK(ega_build_modes(&ega, modes) == 5);
+    CHECK(modes[0].id == 0x01 && modes[0].cols == 40 && modes[0].char_height == 14);
+    CHECK(modes[1].id == 0x03 && modes[1].model == VIDEO_MODEL_TEXT && modes[1].address == 0xB8000);
+    CHECK(modes[2].id == 0x0D && modes[2].model == VIDEO_MODEL_PLANAR && modes[2].pitch == 40);
+    CHECK(modes[2].cols == 40 && modes[2].rows == 25 && modes[2].char_height == 8);
+    CHECK(modes[3].id == 0x0E && modes[3].width == 640 && modes[3].pitch == 80 && modes[3].bpp == 4);
+    CHECK(modes[4].id == 0x10 && modes[4].height == 350 && modes[4].rows == 43);
+    CHECK(modes[4].address == 0xA0000 && modes[4].device == VIDEO_DEVICE_EGA);
+
+    // 64 KB: no 640x350 with 16 colors; a color display has 200 lines
+    CHECK(ega_decode_info(0x0000, 0x0003, &ega) && ega.high_resolution);
+    CHECK(ega_build_modes(&ega, modes) == 4);
+    CHECK(ega_decode_info(0x0001, 0x0008, &ega) && !ega.high_resolution);
+    CHECK(same(ega_display_name(&ega), "Color Display"));
+    CHECK(ega_build_modes(&ega, modes) == 4 && modes[1].char_height == 8);
+
+    // A monochrome display: 80x25 monochrome text only
+    CHECK(ega_decode_info(0x0101, 0x000B, &ega) && ega.mono && !ega.high_resolution);
+    CHECK(same(ega_display_name(&ega), "Monochrome Display"));
+    CHECK(ega_build_modes(&ega, modes) == 1);
+    CHECK(modes[0].id == 0x07 && modes[0].address == 0xB0000 && modes[0].flags == VIDEO_FLAG_MONO);
+
+    // CGA: the graphics modes have their odd lines in a bank of their own
+    CHECK(cga_build_modes(modes) == CGA_MODE_LIMIT);
+    CHECK(modes[0].id == 0x01 && modes[0].char_height == 8 && modes[0].pitch == 80);
+    CHECK(modes[2].id == 0x04 && modes[2].model == VIDEO_MODEL_PACKED && modes[2].bpp == 2);
+    CHECK(modes[2].pitch == 80 && modes[2].flags == VIDEO_FLAG_LINE_BANKS && modes[2].cols == 40);
+    CHECK(modes[3].id == 0x06 && modes[3].bpp == 1 && modes[3].pitch == 80 && modes[3].rows == 25);
+    CHECK(modes[3].flags == (VIDEO_FLAG_LINE_BANKS | VIDEO_FLAG_MONO));
+    CHECK(video_color_value(0x0F, &modes[3]) == 1);
+
+    char text[16];
+
+    video_format_colors(&modes[2], text);
+    CHECK(same(text, "4 colors"));
+
+    // The 4 colors of mode 04h
+    CHECK(video_color_value(0x00, &modes[2]) == 0 && video_color_value(0x03, &modes[2]) == 1);
+    CHECK(video_color_value(0x05, &modes[2]) == 2 && video_color_value(0x0E, &modes[2]) == 3);
+    CHECK(video_cga_color(0x06) == 2 && video_cga_color(0x09) == 1 && video_cga_color(0x07) == 3);
+    CHECK(video_cga_attribute(0x07) == 0x07);           // White on black
+    CHECK(video_cga_attribute(0x11) == 0x11);           // Blue on blue: the same, on purpose
+    CHECK(video_cga_attribute(0x13) == 0x10);           // Cyan on blue: black on blue
+    CHECK(video_cga_attribute(0x1B) == 0x10);           // Light cyan on blue: black on blue
+    CHECK(video_cga_attribute(0x7F) == 0x70);           // White on light gray
+    CHECK(video_cga_attribute(0x08) == 0x08);
+
+    // MDA
+    CHECK(mda_build_modes(modes) == 1);
+    CHECK(modes[0].device == VIDEO_DEVICE_MDA && modes[0].address == 0xB0000 && modes[0].char_height == 14);
+}
+
+static void test_colorplus_pgc_decode(void)
+{
+    struct video_mode modes[COLORPLUS_MODE_LIMIT];
+
+    // The ColorPlus modes are BIOS mode 04h with the mode register
+    CHECK(colorplus_build_modes(modes) == COLORPLUS_MODE_LIMIT);
+    CHECK(modes[0].id == 0x1004 && modes[0].bpp == 4 && modes[0].width == 320 && modes[0].cols == 40);
+    CHECK(modes[0].flags == (VIDEO_FLAG_LINE_BANKS | VIDEO_FLAG_TWO_PLANES) && modes[0].pitch == 80);
+    CHECK(modes[1].id == 0x2004 && modes[1].bpp == 2 && modes[1].width == 640 && modes[1].cols == 80);
+    CHECK(modes[1].device == VIDEO_DEVICE_CGA && modes[1].model == VIDEO_MODEL_PACKED);
+
+    char text[16];
+
+    video_format_colors(&modes[0], text);
+    CHECK(same(text, "16 colors"));
+    CHECK(video_color_value(0x0C, &modes[0]) == 0x0C && video_color_value(0x0C, &modes[1]) == 2);
+
+    // 16 colors: red and green in the first plane, blue and intensity in
+    // the second; 4 colors: one bit in each plane
+    CHECK(colorplus_plane_bits(0x0C, 4, 0) == 2 && colorplus_plane_bits(0x0C, 4, 1) == 1);
+    CHECK(colorplus_plane_bits(0x03, 4, 0) == 1 && colorplus_plane_bits(0x03, 4, 1) == 2);
+    CHECK(colorplus_plane_bits(0x0F, 4, 0) == 3 && colorplus_plane_bits(0x0F, 4, 1) == 3);
+    CHECK(colorplus_plane_bits(2, 2, 0) == 0 && colorplus_plane_bits(2, 2, 1) == 1);
+    CHECK(colorplus_plane_bits(3, 2, 0) == 1 && colorplus_plane_bits(1, 2, 1) == 0);
+
+    // PGC
+    struct video_mode mode;
+    uint8_t command[PGC_COMMAND_LIMIT];
+
+    pgc_build_mode(&mode);
+    CHECK(mode.device == VIDEO_DEVICE_PGC && mode.model == VIDEO_MODEL_COMMANDS);
+    CHECK(mode.cols == 80 && mode.rows == 30 && mode.char_height == 16 && mode.bpp == 8);
+
+    CHECK(pgc_encode_display(1, command) == 2 && command[0] == 0xD0 && command[1] == 1);
+    CHECK(pgc_encode_clear(4, command) == 2 && command[0] == 0x0F && command[1] == 4);
+    CHECK(pgc_encode_lut(6, 0xAA5500, command) == 5);
+    CHECK(command[0] == 0xEE && command[1] == 6 && command[2] == 0x0A && command[3] == 0x05 && command[4] == 0);
+
+    // IMAGEW: row 0 is at the bottom; a run, or 8 bytes as they are
+    CHECK(pgc_encode_pixels(16, 0, 0xFF, 7, 1, command) == 9);
+    CHECK(command[0] == 0xD9 && command[1] == 0xDF && command[2] == 0x01);
+    CHECK(command[3] == 16 && command[4] == 0 && command[5] == 23 && command[6] == 0);
+    CHECK(command[7] == 7 && command[8] == 7);
+    CHECK(pgc_encode_pixels(0, 479, 0x00, 7, 1, command) == 9 && command[1] == 0 && command[8] == 1);
+    CHECK(pgc_encode_pixels(632, 10, 0x81, 15, 0, command) == 16);
+    CHECK(command[5] == 0x7F && command[6] == 0x02 && command[7] == 0x87);
+    CHECK(command[8] == 15 && command[9] == 0 && command[14] == 0 && command[15] == 15);
+}
+
 int main(void)
 {
     test_app_elf();
@@ -4795,6 +4909,8 @@ int main(void)
     test_vbe_insert_mode();
     test_ibm8514_decode();
     test_xga_decode();
+    test_legacy_video_decode();
+    test_colorplus_pgc_decode();
     test_acpi_rsdp();
     test_acpi_tables();
     test_acpi_fadt();

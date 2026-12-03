@@ -12,8 +12,9 @@
 #include <stdint.h>
 
 // The pure part of the video drivers: the mode list, the VESA BIOS
-// Extensions (VBE) information blocks, the 8514/A and XGA status values
-// and the console colors. Nothing here touches the hardware, so the host
+// Extensions (VBE) information blocks, the 8514/A and XGA status values,
+// the EGA information, the MDA, CGA, EGA and Plantronics ColorPlus modes,
+// the commands of the IBM PGC and the console colors. Nothing here touches the hardware, so the host
 // unit tests can check it.
 
 // The video devices, in the order that VIDMODE lists them
@@ -21,7 +22,11 @@
 #define VIDEO_DEVICE_SVGA   1   // VBE through the video BIOS
 #define VIDEO_DEVICE_8514   2   // IBM 8514/A and compatibles
 #define VIDEO_DEVICE_XGA    3   // IBM XGA (Micro Channel)
-#define VIDEO_DEVICE_COUNT  4
+#define VIDEO_DEVICE_EGA    4   // Without a VGA: the modes are set by the video BIOS
+#define VIDEO_DEVICE_CGA    5
+#define VIDEO_DEVICE_MDA    6
+#define VIDEO_DEVICE_PGC    7   // IBM Professional Graphics Controller, beside its CGA emulation
+#define VIDEO_DEVICE_COUNT  8
 
 // The largest text console: 1280x1024 with 8x16 characters. The screen
 // driver keeps two arrays of this many cells (4 bytes each).
@@ -41,6 +46,7 @@
 #define VIDEO_MODEL_UNCHAINED  3  // VGA Mode X and Mode Y
 #define VIDEO_MODEL_PACKED     4  // Packed pixels or direct color in a framebuffer
 #define VIDEO_MODEL_ENGINE     5  // The 8514/A drawing engine (no framebuffer)
+#define VIDEO_MODEL_COMMANDS   6  // Drawing commands to the IBM PGC (no framebuffer)
 
 // Flags of a mode
 #define VIDEO_FLAG_MONO        0x01  // Two levels: black and white
@@ -49,6 +55,8 @@
 #define VIDEO_FLAG_INTERLACED  0x08
 #define VIDEO_FLAG_LSB_FIRST   0x10  // 1 and 4 bits per pixel: the first pixel in the low bits
 #define VIDEO_FLAG_BANKED      0x20  // A 64 KB window with banks (XGA)
+#define VIDEO_FLAG_LINE_BANKS  0x40  // The odd scan lines are 8 KB after the even ones (CGA)
+#define VIDEO_FLAG_TWO_PLANES  0x80  // Two planes 16 KB apart, each with half of the bits (ColorPlus)
 
 // The bit fields of a direct color pixel
 struct video_pixel_format
@@ -72,7 +80,8 @@ struct video_mode
     uint8_t cols;            // The text console
     uint8_t rows;
     uint8_t char_height;     // 8, 14 or 16
-    uint16_t id;             // The VGA table index, the VBE mode number, or the 8514/A or XGA table index
+    uint16_t id;             // The VGA table index, the VBE mode number, the 8514/A or XGA table
+                             // index, or the BIOS mode number of an EGA, CGA or MDA
     uint32_t address;        // The framebuffer, window or text memory
     uint32_t pitch;          // Bytes per scan line, or per text row
     struct video_pixel_format format;
@@ -137,6 +146,18 @@ uint32_t video_color_value(uint8_t color, const struct video_mode * mode);
 // The attribute of a cell in a mode with two levels: a colored background
 // shows the cell in reverse, other colors are white on black
 uint8_t video_mono_attribute(uint8_t attribute);
+
+// The pixel value (0-3) of a console color in the CGA 320x200 mode with
+// palette 1: black, light cyan, light magenta and white. Blue, green and
+// cyan colors become cyan, red, magenta and brown ones magenta, and the
+// grays, yellow and white become white.
+uint8_t video_cga_color(uint8_t color);
+
+// The attribute of a cell in the CGA 320x200 mode: when the foreground
+// and the background colors differ but get the same pixel value, the
+// foreground becomes black (or white on black), so that the text stays
+// readable
+uint8_t video_cga_attribute(uint8_t attribute);
 
 
 // VESA BIOS Extensions
@@ -264,5 +285,98 @@ char * xga_monitor_name(uint8_t monitor_id);
 // with 4, 8 or 16 bits per pixel, and shows nothing in them.
 #define XGA_MODE_LIMIT 4
 uint8_t xga_build_modes(const struct xga_info * info, struct video_mode * modes);
+
+
+// IBM EGA, CGA and MDA (without a VGA). Their modes are set by the video
+// BIOS (INT 10h, AH = 00h), and the console draws into their memory.
+
+struct ega_info
+{
+    uint16_t memory_kb;      // 64, 128, 192 or 256
+    boolean mono;            // A monochrome display (IBM 5151)
+    boolean high_resolution; // An Enhanced Color Display with 350 lines (IBM 5154)
+    uint8_t switches;        // The configuration switches, 0-0Bh
+};
+
+// Reads what the EGA BIOS gives back for INT 10h, AH = 12h, BL = 10h: BX
+// (BH: 1 for a monochrome display, BL: the memory in 64 KB units less one)
+// and CX (CL: the switches). Returns FALSE without an EGA BIOS, which
+// leaves BL at 10h.
+boolean ega_decode_info(uint16_t bx, uint16_t cx, struct ega_info * info);
+
+// The name of the display: "Enhanced Color Display", "Color Display" or
+// "Monochrome Display"
+char * ega_display_name(const struct ega_info * info);
+
+// The modes of an EGA: on a color display 40x25 and 80x25 text (modes 01h
+// and 03h), 320x200 and 640x200 with 16 colors (0Dh and 0Eh) and, on an
+// Enhanced Color Display with 128 KB or more, 640x350 with 16 colors
+// (10h); on a monochrome display 80x25 text (07h). Returns how many were
+// written (at most EGA_MODE_LIMIT).
+#define EGA_MODE_LIMIT 5
+uint8_t ega_build_modes(const struct ega_info * info, struct video_mode * modes);
+
+// The modes of a CGA: 40x25 and 80x25 text (modes 01h and 03h), 320x200
+// with 4 colors (04h) and 640x200 with 2 (06h). Returns 4.
+#define CGA_MODE_LIMIT 4
+uint8_t cga_build_modes(struct video_mode * modes);
+
+// The mode of an MDA: 80x25 monochrome text (mode 07h). Returns 1.
+uint8_t mda_build_modes(struct video_mode * modes);
+
+
+// Plantronics ColorPlus: a CGA with 32 KB, whose two extra modes are BIOS
+// mode 04h with its mode register (3DDh) set. Their id is the BIOS mode
+// with the value of 3DDh in the high byte. Each plane is laid out like the
+// memory of a CGA graphics mode, with half of the bits of a pixel.
+
+#define COLORPLUS_MODE_PORT   0x3DD
+#define COLORPLUS_320x200x16  0x10    // Bits of the mode register
+#define COLORPLUS_640x200x4   0x20
+#define COLORPLUS_PLANE_SIZE  0x4000  // The second plane is at 0xBC000
+
+// The modes: 320x200 with 16 colors and 640x200 with 4 (the colors of
+// the CGA's 320x200 mode with palette 1). Returns COLORPLUS_MODE_LIMIT.
+#define COLORPLUS_MODE_LIMIT 2
+uint8_t colorplus_build_modes(struct video_mode * modes);
+
+// The bits of a pixel value (the console color with 4 bits per pixel, or
+// 0-3 with 2) in a plane (0 at 0xB8000, 1 at 0xBC000): with 16 colors the
+// first plane has red and green and the second blue and intensity, two
+// bits each; with 4 colors each plane has one bit, the first the low one
+uint8_t colorplus_plane_bits(uint8_t value, uint8_t bpp, uint8_t plane);
+
+
+// IBM Professional Graphics Controller (PGC). The host writes commands
+// into a FIFO of the shared memory at 0xC6000, here in its hexadecimal
+// form. The screen is 640x480 with 256 colors; its row 0 is at the bottom.
+
+#define PGC_WIDTH   640
+#define PGC_HEIGHT  480
+
+// The longest command that the encoders write
+#define PGC_COMMAND_LIMIT 16
+
+// The command bytes that switch the PGC to hexadecimal commands ("CX ");
+// they are taken in both forms
+#define PGC_HEX_MODE_COMMAND "CX "
+
+// The mode of the PGC: 640x480 with 16 of its colors, 80x30 characters
+void pgc_build_mode(struct video_mode * mode);
+
+// The commands, written to out; each returns its length in bytes.
+// DISPLA: 0 shows the PGC's own screen, 1 that of the CGA emulation.
+uint8_t pgc_encode_display(uint8_t cga, uint8_t * out);
+
+// CLEARS: the whole screen in a color
+uint8_t pgc_encode_clear(uint8_t color, uint8_t * out);
+
+// LUT: a palette entry from 0xRRGGBB (4 bits a component on the PGC)
+uint8_t pgc_encode_lut(uint8_t index, uint32_t rgb, uint8_t * out);
+
+// IMAGEW: 8 pixels at x of the scan line y (from the top of the screen):
+// set bits get the foreground, the others the background
+uint8_t pgc_encode_pixels(uint16_t x, uint16_t y, uint8_t bits, uint8_t foreground, uint8_t background,
+                          uint8_t * out);
 
 #endif

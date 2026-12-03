@@ -114,12 +114,7 @@ static void set_hardware_cursor_shape(void)
     uint8_t start = (cursor_start_line > last_line) ? last_line : cursor_start_line;
     uint8_t end = (cursor_end_line > last_line) ? last_line : cursor_end_line;
 
-    uint16_t port = display_crtc_port();
-
-    port_byte_out(port, 0x0a);
-    port_byte_out((uint16_t) (port + 1), (port_byte_in((uint16_t) (port + 1)) & 0xc0) | start);
-    port_byte_out(port, 0x0b);
-    port_byte_out((uint16_t) (port + 1), (port_byte_in((uint16_t) (port + 1)) & 0xe0) | end);
+    display_set_cursor_shape(start, end);
 }
 
 static void hide_cursor(void)

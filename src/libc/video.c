@@ -8,6 +8,7 @@
 
 #include "boolean.h"
 #include "../cpu/ports.h"
+#include "../drivers/legacy_video.h"
 #include "../drivers/screen.h"
 
 // VGA Miscellaneous Output Register (read port). It is readable only on
@@ -38,18 +39,27 @@ enum video_types get_video_type(void)
 
     uint8_t video_type_bits = get_video_colored_type();
     boolean vga = is_vga_present();
+    struct ega_info ega;
 
     if (vga && (video_type_bits == 0x30 || forced_mono))
     {
         video_type = VIDEO_TYPE_VGA_MONO;
     }
-    else if (video_type_bits == 0x30)
-    {
-        video_type = VIDEO_TYPE_MONO;
-    }
-    else if ((video_type_bits == 0x00 || video_type_bits == 0x20) && vga)
+    else if (vga)
     {
         video_type = VIDEO_TYPE_VGA;
+    }
+    else if (ega_detect(&ega))
+    {
+        video_type = ega.mono ? VIDEO_TYPE_EGA_MONO : VIDEO_TYPE_EGA;
+    }
+    else if (video_type_bits == 0x30 && legacy_crtc_present(LEGACY_CRTC_MONO))
+    {
+        video_type = VIDEO_TYPE_MDA;
+    }
+    else if (video_type_bits != 0x30 && legacy_crtc_present(LEGACY_CRTC_COLOR))
+    {
+        video_type = VIDEO_TYPE_CGA;
     }
     else
     {
@@ -57,4 +67,23 @@ enum video_types get_video_type(void)
     }
 
     return video_type;
+}
+
+uint8_t video_type_device(enum video_types type)
+{
+    switch (type)
+    {
+        case VIDEO_TYPE_VGA:
+        case VIDEO_TYPE_VGA_MONO:
+            return VIDEO_DEVICE_VGA;
+        case VIDEO_TYPE_EGA:
+        case VIDEO_TYPE_EGA_MONO:
+            return VIDEO_DEVICE_EGA;
+        case VIDEO_TYPE_CGA:
+            return VIDEO_DEVICE_CGA;
+        case VIDEO_TYPE_MDA:
+            return VIDEO_DEVICE_MDA;
+        default:
+            return VIDEO_DEVICE_COUNT;
+    }
 }

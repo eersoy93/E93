@@ -11,14 +11,23 @@
 
 enum video_types {
     VIDEO_TYPE_VGA = 1,      // VGA compatible card with a color display
-    VIDEO_TYPE_MONO = 2,     // Monochrome card without VGA, such as MDA (not supported)
-    VIDEO_TYPE_UNKNOWN = 3,  // CGA, EGA or unknown display (not supported)
+    VIDEO_TYPE_MDA = 2,      // MDA, or another monochrome card without VGA and EGA
+    VIDEO_TYPE_UNKNOWN = 3,  // No card that E93 supports
     VIDEO_TYPE_VGA_MONO = 4, // VGA compatible card with a monochrome display
+    VIDEO_TYPE_EGA = 5,      // EGA with a color display
+    VIDEO_TYPE_EGA_MONO = 6, // EGA with a monochrome display
+    VIDEO_TYPE_CGA = 7,
 };
 
 // The type is found at the first call and kept: later mode changes (such
-// as to a monochrome mode) do not change it
+// as to a monochrome mode) do not change it. Without a VGA, the first call
+// asks the video BIOS for an EGA, so the Multiboot information must have
+// been read before.
 enum video_types get_video_type(void);
+
+// The display device of the type (VIDEO_DEVICE_VGA, _EGA, _CGA or _MDA of
+// drivers/video_decode.h), or VIDEO_DEVICE_COUNT for VIDEO_TYPE_UNKNOWN
+uint8_t video_type_device(enum video_types type);
 
 // Takes the display for a monochrome one, whatever the BIOS says (the
 // kernel command line parameter mono=1). Call it before get_video_type().

@@ -367,16 +367,30 @@ static void reserve_interface_ports(void)
     }
 }
 
-// VGA is not listed, as it cannot be told whether it is an ISA card
+// The video card is not listed: a VGA cannot be told to be an ISA card,
+// and the others are known from the BIOS
 static void reserve_video(void)
 {
-    if (get_video_type() == VIDEO_TYPE_VGA)
+    switch (get_video_type())
     {
-        reserve(0x3C0, 0x3DF);
-    }
-    else if (get_video_type() == VIDEO_TYPE_VGA_MONO)
-    {
-        reserve(0x3B0, 0x3DF);  // The monochrome ports too
+        case VIDEO_TYPE_VGA:
+        case VIDEO_TYPE_EGA:
+            reserve(0x3C0, 0x3DF);
+            break;
+        case VIDEO_TYPE_VGA_MONO:
+            reserve(0x3B0, 0x3DF);  // The monochrome ports too
+            break;
+        case VIDEO_TYPE_EGA_MONO:
+            reserve(0x3B0, 0x3CF);
+            break;
+        case VIDEO_TYPE_CGA:
+            reserve(0x3D0, 0x3DF);
+            break;
+        case VIDEO_TYPE_MDA:
+            reserve(0x3B0, 0x3BF);
+            break;
+        default:
+            break;
     }
 }
 

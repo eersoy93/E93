@@ -255,6 +255,11 @@ uint32_t video_color_value(uint8_t color, const struct video_mode * mode)
         return (mode->model == VIDEO_MODEL_PACKED && mode->bpp == 1) ? 1 : 0x0F;
     }
 
+    if (mode->model == VIDEO_MODEL_PACKED && mode->bpp == 2)
+    {
+        return video_cga_color(color);
+    }
+
     if (mode->model != VIDEO_MODEL_PACKED || mode->bpp <= 8)
     {
         return color;
@@ -282,6 +287,29 @@ uint8_t video_mono_attribute(uint8_t attribute)
     }
 
     return (attribute & 0x0F) ? 0x0F : 0x00;
+}
+
+uint8_t video_cga_color(uint8_t color)
+{
+    // Indexed by the console color: black, blue, green, cyan, red,
+    // magenta, brown, light gray, then the bright ones
+    static const uint8_t values[16] = {0, 1, 1, 1, 2, 2, 2, 3, 3, 1, 1, 1, 2, 2, 3, 3};
+
+    return values[color & 0x0F];
+}
+
+uint8_t video_cga_attribute(uint8_t attribute)
+{
+    uint8_t foreground = attribute & 0x0F;
+    uint8_t background = (attribute >> 4) & 0x07;
+    uint8_t background_value = video_cga_color(background);
+
+    if (foreground == background || video_cga_color(foreground) != background_value)
+    {
+        return attribute;
+    }
+
+    return (uint8_t) ((attribute & 0xF0) | ((background_value == 0) ? 0x0F : 0x00));
 }
 
 
@@ -826,4 +854,252 @@ uint8_t xga_build_modes(const struct xga_info * info, struct video_mode * modes)
     }
 
     return count;
+}
+
+
+// IBM EGA, CGA and MDA
+
+// The EGA switches with an Enhanced Color Display in its 350 line mode:
+// with the EGA as the second adapter (beside an MDA) or as the first one
+#define EGA_SWITCHES_HIGH_SECOND  0x03
+#define EGA_SWITCHES_HIGH_FIRST   0x09
+
+boolean ega_decode_info(uint16_t bx, uint16_t cx, struct ega_info * info)
+{
+    uint8_t memory = (uint8_t) (bx & 0xFF);
+    uint8_t display = (uint8_t) (bx >> 8);
+
+    // Without an EGA BIOS the registers come back as they were given
+    if (memory > 3 || display > 1)
+    {
+        return FALSE;
+    }
+
+    info->memory_kb = (uint16_t) (64 * (memory + 1));
+    info->mono = (display == 1);
+    info->switches = (uint8_t) (cx & 0x0F);
+    info->high_resolution = !info->mono && (info->switches == EGA_SWITCHES_HIGH_SECOND ||
+                                            info->switches == EGA_SWITCHES_HIGH_FIRST);
+    return TRUE;
+}
+
+char * ega_display_name(const struct ega_info * info)
+{
+    if (info->mono)
+    {
+        return "Monochrome Display";
+    }
+
+    return info->high_resolution ? "Enhanced Color Display" : "Color Display";
+}
+
+// A mode of the BIOS: text modes have the size in characters, graphics
+// modes in pixels
+static void legacy_mode(struct video_mode * mode, uint8_t device, uint8_t bios_mode, uint8_t model, uint8_t bpp,
+                        uint16_t width, uint16_t height, uint8_t char_height)
+{
+    mode->device = device;
+    mode->model = model;
+    mode->flags = 0;
+    mode->bpp = bpp;
+    mode->width = width;
+    mode->height = height;
+    mode->id = bios_mode;
+    mode->format = (struct video_pixel_format) {0, 0, 0, 0, 0, 0};
+
+    if (model == VIDEO_MODEL_TEXT)
+    {
+        mode->cols = (uint8_t) width;
+        mode->rows = (uint8_t) height;
+        mode->char_height = char_height;
+        mode->address = 0xB8000;
+        mode->pitch = (uint32_t) width * 2;
+        return;
+    }
+
+    video_set_console_size(mode);
+
+    if (model == VIDEO_MODEL_PLANAR)
+    {
+        // 8 pixels of a plane in a byte
+        mode->address = 0xA0000;
+        mode->pitch = width / 8u;
+    }
+    else
+    {
+        // The even scan lines at 0xB8000 and the odd ones at 0xBA000
+        mode->flags = VIDEO_FLAG_LINE_BANKS;
+        mode->address = 0xB8000;
+        mode->pitch = (uint32_t) width * bpp / 8;
+    }
+}
+
+static void mono_text_mode(struct video_mode * mode, uint8_t device)
+{
+    legacy_mode(mode, device, 0x07, VIDEO_MODEL_TEXT, 0, 80, 25, 14);
+    mode->flags = VIDEO_FLAG_MONO;
+    mode->address = 0xB0000;
+}
+
+uint8_t ega_build_modes(const struct ega_info * info, struct video_mode * modes)
+{
+    if (info->mono)
+    {
+        mono_text_mode(&modes[0], VIDEO_DEVICE_EGA);
+        return 1;
+    }
+
+    // 350 lines give characters of 14 scan lines, 200 lines 8
+    uint8_t char_height = info->high_resolution ? 14 : 8;
+    uint8_t count = 0;
+
+    legacy_mode(&modes[count++], VIDEO_DEVICE_EGA, 0x01, VIDEO_MODEL_TEXT, 0, 40, 25, char_height);
+    legacy_mode(&modes[count++], VIDEO_DEVICE_EGA, 0x03, VIDEO_MODEL_TEXT, 0, 80, 25, char_height);
+    legacy_mode(&modes[count++], VIDEO_DEVICE_EGA, 0x0D, VIDEO_MODEL_PLANAR, 4, 320, 200, 0);
+    legacy_mode(&modes[count++], VIDEO_DEVICE_EGA, 0x0E, VIDEO_MODEL_PLANAR, 4, 640, 200, 0);
+
+    // 28000 bytes a plane; with 64 KB the mode has only 4 colors
+    if (info->high_resolution && info->memory_kb >= 128)
+    {
+        legacy_mode(&modes[count++], VIDEO_DEVICE_EGA, 0x10, VIDEO_MODEL_PLANAR, 4, 640, 350, 0);
+    }
+
+    return count;
+}
+
+uint8_t cga_build_modes(struct video_mode * modes)
+{
+    legacy_mode(&modes[0], VIDEO_DEVICE_CGA, 0x01, VIDEO_MODEL_TEXT, 0, 40, 25, 8);
+    legacy_mode(&modes[1], VIDEO_DEVICE_CGA, 0x03, VIDEO_MODEL_TEXT, 0, 80, 25, 8);
+    legacy_mode(&modes[2], VIDEO_DEVICE_CGA, 0x04, VIDEO_MODEL_PACKED, 2, 320, 200, 0);
+    legacy_mode(&modes[3], VIDEO_DEVICE_CGA, 0x06, VIDEO_MODEL_PACKED, 1, 640, 200, 0);
+    modes[3].flags |= VIDEO_FLAG_MONO;
+    return CGA_MODE_LIMIT;
+}
+
+uint8_t mda_build_modes(struct video_mode * modes)
+{
+    mono_text_mode(&modes[0], VIDEO_DEVICE_MDA);
+    return 1;
+}
+
+
+// Plantronics ColorPlus
+
+uint8_t colorplus_build_modes(struct video_mode * modes)
+{
+    legacy_mode(&modes[0], VIDEO_DEVICE_CGA, 0x04, VIDEO_MODEL_PACKED, 4, 320, 200, 0);
+    legacy_mode(&modes[1], VIDEO_DEVICE_CGA, 0x04, VIDEO_MODEL_PACKED, 2, 640, 200, 0);
+
+    // Each plane has 80 bytes a scan line
+    for (uint8_t i = 0; i < COLORPLUS_MODE_LIMIT; i++)
+    {
+        modes[i].flags |= VIDEO_FLAG_TWO_PLANES;
+        modes[i].pitch = 80;
+    }
+
+    modes[0].id = (uint16_t) ((COLORPLUS_320x200x16 << 8) | 0x04);
+    modes[1].id = (uint16_t) ((COLORPLUS_640x200x4 << 8) | 0x04);
+    return COLORPLUS_MODE_LIMIT;
+}
+
+uint8_t colorplus_plane_bits(uint8_t value, uint8_t bpp, uint8_t plane)
+{
+    if (bpp == 2)
+    {
+        return (uint8_t) ((value >> plane) & 0x01);
+    }
+
+    // The console colors are IRGB
+    uint8_t intensity = (value >> 3) & 1;
+    uint8_t red = (value >> 2) & 1;
+    uint8_t green = (value >> 1) & 1;
+    uint8_t blue = value & 1;
+
+    return (plane == 0) ? (uint8_t) ((red << 1) | green) : (uint8_t) ((blue << 1) | intensity);
+}
+
+
+// IBM Professional Graphics Controller
+
+// Hexadecimal opcodes
+#define PGC_OPCODE_CLEARS  0x0F
+#define PGC_OPCODE_DISPLA  0xD0
+#define PGC_OPCODE_IMAGEW  0xD9
+#define PGC_OPCODE_LUT     0xEE
+
+void pgc_build_mode(struct video_mode * mode)
+{
+    mode->device = VIDEO_DEVICE_PGC;
+    mode->model = VIDEO_MODEL_COMMANDS;
+    mode->flags = 0;
+    mode->bpp = 8;
+    mode->width = PGC_WIDTH;
+    mode->height = PGC_HEIGHT;
+    mode->id = 0;
+    mode->address = 0;
+    mode->pitch = 0;
+    mode->format = (struct video_pixel_format) {0, 0, 0, 0, 0, 0};
+    video_set_console_size(mode);
+}
+
+uint8_t pgc_encode_display(uint8_t cga, uint8_t * out)
+{
+    out[0] = PGC_OPCODE_DISPLA;
+    out[1] = cga ? 1 : 0;
+    return 2;
+}
+
+uint8_t pgc_encode_clear(uint8_t color, uint8_t * out)
+{
+    out[0] = PGC_OPCODE_CLEARS;
+    out[1] = color;
+    return 2;
+}
+
+uint8_t pgc_encode_lut(uint8_t index, uint32_t rgb, uint8_t * out)
+{
+    out[0] = PGC_OPCODE_LUT;
+    out[1] = index;
+    out[2] = (uint8_t) ((rgb >> 20) & 0x0F);
+    out[3] = (uint8_t) ((rgb >> 12) & 0x0F);
+    out[4] = (uint8_t) ((rgb >> 4) & 0x0F);
+    return 5;
+}
+
+static uint8_t put_word(uint8_t * out, uint8_t length, uint16_t value)
+{
+    out[length] = (uint8_t) value;
+    out[length + 1] = (uint8_t) (value >> 8);
+    return (uint8_t) (length + 2);
+}
+
+uint8_t pgc_encode_pixels(uint16_t x, uint16_t y, uint8_t bits, uint8_t foreground, uint8_t background,
+                          uint8_t * out)
+{
+    uint8_t length = 1;
+
+    out[0] = PGC_OPCODE_IMAGEW;
+    length = put_word(out, length, (uint16_t) (PGC_HEIGHT - 1 - y));
+    length = put_word(out, length, x);
+    length = put_word(out, length, (uint16_t) (x + 7));
+
+    // The pixels are run-length coded: a byte below 80h repeats the next
+    // byte that many times and once more, from 80h up that many less 7Fh
+    // bytes follow as they are
+    if (bits == 0x00 || bits == 0xFF)
+    {
+        out[length++] = 7;
+        out[length++] = bits ? foreground : background;
+        return length;
+    }
+
+    out[length++] = 0x80 + 7;
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        out[length++] = (bits & (0x80 >> i)) ? foreground : background;
+    }
+
+    return length;
 }

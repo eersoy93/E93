@@ -108,24 +108,28 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
         video_force_mono();
     }
 
-    // Without a VGA card the BIOS text mode is kept; init() stops E93 then
+    // Without a video card that E93 supports the BIOS text mode is kept;
+    // init() stops E93 then
     enum video_types video_type = get_video_type();
+    uint8_t video_device = video_type_device(video_type);
     uint8_t video_mode_set = TRUE;
 
-    if (video_type == VIDEO_TYPE_VGA || video_type == VIDEO_TYPE_VGA_MONO)
+    if (video_device != VIDEO_DEVICE_COUNT)
     {
-        display_init(TRUE, video_type == VIDEO_TYPE_VGA_MONO);
+        display_init(video_device, video_type == VIDEO_TYPE_VGA_MONO || video_type == VIDEO_TYPE_EGA_MONO ||
+                                       video_type == VIDEO_TYPE_MDA);
+
+        // The 80x25 text entry of the GRUB menu starts in the default mode:
+        // monochrome text on a monochrome display (other modes are shown
+        // in grays), and the 80x25 text mode of an EGA, CGA or MDA
+        if (video_mode == VGA_MODE_DEFAULT)
+        {
+            video_mode = display_default_mode();
+        }
 
         if (display_find_mode(video_mode) == NULL)
         {
             video_mode_valid = (video_mode_str == NULL);
-            video_mode = display_default_mode();
-        }
-
-        // A monochrome display starts in monochrome text for the 80x25
-        // text entry of the GRUB menu too; other modes are shown in grays
-        if (video_mode == VGA_MODE_DEFAULT)
-        {
             video_mode = display_default_mode();
         }
 
