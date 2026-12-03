@@ -50,16 +50,6 @@ Both images boot with GRUB 2 and use the same menu (`src/grub.cfg`).
 
 `A:` and `B:` are the floppy drives, hard disk volumes start at `C:`, and the CD-ROM gets the next letter (at least `D:`). The CD-ROM is the current drive at startup.
 
-## Features
-
-- Reads ISO 9660 (Rock Ridge, Joliet), UDF, FAT12/16/32, exFAT and FATX/XTAF; writes FAT, exFAT and FATX/XTAF (MKDIR, RMDIR, NEWFILE, COPY, MOVE, DEL).
-- VIDMODE lists and sets the VGA, Super VGA, 8514/A and XGA video modes. The GRUB parameters `video_mode=N` and `mono=1` choose the starting mode and a monochrome display.
-- PCIDEVS shows PCI device names from `/etc/pci.ids`.
-- AUDIODEVS and AUDIOTEST list and test the audio devices.
-- The shell and the applications run in user mode (ring 3), each in segments of its own memory, and call the kernel with system calls (`INT 80h`). `RUN <file>` runs an application: `RUN \APPS\E93HELLO.elf` prints "Hello, World!". The applications are in `src/apps` and in `/apps` on both images.
-
-`HELP` lists all commands.
-
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). The sources used are in [REFERENCES.md](REFERENCES.md).
