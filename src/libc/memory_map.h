@@ -109,17 +109,18 @@ struct memory_usage
     uint32_t total_kb;
     uint32_t low_kb;
     uint32_t kernel_kb;     // The kernel image
+    uint32_t modules_kb;    // The boot modules after the kernel image (the shell), up to the heap
     uint32_t heap_kb;       // What the heap has given
-    uint32_t used_kb;       // kernel_kb + heap_kb
+    uint32_t used_kb;       // kernel_kb + modules_kb + heap_kb
     uint32_t free_kb;
     uint32_t heap_free_kb;  // What the heap can still give
 };
 
-// Counts the memory of the map, of the kernel image and of the heap, which
-// has given the bytes from kernel_end up to heap_next and can give more up
-// to heap_end
+// Counts the memory of the map, of the kernel image, of the boot modules
+// (from kernel_end up to heap_start) and of the heap, which has given the
+// bytes from heap_start up to heap_next and can give more up to heap_end
 void memory_usage_count(struct memory_map * map, uint32_t kernel_start, uint32_t kernel_end,
-                        uint32_t heap_next, uint32_t heap_end, struct memory_usage * usage);
+                        uint32_t heap_start, uint32_t heap_next, uint32_t heap_end, struct memory_usage * usage);
 
 // Returns the name of a type, such as "Available", or NULL if it has none
 char * memory_type_name(uint32_t type);

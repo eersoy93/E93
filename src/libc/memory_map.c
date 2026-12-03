@@ -318,7 +318,7 @@ static uint32_t kb_rounded_up(uint32_t bytes)
 }
 
 void memory_usage_count(struct memory_map * map, uint32_t kernel_start, uint32_t kernel_end,
-                        uint32_t heap_next, uint32_t heap_end, struct memory_usage * usage)
+                        uint32_t heap_start, uint32_t heap_next, uint32_t heap_end, struct memory_usage * usage)
 {
     usage->total = memory_map_available(map, 0, MEMORY_4_GB);
     usage->low = memory_map_available(map, 0, MEMORY_1_MB);
@@ -329,8 +329,9 @@ void memory_usage_count(struct memory_map * map, uint32_t kernel_start, uint32_t
     usage->low_kb = (uint32_t) (usage->low >> 10);
 
     usage->kernel_kb = (kernel_end > kernel_start) ? kb_rounded_up(kernel_end - kernel_start) : 0;
-    usage->heap_kb = (heap_next > kernel_end) ? kb_rounded_up(heap_next - kernel_end) : 0;
-    usage->used_kb = usage->kernel_kb + usage->heap_kb;
+    usage->modules_kb = (heap_start > kernel_end) ? kb_rounded_up(heap_start - kernel_end) : 0;
+    usage->heap_kb = (heap_next > heap_start) ? kb_rounded_up(heap_next - heap_start) : 0;
+    usage->used_kb = usage->kernel_kb + usage->modules_kb + usage->heap_kb;
     usage->free_kb = (usage->total_kb > usage->used_kb) ? usage->total_kb - usage->used_kb : 0;
     usage->heap_free_kb = (heap_end > heap_next) ? (heap_end - heap_next) >> 10 : 0;
 }

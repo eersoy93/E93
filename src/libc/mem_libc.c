@@ -131,10 +131,15 @@ static boolean print_kb_line(char * label, uint32_t kb, char * comment)
     return pager_println("", OUTPUT_COLOR);
 }
 
-// The heap, from the end of the kernel image
+// The heap, from the end of the kernel image or after the boot modules
+static uint32_t heap_start(void)
+{
+    return (memory_heap_start != 0) ? memory_heap_start : (uint32_t) kernel_end;
+}
+
 static uint32_t heap_next(void)
 {
-    return (free_memory_address != 0) ? free_memory_address : (uint32_t) kernel_end;
+    return (free_memory_address != 0) ? free_memory_address : heap_start();
 }
 
 // The bit of /V from switches_parse()
@@ -160,7 +165,7 @@ void memory_command(char * arguments)
 
     struct memory_usage usage;
 
-    memory_usage_count(&memory_map, (uint32_t) kernel_start, (uint32_t) kernel_end, heap_next(),
+    memory_usage_count(&memory_map, (uint32_t) kernel_start, (uint32_t) kernel_end, heap_start(), heap_next(),
                        memory_heap_end, &usage);
 
     pager_start();
@@ -182,6 +187,7 @@ void memory_command(char * arguments)
     // A blank line between the groups of lines
     if (!pager_println("", OUTPUT_COLOR) || !print_kb_line("Used memory:", usage.used_kb, NULL)
         || !print_kb_line("  Kernel image:", usage.kernel_kb, "(code, data, BSS and stack)")
+        || !print_kb_line("  Boot modules:", usage.modules_kb, "(the shell)")
         || !print_kb_line("  Kernel heap:", usage.heap_kb, "(given by kmalloc)"))
     {
         return;
@@ -385,13 +391,28 @@ static boolean print_kernel(void)
         return FALSE;
     }
 
+    // The boot modules (the shell's ELF file) that the boot loader put
+    // after the kernel image, up to the next 4 KB; the heap starts there
+    uint32_t start_of_heap = heap_start();
+
+    if (start_of_heap > end && !print_image_line("Boot modules:", end, start_of_heap, ", the shell"))
+    {
+        return FALSE;
+    }
+
     if (memory_heap_end <= end)
     {
         return pager_println("Kernel heap:      none: the kernel is not in available RAM", OUTPUT_COLOR);
     }
 
-    return print_left("Kernel heap:", 18) && print_address_range(end, memory_heap_end, 8)
-           && pager_print(", ", OUTPUT_COLOR) && print_size(next - end) && pager_println(" given", OUTPUT_COLOR);
+    if (memory_heap_end <= start_of_heap)
+    {
+        return pager_println("Kernel heap:      none: the boot modules fill the RAM", OUTPUT_COLOR);
+    }
+
+    return print_left("Kernel heap:", 18) && print_address_range(start_of_heap, memory_heap_end, 8)
+           && pager_print(", ", OUTPUT_COLOR) && print_size(next - start_of_heap)
+           && pager_println(" given", OUTPUT_COLOR);
 }
 
 void memory_map_command(void)

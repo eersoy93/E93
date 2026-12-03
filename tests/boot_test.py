@@ -626,7 +626,9 @@ def command_rows(monitor, dump_path, command):
 def read_memmap(monitor, dump_path, digits):
     """Runs MEMMAP, checks its output and returns what it shows: the ranges
     (first and last address, type), the kernel image (start, end), the
-    heap (start, end) and how much the heap has given (as MEMMAP shows it)."""
+    heap (start, end) and how much the heap has given (as MEMMAP shows it).
+    The boot modules (the shell) are from the end of the kernel image up
+    to the start of the heap."""
     rows = command_rows(monitor, dump_path, "memmap")
     text = "\n".join(rows)
     for row in rows:
@@ -685,11 +687,15 @@ def read_memmap(monitor, dump_path, digits):
     first, last, type_name = ranges[kernel_range]
     assert type_name == "Available" and first <= kernel[0] and kernel[1] <= last + 1, text
 
-    match = re.fullmatch(r"Kernel heap:      0x([0-9A-F]{8})-0x([0-9A-F]{8}), (.+) given", rows[index + 5])
+    # The shell's module after the kernel image, up to the next 4 KB
+    modules = image_line("Boot modules:", rows[index + 5].replace(", the shell", ""))
+    assert rows[index + 5].endswith(", the shell"), text
+    assert modules[0] == kernel[1] and modules[1] > modules[0] and modules[1] % 4096 == 0, text
+    match = re.fullmatch(r"Kernel heap:      0x([0-9A-F]{8})-0x([0-9A-F]{8}), (.+) given", rows[index + 6])
     assert match, text
     heap = (int(match.group(1), 16), int(match.group(2), 16) + 1)
-    assert heap[0] == kernel[1] and heap[1] == min(last + 1, 0xFFFFF000), text
-    assert len(rows) == index + 6, text
+    assert heap[0] == modules[1] and heap[1] == min(last + 1, 0xFFFFF000), text
+    assert len(rows) == index + 7, text
     return ranges, kernel, heap, match.group(3)
 
 
@@ -742,16 +748,17 @@ def check_memory(monitor, dump_path, megabytes, page_kb=None):
     assert numbers["From 1 MB up"] == numbers["Total memory"] - numbers["Below 1 MB"], text
     assert numbers["Kernel image"] == (kernel[1] - kernel[0]) // 1024, text
     assert numbers["Kernel heap"] == 0, text
-    assert numbers["Used memory"] == numbers["Kernel image"], text
+    assert numbers["Boot modules"] == (heap[0] - kernel[1]) // 1024, text
+    assert numbers["Used memory"] == numbers["Kernel image"] + numbers["Boot modules"], text
     assert numbers["Free memory"] == numbers["Total memory"] - numbers["Used memory"], text
     assert numbers["For the heap"] == (heap[1] - heap[0]) // 1024, text
     # Only the numbers: the explanations are in README.md
     assert rows[0].startswith("Total memory:") and rows[-1].startswith("Above 4 GB:" if above_4gb else "  For the heap:"), \
         text
     # The groups of lines are between blank lines: total, used, free, above 4 GB
-    groups = [rows[0:3], rows[4:7], rows[8:10]] + ([rows[11:12]] if above_4gb else [])
-    assert len(rows) == (12 if above_4gb else 10), text
-    assert all(rows[index] == "" for index in ((3, 7, 10) if above_4gb else (3, 7))), text
+    groups = [rows[0:3], rows[4:8], rows[9:11]] + ([rows[12:13]] if above_4gb else [])
+    assert len(rows) == (13 if above_4gb else 11), text
+    assert all(rows[index] == "" for index in ((3, 8, 11) if above_4gb else (3, 8))), text
     assert [group[0].split(":")[0] for group in groups] == ["Total memory", "Used memory", "Free memory",
                                                            "Above 4 GB"][:len(groups)], text
     assert not any(row.startswith(("Total is", "Used is", "reserved, ACPI")) for row in rows), text
@@ -785,7 +792,8 @@ def check_memory(monitor, dump_path, megabytes, page_kb=None):
     assert given == format_size(used), given
     rows, numbers = read_mem(monitor, dump_path)
     assert numbers["Kernel heap"] == (used + 1023) // 1024, "\n".join(rows)
-    assert numbers["Used memory"] == numbers["Kernel image"] + numbers["Kernel heap"], "\n".join(rows)
+    assert numbers["Used memory"] == (numbers["Kernel image"] + numbers["Boot modules"] +
+                                      numbers["Kernel heap"]), "\n".join(rows)
     assert numbers["For the heap"] == (heap[1] - heap[0] - used) // 1024, "\n".join(rows)
     if page_kb is not None:
         assert numbers["For the heap"] < 4, "\n".join(rows)

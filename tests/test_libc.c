@@ -519,7 +519,7 @@ static void test_memory_usage(void)
     uint32_t length = put_qemu_map(map_buffer, 0);
 
     memory_map_read(&map, map_buffer, length);
-    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x7FE0000, &usage);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000, 0x7FE0000, &usage);
     CHECK(usage.total == 0x9FC00 + 0x7EE0000 && usage.above_4gb == 0);
     CHECK(usage.total_kb == 130559 && usage.low_kb == 639);
     CHECK(usage.kernel_kb == 300 && usage.heap_kb == 0 && usage.used_kb == 300);
@@ -527,9 +527,15 @@ static void test_memory_usage(void)
     CHECK(usage.heap_free_kb == (0x7FE0000 - 0x14B000) / 1024);
 
     // What is used is rounded up, the rest down
-    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000 + 1000, 0x7FE0000, &usage);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000 + 1000, 0x7FE0000, &usage);
     CHECK(usage.heap_kb == 1 && usage.used_kb == 301 && usage.free_kb == 130258);
     CHECK(usage.heap_free_kb == (0x7FE0000 - 0x14B000 - 1000) / 1024);
+
+    // A boot module after the kernel image: the heap starts after it
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14F000, 0x14F000 + 1000, 0x7FE0000, &usage);
+    CHECK(usage.kernel_kb == 300 && usage.modules_kb == 16 && usage.heap_kb == 1);
+    CHECK(usage.used_kb == 317 && usage.free_kb == 130242);
+    CHECK(usage.heap_free_kb == (0x7FE0000 - 0x14F000 - 1000) / 1024);
 
     // RAM above 4 GB is not in the total; a range across 4 GB is split
     length = 0;
@@ -539,7 +545,7 @@ static void test_memory_usage(void)
     length = put_entry(map_buffer, length, 20, 0x120000000ULL, 0x140000000ULL, MEMORY_TYPE_AVAILABLE);
     memory_map_read(&map, map_buffer, length);
     CHECK(map.count == 3);
-    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0xFFFFF000, &usage);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000, 0xFFFFF000, &usage);
     CHECK(usage.total == 0x9FC00 + 0xBFF00000ULL + 0x20000000);
     CHECK(usage.above_4gb == 0x20000000 + 0x140000000ULL);
     CHECK(usage.total_kb == 639 + 3 * 1024 * 1024 - 1024 + 512 * 1024);
@@ -547,12 +553,12 @@ static void test_memory_usage(void)
     // All 4 GB is still counted in 32 bits of KB
     length = put_entry(map_buffer, 0, 20, 0x0, MEMORY_4_GB, MEMORY_TYPE_AVAILABLE);
     memory_map_read(&map, map_buffer, length);
-    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0xFFFFF000, &usage);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000, 0xFFFFF000, &usage);
     CHECK(usage.total_kb == 4 * 1024 * 1024 && usage.free_kb == 4 * 1024 * 1024 - 300);
 
     // The smallest machine: 1 MB, less than the kernel needs
     memory_map_from_sizes(&map, 640, 0);
-    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000, &usage);
+    memory_usage_count(&map, 0x100000, 0x14B000, 0x14B000, 0x14B000, 0x14B000, &usage);
     CHECK(usage.total_kb == 640 && usage.used_kb == 300 && usage.free_kb == 340);
     CHECK(usage.heap_free_kb == 0);
 }

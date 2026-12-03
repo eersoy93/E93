@@ -12,6 +12,9 @@ extern uint8_t kernel_end[];
 // Next free address; 0 means "not initialized yet" and starts after the kernel
 uint32_t free_memory_address = 0;
 
+// Start of the heap; 0 means the end of the kernel image
+uint32_t memory_heap_start = 0;
+
 // End of the heap; 0 until the memory map is read, and no memory is given then
 uint32_t memory_heap_end = 0;
 
@@ -73,4 +76,6 @@ void memory_reserve_until(uint32_t end)
     {
         free_memory_address = (end <= 0xFFFFF000) ? ((end + 0xFFF) & 0xFFFFF000) : 0xFFFFFFFF;
     }
+
+    memory_heap_start = free_memory_address;
 }

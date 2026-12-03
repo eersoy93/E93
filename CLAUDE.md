@@ -28,7 +28,8 @@ image (`E93.img`).
   (`module /apps/E93SHELL.elf E93SHELL.elf`; the boot test gives it to
   QEMU's `-kernel` with `-initrd`). `app_loader_find_shell()` finds the
   module by its name at startup and keeps the heap from giving its memory
-  (`memory_reserve_until()`); without it E93 stops. Every shell is loaded
+  (`memory_reserve_until()`: the heap starts after it, and MEM and MEMMAP
+  show it as the boot modules); without it E93 stops. Every shell is loaded
   from the module (its processes are named `E93SHELL.elf`); the first
   one's memory is 64 KB in the BSS. `RUN` loads one application at a time
   into 256 KB that the heap gives at the first `RUN`; `RUN` adds

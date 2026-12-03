@@ -23,6 +23,10 @@ extern uint32_t free_memory_address;
 // The end of the heap (the first address after it); 0 gives no memory
 extern uint32_t memory_heap_end;
 
+// The start of the heap: 0 for the end of the kernel image, or the address
+// after the memory that memory_reserve_until() keeps
+extern uint32_t memory_heap_start;
+
 // Gives size bytes, at an address aligned to 4 KB if align is 1, and
 // writes the address to *physical_address if it is not NULL. Returns the
 // address, or 0 (and writes 0) when the heap does not have size bytes left.
