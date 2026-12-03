@@ -59,3 +59,18 @@ uint32_t kmalloc(size_t size, int align, uint32_t * physical_address)
     free_memory_address = address + size;
     return address;
 }
+
+void memory_reserve_until(uint32_t end)
+{
+    if (free_memory_address == 0)
+    {
+        free_memory_address = (uint32_t) kernel_end;
+    }
+
+    // At the next 4 KB, as at the end of the kernel image; an end in the
+    // last 4 KB of the address space leaves the heap empty
+    if (end > free_memory_address)
+    {
+        free_memory_address = (end <= 0xFFFFF000) ? ((end + 0xFFF) & 0xFFFFF000) : 0xFFFFFFFF;
+    }
+}

@@ -9,11 +9,20 @@
 
 #include <stdint.h>
 
+#include "multiboot.h"
 #include "../cpu/usermode.h"
+#include "../libc/boolean.h"
 
 // Loads and runs the programs of user mode (cpu/usermode.h): the shell,
-// which is in the kernel image (kernel/shell_image.asm), and the
-// applications, which RUN loads from files.
+// whose ELF file GRUB 2 loads with the kernel as a module (grub.cfg), and
+// the applications, which RUN loads from files.
+
+// The shell's file, in /apps on the CD and on E93.img next to the
+// applications, and its name, which the module's string ends with (GRUB 2
+// gives the text after the file name of the module command, QEMU the path
+// of the file). The name is also the name of the shell's processes.
+#define SHELL_FILE_PATH "/apps/E93SHELL.elf"
+#define SHELL_FILE_NAME "E93SHELL.elf"
 
 // The memory of a shell and its stack in it: the first shell's is in the
 // kernel's BSS, and the heap gives it to the others at the first SHELL
@@ -34,6 +43,13 @@
 // The most shells that run at the same time: the first one, and the ones
 // that SHELL starts from a shell, one in another
 #define SHELL_LEVELS_MAX 4
+
+// Finds the shell's file among the modules of the Multiboot information,
+// and keeps the kernel heap from giving its memory. Called at startup,
+// before the first kmalloc() and before the first BIOS call, which can use
+// the memory of the information. Returns FALSE if there is no such module;
+// the shell cannot be started then.
+boolean app_loader_find_shell(const struct multiboot_info * info);
 
 // Starts the first shell in user mode, and starts it again if it stops;
 // does not return

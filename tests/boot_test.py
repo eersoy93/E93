@@ -1500,8 +1500,8 @@ def run_power_boot(iso_path, temp_dir):
         wait_for_text(monitor, dump_path, ">shell x\nSHELL does not take arguments.\n>", COMMAND_TIMEOUT)
         # Each shell is a process, started by the one before it
         print("Checking TASKLIST...")
-        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf"), (2, 1, "shell.elf"), (3, 2, "shell.elf"),
-                                            (4, 3, "shell.elf")])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf"), (2, 1, "E93SHELL.elf"), (3, 2, "E93SHELL.elf"),
+                                            (4, 3, "E93SHELL.elf")])
         type_text(monitor, "cls\n")
         type_text(monitor, "tasklist /v\n")
         wait_for_text(monitor, dump_path, ">tasklist /v\nTASKLIST does not take arguments.\n>", COMMAND_TIMEOUT)
@@ -1513,7 +1513,7 @@ def run_power_boot(iso_path, temp_dir):
                                ("taskkill 99999999999", ["Unknown argument: 99999999999",
                                                          "Type HELP TASKKILL for its usage."]),
                                ("taskkill 9", ["No process has the PID 9."]),
-                               ("kill 1", ["Process 1 (shell.elf) is the first shell and cannot be ended."])):
+                               ("kill 1", ["Process 1 (E93SHELL.elf) is the first shell and cannot be ended."])):
             run_and_expect(monitor, dump_path, command, lines)
         type_text(monitor, "cls\n")
         type_text(monitor, "help kill\n")
@@ -1544,16 +1544,16 @@ def run_power_boot(iso_path, temp_dir):
             wait_for_text(monitor, dump_path,
                           ">shell\n\nThis is shell %d. Type END or EXIT to go back to shell %d.\n>"
                           % (level, level - 1), COMMAND_TIMEOUT)
-        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf"), (6, 1, "shell.elf"), (7, 6, "shell.elf"),
-                                            (8, 7, "shell.elf")])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf"), (6, 1, "E93SHELL.elf"), (7, 6, "E93SHELL.elf"),
+                                            (8, 7, "E93SHELL.elf")])
         # TASKKILL ends a waiting shell and the one that it started; KILL
         # ends the shell that runs it
         print("Checking TASKKILL and KILL...")
         run_and_expect(monitor, dump_path, "taskkill 7",
-                       ["Ending process 8 (shell.elf).", "Ending process 7 (shell.elf)."])
-        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf"), (6, 1, "shell.elf")])
-        run_and_expect(monitor, dump_path, "KILL 6", ["Ending process 6 (shell.elf)."])
-        check_tasklist(monitor, dump_path, [(1, 0, "shell.elf")])
+                       ["Ending process 8 (E93SHELL.elf).", "Ending process 7 (E93SHELL.elf)."])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf"), (6, 1, "E93SHELL.elf")])
+        run_and_expect(monitor, dump_path, "KILL 6", ["Ending process 6 (E93SHELL.elf)."])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf")])
         type_text(monitor, "cls\n")
         type_text(monitor, "pwd\nend\n")
         wait_for_text(monitor, dump_path,
@@ -1804,9 +1804,13 @@ def check_svga_modes(monitor, dump_path, picture_path, modes, font):
 def kernel_arguments(iso_path, command_line):
     """QEMU arguments that start E93.elf (next to the ISO image) with QEMU's
     own Multiboot loader and the command line, without the GRUB menu: QEMU
-    loses some of the keys that would edit an entry of the GRUB 2 menu."""
-    elf_path = os.path.join(os.path.dirname(os.path.abspath(iso_path)), "E93.elf")
-    return ["-kernel", elf_path, "-append", command_line]
+    loses some of the keys that would edit an entry of the GRUB 2 menu.
+    The shell's ELF file (build/shell/E93SHELL.elf) is its module, as in
+    the GRUB 2 menu."""
+    build_path = os.path.dirname(os.path.abspath(iso_path))
+    elf_path = os.path.join(build_path, "E93.elf")
+    shell_path = os.path.join(build_path, "shell", "E93SHELL.elf")
+    return ["-kernel", elf_path, "-append", command_line, "-initrd", shell_path]
 
 
 def run_svga_boot(iso_path, temp_dir, number, font):

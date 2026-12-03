@@ -9,6 +9,7 @@
 #include <stddef.h>
 
 #include "app_elf.h"
+#include "multiboot.h"
 #include "process.h"
 #include "../cpu/gdt.h"
 #include "../cpu/halt.h"
@@ -20,9 +21,10 @@
 #include "../libc/string.h"
 #include "../user/syscalls.h"
 
-// The ELF file of the shell, in the kernel image (shell_image.asm)
-extern const uint8_t shell_image[];
-extern const uint8_t shell_image_end[];
+// The ELF file of the shell, a module that the boot loader loaded with the
+// kernel (NULL without it), which every shell is loaded from
+static const uint8_t * shell_file = NULL;
+static uint32_t shell_file_size = 0;
 
 // The shells that run: shell_programs[0] is the first one, and
 // shell_count is how many run. The first shell's memory is in the BSS, the
@@ -142,8 +144,77 @@ static uint8_t load_program(struct program_source * source, uint8_t * memory, ui
     return APP_ELF_OK;
 }
 
-// The name of the shell's process: the file that it is built as
-#define SHELL_IMAGE_NAME "shell.elf"
+// Whether the last name of the path (after its last '/' or '\\') is
+// SHELL_FILE_NAME, in any case
+static boolean is_shell_file_name(const char * path)
+{
+    const char * name = path;
+
+    for (uint32_t i = 0; path[i] != '\0'; i++)
+    {
+        if (path[i] == '/' || path[i] == '\\')
+        {
+            name = path + i + 1;
+        }
+    }
+
+    const char * expected = SHELL_FILE_NAME;
+    uint32_t i = 0;
+
+    for (; name[i] != '\0' && expected[i] != '\0'; i++)
+    {
+        char letter = name[i];
+        char expected_letter = expected[i];
+
+        if (letter >= 'a' && letter <= 'z')
+        {
+            letter = (char) (letter - 'a' + 'A');
+        }
+
+        if (expected_letter >= 'a' && expected_letter <= 'z')
+        {
+            expected_letter = (char) (expected_letter - 'a' + 'A');
+        }
+
+        if (letter != expected_letter)
+        {
+            return FALSE;
+        }
+    }
+
+    return name[i] == '\0' && expected[i] == '\0';
+}
+
+boolean app_loader_find_shell(const struct multiboot_info * info)
+{
+    if (!(info->flags & MULTIBOOT_HAS_MODULES))
+    {
+        return FALSE;
+    }
+
+    const struct multiboot_module * modules = (const struct multiboot_module *) (uintptr_t) info->modules_address;
+
+    for (uint32_t i = 0; i < info->modules_count; i++)
+    {
+        const struct multiboot_module * module = &modules[i];
+
+        if (module->string == 0 || module->end <= module->start ||
+            !is_shell_file_name((const char *) (uintptr_t) module->string))
+        {
+            continue;
+        }
+
+        shell_file = (const uint8_t *) (uintptr_t) module->start;
+        shell_file_size = module->end - module->start;
+
+        // The heap must not give the memory of the file
+        memory_reserve_until(module->end);
+
+        return TRUE;
+    }
+
+    return FALSE;
+}
 
 // Runs the loaded program as a process (kernel/process.h) until it ends,
 // and returns its exit code in *code. Returns FALSE, after printing why,
@@ -163,15 +234,21 @@ static boolean run_process(struct user_program * program, const char * image, ui
     return TRUE;
 }
 
-// Loads the shell of the level (0 for the first shell) from the kernel
-// image into its memory, and runs it until it ends. Returns FALSE if it
-// could not be loaded.
+// Loads the shell of the level (0 for the first shell) from its ELF file
+// (the module of the boot loader) into its memory, and runs it until it
+// ends. Returns FALSE if it could not be loaded.
 static boolean run_shell(uint32_t level)
 {
+    if (shell_file == NULL)
+    {
+        println("The shell cannot be loaded: the boot loader did not load " SHELL_FILE_PATH ".", ERROR_COLOR);
+        return FALSE;
+    }
+
     struct program_source source = {
         .volume = NULL,
-        .bytes = shell_image,
-        .size = (uint32_t) (shell_image_end - shell_image)
+        .bytes = shell_file,
+        .size = shell_file_size
     };
     struct user_program * program = &shell_programs[level];
     uint8_t read_result = VFS_OK;
@@ -189,7 +266,7 @@ static boolean run_shell(uint32_t level)
 
     uint32_t code = 0;
     shell_count = level + 1;
-    boolean ran = run_process(program, SHELL_IMAGE_NAME, &code);
+    boolean ran = run_process(program, SHELL_FILE_NAME, &code);
     shell_count = level;
     return ran;
 }

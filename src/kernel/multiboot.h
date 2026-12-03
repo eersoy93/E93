@@ -21,7 +21,7 @@
 #define MULTIBOOT_HAS_MEMORY      0x00000001   // mem_lower and mem_upper
 #define MULTIBOOT_HAS_BOOT_DEVICE 0x00000002
 #define MULTIBOOT_HAS_COMMAND     0x00000004   // command_line
-#define MULTIBOOT_HAS_MODULES     0x00000008
+#define MULTIBOOT_HAS_MODULES     0x00000008   // modules_count and modules_address
 #define MULTIBOOT_HAS_MEMORY_MAP  0x00000040   // memory_map_length and memory_map_address
 
 // The information, in the order of its fields in memory. E93 reads the
@@ -49,6 +49,16 @@ struct multiboot_info
     uint16_t vbe_interface_segment;
     uint16_t vbe_interface_offset;
     uint16_t vbe_interface_length;
+};
+
+// A module, which the boot loader loaded into memory with the kernel;
+// modules_address points to modules_count of them
+struct multiboot_module
+{
+    uint32_t start;                   // Address of its first byte
+    uint32_t end;                     // Address after its last byte
+    uint32_t string;                  // Address of its string (which ends with a NUL), or 0
+    uint32_t reserved;
 };
 
 #endif

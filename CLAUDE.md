@@ -22,10 +22,16 @@ image (`E93.img`).
   ring 3 stops the program (the shell is started again).
 - User-mode programs are ELF files linked at address 0 (`src/user/user.ld`,
   `start.asm`, `e93.h`), loaded by `src/kernel/app_loader.c` with the pure
-  `app_elf.c`. The shell's ELF file is built first and put into the kernel
-  image (`kernel/shell_image.asm`); its memory is 64 KB in the BSS. The
-  applications are copied to `/apps` on both images, and `RUN` loads one
-  at a time into 256 KB that the heap gives at the first `RUN`; `RUN` adds
+  `app_elf.c`. The shell is not in `E93.elf`: its ELF file, `E93SHELL.elf`,
+  is copied to `/apps` on both images with the applications, and each
+  entry of `grub.cfg` loads it as a Multiboot module
+  (`module /apps/E93SHELL.elf E93SHELL.elf`; the boot test gives it to
+  QEMU's `-kernel` with `-initrd`). `app_loader_find_shell()` finds the
+  module by its name at startup and keeps the heap from giving its memory
+  (`memory_reserve_until()`); without it E93 stops. Every shell is loaded
+  from the module (its processes are named `E93SHELL.elf`); the first
+  one's memory is 64 KB in the BSS. `RUN` loads one application at a time
+  into 256 KB that the heap gives at the first `RUN`; `RUN` adds
   `.ELF` to a name without an extension. `SHELL` starts another shell from
   the running one (at most `SHELL_LEVELS_MAX`, 4, run; the ones after the
   first get 64 KB each from the heap at their first start), which `END` or
@@ -77,7 +83,7 @@ image (`E93.img`).
   the host tests (`tests/`) and `gen/`, the files made during the build:
   `font_data.c` and `git_hash.h` (written by `src/Makefile` itself when make
   reads it, shown by the `VER` command), and the user-mode programs
-  (`shell/shell.elf`, `apps/*.elf`). `make clean` removes `build/`. The
+  (`shell/E93SHELL.elf`, `apps/*.elf`). `make clean` removes `build/`. The
   version number is in `src/kernel/version.h`.
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage

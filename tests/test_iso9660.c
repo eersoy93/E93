@@ -249,7 +249,9 @@ static void test_read_directory(void)
 
     CHECK(list_directory("/", "DOCS", 1, &found) == 5);  // apps, boot, boot.catalog (made by xorriso), docs, etc
     CHECK(found);
-    CHECK(list_directory("/APPS", "E93HELLO.ELF", 0, &found) == 1);
+    CHECK(list_directory("/APPS", "E93HELLO.ELF", 0, &found) == 2);  // E93HELLO.ELF, E93SHELL.ELF
+    CHECK(found);
+    CHECK(list_directory("/APPS", "E93SHELL.ELF", 0, &found) == 2);
     CHECK(found);
     CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 4);  // E93.ELF, GRUB, TEST.TXT, UNICODE.TXT
     CHECK(found);

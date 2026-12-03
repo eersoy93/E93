@@ -28,4 +28,9 @@ extern uint32_t memory_heap_end;
 // address, or 0 (and writes 0) when the heap does not have size bytes left.
 uint32_t kmalloc(size_t size, int align, uint32_t * physical_address);
 
+// Keeps the heap from giving the memory below end, such as a module that
+// the boot loader loaded after the kernel image: the heap then starts at
+// the first 4 KB boundary from end. Called before the first kmalloc().
+void memory_reserve_until(uint32_t end);
+
 #endif

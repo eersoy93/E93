@@ -45,7 +45,17 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
     memory_init(map_address, map_length, (mb_info->flags & MULTIBOOT_HAS_MEMORY) != 0, mb_info->mem_lower,
                 mb_info->mem_upper);
 
+    // The shell's ELF file is a module, which the heap must not give
+    boolean shell_found = app_loader_find_shell(mb_info);
+
     cls();
+
+    if (!shell_found)
+    {
+        println("The boot loader did not load the shell (" SHELL_FILE_PATH ") as a module.", ERROR_COLOR);
+
+        halt();
+    }
 
     uint32_t win_mode = 0;
 
