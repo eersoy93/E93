@@ -499,7 +499,7 @@ static boolean ide_identify(uint8_t channel, uint8_t drive, uint16_t words[ATA_I
 
 void ide_init(void)
 {
-    printl_color("Detecting IDE Devices...\n", OUTPUT_COLOR);
+    printl_color("Detecting the IDE devices...\n", OUTPUT_COLOR);
 
     ide_find_controller();
 

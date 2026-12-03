@@ -142,9 +142,9 @@ ISADEVS_COMMON_ROWS = {}
 ISADEVS_EMPTY_LINE = "No ISA devices were found."
 
 # The startup line of the floppy driver, which does not show what it found
-FLOPPY_STARTUP_LINE = "Detecting floppy drives..."
+FLOPPY_STARTUP_LINE = "Detecting the floppy drives..."
 # The line after it, before the CD-ROM and the hard disks are mounted
-MOUNT_STARTUP_LINE = "Mounting the file system..."
+MOUNT_STARTUP_LINE = "Mounting the file systems..."
 # The line of the kernel before it starts the first shell
 SHELL_STARTUP_LINE = "Starting the shell..."
 
@@ -1828,7 +1828,7 @@ def run_svga_boot(iso_path, temp_dir, number, font):
         monitor = Monitor(monitor_path)
         print("Booting with vga_mode=%d (640x480, 256 colors)..." % number)
         wait_for_picture(monitor, picture_path, (640, 480), BOOT_TIMEOUT, stable_count=6)
-        check_glyphs(monitor, picture_path, (640, 480), (8, 16), 1, "Your video card is VGA compatible!", font)
+        check_glyphs(monitor, picture_path, (640, 480), (8, 16), 0, "Found a VGA compatible video card.", font)
         type_text(monitor, "vidmode 1\n")
         screen = wait_for_text(monitor, dump_path, "Video mode set: 1: VGA 80x25 text, 16 colors (mode 03h)",
                                COMMAND_TIMEOUT)
@@ -3047,7 +3047,7 @@ def run_hybrid_boot(iso_path, temp_dir, kind):
         wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
         monitor.command("sendkey ret")
         screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-        assert "Executing the shell..." in screen, screen
+        assert SHELL_STARTUP_LINE in screen.split("\n"), screen
         run_and_expect(monitor, dump_path, "ver", ["E93 version " + read_version(), "Git hash: " + read_git_hash()])
         rows = command_rows(monitor, dump_path, "drives")
         if kind == "hd":
@@ -3156,7 +3156,7 @@ def run_img_boot(img_path, iso_path, temp_dir, kind):
         wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
         monitor.command("sendkey ret")
         screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-        assert "Executing the shell..." in screen, screen
+        assert SHELL_STARTUP_LINE in screen.split("\n"), screen
         # The CD-ROM drive of QEMU is empty without the CD: E93 does not warn
         # about it
         check_startup_screen(screen)
@@ -3228,7 +3228,7 @@ def run(iso_path, img_path=None):
 
             print("Waiting for the shell...")
             screen = wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
-            assert "Your video card is VGA compatible!" in screen, screen
+            assert "Found a VGA compatible video card." in screen, screen
             assert "Detecting the CPU..." in screen, screen
             # QEMU's default machine has an empty 2.88 MB floppy drive
             assert FLOPPY_STARTUP_LINE in screen.split("\n"), screen

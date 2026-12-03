@@ -24,11 +24,11 @@ void init(void)
 
     if (video_type == VIDEO_TYPE_VGA)
     {
-        println("Your video card is VGA compatible!", OUTPUT_COLOR);
+        println("Found a VGA compatible video card.", OUTPUT_COLOR);
     }
     else if (video_type == VIDEO_TYPE_VGA_MONO)
     {
-        println("Your video card is VGA compatible, with a monochrome display!", OUTPUT_COLOR);
+        println("Found a VGA compatible video card with a monochrome display.", OUTPUT_COLOR);
     }
     else
     {

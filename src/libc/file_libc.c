@@ -280,7 +280,7 @@ static void describe_place(struct vfs_volume * volume, char * text)
 // are not shown here; a controller that cannot be used is.
 static void start_floppy_drives(void)
 {
-    println("Detecting floppy drives...", OUTPUT_COLOR);
+    println("Detecting the floppy drives...", OUTPUT_COLOR);
 
     switch (floppy_init())
     {
@@ -302,7 +302,7 @@ void file_system_init(void)
     start_floppy_drives();
     ide_block_register();
 
-    println("Mounting the file system...", OUTPUT_COLOR);
+    println("Mounting the file systems...", OUTPUT_COLOR);
     mount_cdrom();
 
     vfs_set_clock(rtc_clock);

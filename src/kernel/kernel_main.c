@@ -143,8 +143,6 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
 
     if (win_mode == 0)
     {
-        println("Executing the shell...", OUTPUT_COLOR);
-
         init();
 
         // The shell runs in user mode from here on
@@ -152,11 +150,9 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
     }
     else
     {
-        println("Executing the Windows mode...", OUTPUT_COLOR);
-
         init();
 
-        println("Windows mode has not implemented yet!", ERROR_COLOR);
+        println("The Windows mode is not implemented yet.", ERROR_COLOR);
 
         halt();
     }
