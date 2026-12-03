@@ -164,12 +164,11 @@ static boolean read_process_id(char * arguments, uint32_t * id)
     return arguments[i] == '\0';
 }
 
-// Prints "process <PID> (<file>)"
+// Prints "<PID> (<file>)"
 static void print_process_name(struct process * process, char color)
 {
     char number[12] = "";
     int_to_ascii((int32_t) process->id, number);
-    print("process ", color);
     print(number, color);
     print(" (", color);
     print((char *) process->image, color);
@@ -209,7 +208,7 @@ static void end_process(char * name, char * arguments)
 
     if (process_kill(index) == PROCESS_KILL_FIRST)
     {
-        print("P", ERROR_COLOR);
+        print("Process ", ERROR_COLOR);
         print_process_name(process_get(index), ERROR_COLOR);
         println(" is the first shell and cannot be ended.", ERROR_COLOR);
         return;
@@ -218,7 +217,7 @@ static void end_process(char * name, char * arguments)
     // The last one ends first, then each one that waited for it
     for (uint32_t i = process_count(); i > index; i--)
     {
-        print("Ending ", OUTPUT_COLOR);
+        print("Ending process ", OUTPUT_COLOR);
         print_process_name(process_get(i - 1), OUTPUT_COLOR);
         println(".", OUTPUT_COLOR);
     }
