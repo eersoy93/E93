@@ -273,6 +273,8 @@ static boolean run_shell(uint32_t level)
 
 void app_loader_start_shell(void)
 {
+    println("Starting the shell...", OUTPUT_COLOR);
+
     while (TRUE)
     {
         if (!run_shell(0))

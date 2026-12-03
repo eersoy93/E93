@@ -145,6 +145,8 @@ ISADEVS_EMPTY_LINE = "No ISA devices were found."
 FLOPPY_STARTUP_LINE = "Detecting floppy drives..."
 # The line after it, before the CD-ROM and the hard disks are mounted
 MOUNT_STARTUP_LINE = "Mounting the file system..."
+# The line of the kernel before it starts the first shell
+SHELL_STARTUP_LINE = "Starting the shell..."
 
 ISADEVS_HEADER = "I/O Ports      IRQ DMA  Device"
 ISADEVS_PNP_LINE = "ISA Plug and Play: No cards answered the isolation (read port 20B)"
@@ -1087,6 +1089,7 @@ def check_startup_screen(screen):
     rows = screen.split("\n")
     assert FLOPPY_STARTUP_LINE in rows, screen
     assert MOUNT_STARTUP_LINE in rows and rows.index(MOUNT_STARTUP_LINE) > rows.index(FLOPPY_STARTUP_LINE), screen
+    assert SHELL_STARTUP_LINE in rows and rows.index(SHELL_STARTUP_LINE) > rows.index(MOUNT_STARTUP_LINE), screen
     for text in ("IDE Devices:", "Drives:", "mounted from IDE device", "Mounting the CD-ROM",
                  "CD-ROM file system is not mounted", "Floppy controller", "floppy drives are not used",
                  "82077AA", " MB 3.5"):
