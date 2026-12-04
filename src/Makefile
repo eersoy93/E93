@@ -146,18 +146,15 @@ $(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) grub.cfg $(GRUB2_ELTORITO
 
 iso: $(ISO)
 
-# The writable RAM disk, /boot/ramdisk.img on both images: a 64 MB FAT16
-# volume without a partition table, with the shell and the applications in
-# /apps, which the RAM disk entries of grub.cfg load as a module
-# (RAMDISK.IMG). E93 gives it Z: and writes it in memory; the file on the
+# The writable RAM disk, /boot/ramdisk.img on both images: an empty 64 MB
+# FAT16 volume without a partition table, which the RAM disk entries of
+# grub.cfg load as a module (RAMDISK.IMG). E93 gives it Z: and writes it in memory; the file on the
 # image is not changed. The computer needs more than 64 MB of RAM for it.
 RAMDISK_KB = 65536
 
-$(RAMDISK): $(SHELL_ELF) $(APP_FILES) Makefile
+$(RAMDISK): Makefile
 	rm -f $@
 	$(MKFS_FAT) -C -F 16 -n RAMDISK -i E9300002 $@ $(RAMDISK_KB) > /dev/null
-	$(MTOOLS) mmd -i $@ ::/apps
-	$(MTOOLS) mcopy -i $@ $(SHELL_ELF) $(APP_FILES) ::/apps/
 
 # The hard disk image, E93.img: a 1 GB disk with GRUB 2 and one FAT32
 # partition with E93, the RAM disk, the shell and the applications, the

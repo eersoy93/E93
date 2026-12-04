@@ -2605,7 +2605,7 @@ def run_img_boot(img_path, temp_dir):
 
 def run_ramdisk_boot(img_path, temp_dir):
     """Boots E93.img with the RAM disk entry of GRUB 2's menu: the RAM disk
-    is Z:, with the applications, and can be written."""
+    is Z:, is empty and can be written."""
     monitor_path = os.path.join(temp_dir, "monitor_ramdisk.sock")
     dump_path = os.path.join(temp_dir, "screen_ramdisk.bin")
     drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % img_path, "-boot", "c"]
@@ -2623,8 +2623,13 @@ def run_ramdisk_boot(img_path, temp_dir):
         rows = command_rows(monitor, dump_path, "drives")
         assert re.fullmatch(r"Z: +FAT16 +.+ +RAMDISK +RAM disk", drives_row(rows, "Z:")), "\n".join(rows)
         assert rows[-1] == "Current drive: C:", "\n".join(rows)
-        run_and_expect(monitor, dump_path, "run z:\\apps\\e93hello", ["Hello, World!"])
-        for command, output in (("newfile z:\\note.txt Hello from the RAM disk", []),
+        # The RAM disk is empty
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir z:\\\n")
+        wait_for_text(monitor, dump_path, "\n0 entries\n", COMMAND_TIMEOUT)
+        for command, output in (("copy c:\\apps\\e93hello.elf z:\\", ["1 file(s) copied"]),
+                                ("run z:\\e93hello", ["Hello, World!"]),
+                                ("newfile z:\\note.txt Hello from the RAM disk", []),
                                 ("type z:\\note.txt", ["Hello from the RAM disk"]),
                                 ("md z:\\saved", []),
                                 ("copy c:\\docs\\cc0.txt z:\\saved", ["1 file(s) copied"]),

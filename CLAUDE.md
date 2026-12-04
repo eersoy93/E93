@@ -84,9 +84,9 @@ image (`E93.img`).
   "E93 (80x25 Text, RAM Disk)" of `grub.cfg` also loads
   `/boot/ramdisk.img` as the module `RAMDISK.IMG` (found by its name with
   `boot_module_find()` of `src/kernel/boot_module.c`, as the shell is).
-  The image is a 64 MB FAT16 volume without a partition table, with the
-  shell and the applications in `/apps`, made by `src/Makefile` with
-  mkfs.fat and mtools (`build/ramdisk.img`) and copied to both images.
+  The image is an empty 64 MB FAT16 volume without a partition table,
+  made by `src/Makefile` with mkfs.fat (`build/ramdisk.img`) and copied
+  to both images.
   The kernel keeps the heap from giving its memory and registers it as a
   block device (`BLOCK_KIND_RAM`) that is read and written in that memory,
   after the CD-ROM drive; it always gets `Z:` (`vfs_add_ram_disk()`), and
@@ -222,10 +222,10 @@ image (`E93.img`).
   mode, nested shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL
   and KILL), REBOOT and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
-  checked), and boots `E93.img` as a hard disk, also with its RAM disk entry
-  (`Z:` is written and an application is run from it). The other CPUs, memory
-  sizes, video devices, older Sound Blasters and boots of the images as
-  other disks were left out to keep the test short, and so were the HELP
+  checked), and boots `E93.img` as a hard disk, also with its RAM disk
+  entry (`Z:` is empty, is written and runs an application copied to it).
+  The other CPUs, memory sizes, video devices, older Sound Blasters and
+  boots of the images as other disks were left out to keep the test short, and so were the HELP
   texts of single commands (HELP is checked with CD, CLS and VIDMODE) and
   SHUTDOWN /R, which restarts as REBOOT does. The unit tests check each
   file system variant once: the FAT sector sizes 4096 and 1024 (not 2048),
