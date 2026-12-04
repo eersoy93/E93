@@ -87,6 +87,33 @@ image (`E93.img`).
   `E93_SYS_ERROR` for a bad address. The calls print nothing.
   `src/apps/E93FILES` (`E93FILES.elf`) tries them in the current
   directory. Number 32 is kept for a later call.
+- Full-screen text: `E93_SYS_PUT_TEXT` (28; EBX = column | row << 16,
+  ECX = the bytes, EDX = length | attribute << 16) puts Latin-1 bytes,
+  one cell each, with `screen_put_text_at()` of `screen.c`, clipped to
+  the row, without moving the cursor or scrolling; `E93_SYS_SET_CURSOR_POS`
+  (29) puts the cursor at a column and a row. Like the graphics calls,
+  only applications in the foreground may make them. `E93_SYS_ARGUMENTS`
+  (30) gives a program the text after its path on the RUN line (or after
+  its name typed as a command; the shell then passes it on to RUN),
+  which `app_loader.c` splits off the path (in double quotes, or up to
+  the first blank) and keeps in the process (at most
+  `E93_ARGUMENTS_SIZE` - 1, 127, characters). The keys that are not
+  characters are mirrored as `E93_KEY_` in `syscalls.h` (checked against
+  `KEY_CHAR_` of `keyboard.h` by `tests/test_edit.c`): the arrow keys,
+  Insert and Delete (11h-16h), Home, End, Page Up, Page Down (17h-1Ah),
+  Esc (1Bh) and F1-F4 (1Ch-1Fh), from the keys of their own (E0h
+  scancodes) and from the keypad with Num Lock off; the shell's line
+  input ignores them.
+- `src/apps/E93EDIT` (`E93EDIT.elf`) is a full-screen text editor: a gap
+  buffer of 176 KB in its BSS (`edit_buffer.c`; a larger file is not
+  opened, never cut), the cursor and the scrolling (`edit_view.c`), both
+  pure and tested on the host by `tests/test_edit.c`, and the screen and
+  the keys (`e93edit.c`), which draws each row into an array, compares it
+  with what the screen shows and sends the cells that changed with
+  `E93_SYS_PUT_TEXT`. The text has LF endings: CRLF files (most lines
+  CRLF, or none with an ending) lose their CRs when loaded and get them
+  back when saved; other bytes are kept. F2 writes `NAME.$$$`, deletes
+  the file and renames it.
 - Each program that runs in user mode is a process (`src/kernel/process.c`,
   started by `app_loader.c`; at most `PROCESS_MAX`, 16): it has a PID of
   its own (from 1, not used again), its parent's PID (0 for the first
@@ -273,7 +300,8 @@ image (`E93.img`).
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
   `acpi_decode.c`,
   `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`,
-  `kernel/file_handle.c`, `src/fs/`) is tested on
+  `kernel/file_handle.c`, `src/fs/`, `apps/E93EDIT/edit_buffer.c` and
+  `edit_view.c`) is tested on
   the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
   which must stay below 16 MB. E93 must still boot with 4 MB of RAM
@@ -282,7 +310,8 @@ image (`E93.img`).
 - Some source files have CRLF line endings; keep the line endings of the
   file being edited.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library
-  and the decoding code, `test_font.c` for the font data, `test_iso9660.c`
+  and the decoding code, `test_edit.c` for the buffer and the view of
+  E93EDIT, `test_font.c` for the font data, `test_iso9660.c`
   for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
   `test_commands.py` for the command tables, `test_fs.py` with `fs_tool.c` for the partition and file system code on
   disk images (also the file handles of the system calls on each file
@@ -303,7 +332,9 @@ image (`E93.img`).
   `AUTOEXEC.BAT` on a sparse copy of `E93.img`), REBOOT and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
   checked), and boots `E93.img` as a hard disk, also with its RAM disk
-  entry (`Z:` is empty, is written and runs an application copied to it).
+  entry (`Z:` is empty, is written and runs an application copied to it,
+  and E93EDIT makes, edits and saves a file there; on the CD of the user
+  mode boot E93EDIT cannot save, and \etc\pci.ids is too large for it).
   The other CPUs, memory sizes, video devices, older Sound Blasters and
   boots of the images as other disks were left out to keep the test short, and so were the HELP
   texts of single commands (HELP is checked with CD, CLS and VIDMODE) and

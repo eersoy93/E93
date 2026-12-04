@@ -55,6 +55,7 @@ struct process
     uint32_t id;
     uint32_t parent_id;                 // 0: started by the kernel
     char image[64];                     // The name of its file, such as "E93HELLO.elf"
+    char arguments[E93_ARGUMENTS_SIZE]; // The text after its path (E93_SYS_ARGUMENTS); "" for a shell
     struct user_program program;
     uint32_t shell_level;               // 1 for the first shell, 2 for the next, ...; 0 for an application
     uint8_t background;                 // Started with RUN /B

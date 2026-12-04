@@ -253,11 +253,13 @@ static struct command commands[] = {
     {
         .name = "RUN",
         .description = "Runs an application in user mode.",
-        .usage = "RUN [/B] <file>",
+        .usage = "RUN [/B] <file> [arguments]",
         .arguments_help = "/B: Runs it in the background: the shell goes on at once, and the application\n"
                           "gets no keys. TASKLIST shows it, and TASKKILL ends it.\n"
                           "file: The application, such as \\APPS\\E93HELLO.elf. Without an extension,\n"
                           "RUN also tries the name with .ELF. E93's applications are in \\APPS.\n"
+                          "A path with blanks goes in double quotes.\n"
+                          "arguments: The text that the application gets, such as the file of E93EDIT.\n"
                           "A batch file (.BAT) runs as when its name is typed, with its arguments; it\n"
                           "cannot run in the background. A name typed as a command runs NAME.ELF or\n"
                           "NAME.BAT too.",
@@ -740,7 +742,7 @@ static void run_command(char * arguments)
 {
     if (*arguments == '\0')
     {
-        println("Usage: RUN [/B] <file>", ERROR_COLOR);
+        println("Usage: RUN [/B] <file> [arguments]", ERROR_COLOR);
         return;
     }
 

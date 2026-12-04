@@ -80,6 +80,22 @@ void e93_screen_size(int * cols, int * rows)
     *rows = (int) (size >> 16);
 }
 
+void e93_put_text(int col, int row, const char * text, uint32_t length, uint8_t color)
+{
+    system_call(E93_SYS_PUT_TEXT, ((uint32_t) row << 16) | ((uint32_t) col & 0xFFFF), (uint32_t) text,
+                ((uint32_t) color << 16) | (length & 0xFFFF));
+}
+
+void e93_set_cursor_pos(int col, int row)
+{
+    system_call(E93_SYS_SET_CURSOR_POS, (uint32_t) col, (uint32_t) row, 0);
+}
+
+uint32_t e93_arguments(char * buffer, uint32_t size)
+{
+    return system_call(E93_SYS_ARGUMENTS, (uint32_t) buffer, size, 0);
+}
+
 int e93_command(const char * name, const char * arguments)
 {
     return (int) system_call(E93_SYS_COMMAND, (uint32_t) name, (uint32_t) arguments, 0);

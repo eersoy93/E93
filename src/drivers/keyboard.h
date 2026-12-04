@@ -28,7 +28,11 @@
 #define KEYPAD_MULTIPLY 0x37
 
 // Scancodes that follow EXTENDED_PREFIX; without it, the same ones are
-// the keypad keys 8, 2, 4, 6, 0 and the decimal point
+// the keypad keys 7, 8, 9, 4, 6, 1, 2, 3, 0 and the decimal point
+#define HOME 0x47
+#define PAGE_UP 0x49
+#define END 0x4F
+#define PAGE_DOWN 0x51
 #define ARROW_UP 0x48
 #define ARROW_DOWN 0x50
 #define ARROW_LEFT 0x4B
@@ -41,6 +45,10 @@
 #define KEY_RELEASED 0x80
 // The C key, for Ctrl+C
 #define KEY_C 0x2E
+#define ESCAPE 0x01
+// F1 to F4 (0x3B to 0x3E); the other function keys give no character
+#define F1_KEY 0x3B
+#define F4_KEY 0x3E
 
 // What the keyboard answers to a command
 #define KEYBOARD_ACK 0xFA
@@ -60,6 +68,16 @@
 #define KEY_CHAR_RIGHT '\x14'
 #define KEY_CHAR_INSERT '\x15'
 #define KEY_CHAR_DELETE '\x16'
+#define KEY_CHAR_HOME '\x17'
+#define KEY_CHAR_END '\x18'
+#define KEY_CHAR_PAGE_UP '\x19'
+#define KEY_CHAR_PAGE_DOWN '\x1A'
+#define KEY_CHAR_ESCAPE '\x1B'
+// F1 to F4, one after another
+#define KEY_CHAR_F1 '\x1C'
+#define KEY_CHAR_F2 '\x1D'
+#define KEY_CHAR_F3 '\x1E'
+#define KEY_CHAR_F4 '\x1F'
 
 // Size of the character ring buffer (must be a power of two)
 #define KEYBOARD_BUFFER_SIZE 128

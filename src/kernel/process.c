@@ -255,6 +255,7 @@ struct process * process_create(const char * image, uint32_t size, uint32_t shel
     }
 
     process->image[length] = '\0';
+    process->arguments[0] = '\0';
     process->used = 1;
     process->state = PROCESS_STARTING;
     process->id = 0;

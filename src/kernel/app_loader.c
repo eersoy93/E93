@@ -338,12 +338,75 @@ static boolean take_background_switch(char ** arguments)
     return TRUE;
 }
 
+// Splits the text of RUN into the path, in double quotes or up to the
+// first blank, and the text after it, the application's arguments
+// (E93_SYS_ARGUMENTS), in *rest without the blanks around them. Returns
+// the path, or NULL after printing why.
+static char * split_path(char * text, char ** rest)
+{
+    char * end = text;
+    char * path = text;
+
+    if (*text == '"')
+    {
+        path = text + 1;
+        end = path;
+
+        while (*end != '\0' && *end != '"')
+        {
+            end++;
+        }
+
+        if (*end != '"')
+        {
+            println("The closing \" is missing.", ERROR_COLOR);
+            return NULL;
+        }
+    }
+    else
+    {
+        while (*end != '\0' && *end != ' ')
+        {
+            end++;
+        }
+    }
+
+    char * after = (*end == '\0') ? end : end + 1;
+    *end = '\0';
+
+    while (*after == ' ')
+    {
+        after++;
+    }
+
+    uint32_t length = strlen(after);
+
+    while (length > 0 && after[length - 1] == ' ')
+    {
+        after[--length] = '\0';
+    }
+
+    if (length >= E93_ARGUMENTS_SIZE)
+    {
+        print("The arguments of the application are too long: at most ", ERROR_COLOR);
+        char number[12] = "";
+        int_to_ascii(E93_ARGUMENTS_SIZE - 1, number);
+        print(number, ERROR_COLOR);
+        println(" characters.", ERROR_COLOR);
+        return NULL;
+    }
+
+    *rest = after;
+    return path;
+}
+
 uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
 {
     *exit_code = 0;
 
     boolean background = take_background_switch(&arguments);
-    char * path = path_argument("RUN", arguments);
+    char * program_arguments = NULL;
+    char * path = split_path(arguments, &program_arguments);
 
     if (path == NULL)
     {
@@ -352,7 +415,7 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
 
     if (path[0] == '\0')
     {
-        println("Usage: RUN [/B] <file>", ERROR_COLOR);
+        println("Usage: RUN [/B] <file> [arguments]", ERROR_COLOR);
         return E93_RUN_FAILED;
     }
 
@@ -405,6 +468,16 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
             return E93_RUN_FAILED;
     }
 
+    // It fits: split_path() checked its length
+    uint32_t length = 0;
+
+    while (program_arguments[length] != '\0')
+    {
+        process->arguments[length] = program_arguments[length];
+        length++;
+    }
+
+    process->arguments[length] = '\0';
     process->program.name = process->image;
     process->program.code_selector = USER_APP_CODE_SELECTOR;
     process->program.data_selector = USER_APP_DATA_SELECTOR;

@@ -1171,7 +1171,7 @@ def check_glyphs(monitor, picture_path, size, cell_size, row, text, font):
 def type_text(monitor, text):
     keys = {" ": "spc", "\n": "ret", "/": "slash", ".": "dot", ":": "shift-semicolon", "\\": "backslash",
             '"': "shift-apostrophe", "|": "shift-backslash", "-": "minus", "_": "shift-minus", "~": "shift-grave_accent", "*": "shift-8",
-            "+": "shift-equal", "?": "shift-slash", "=": "equal"}
+            "+": "shift-equal", "?": "shift-slash", "=": "equal", "!": "shift-1", "$": "shift-4", ">": "shift-dot"}
     for character in text:
         key = keys.get(character, character)
         if character.isupper():
@@ -1911,8 +1911,8 @@ def run_user_mode_boot(iso_path, temp_dir):
         run_and_expect(monitor, dump_path, "cd \\apps", [])
         run_and_expect(monitor, dump_path, "run e93hello", ["Hello, World!"])
         run_and_expect(monitor, dump_path, "cd \\", [])
-        for command, message in (("run", "Usage: RUN [/B] <file>"),
-                                 ("run /b", "Usage: RUN [/B] <file>"),
+        for command, message in (("run", "Usage: RUN [/B] <file> [arguments]"),
+                                 ("run /b", "Usage: RUN [/B] <file> [arguments]"),
                                  ("run \\apps\\missing.elf", "File not found: \\apps\\missing.elf"),
                                  ("run \\apps", "This is a directory: \\apps"),
                                  ("run \\docs\\license.txt", "Not an E93 application: \\docs\\license.txt"),
@@ -1976,6 +1976,11 @@ def run_user_mode_boot(iso_path, temp_dir):
         run_and_expect(monitor, dump_path, "del a:\\hold.txt", [])
         run_and_expect(monitor, dump_path, "del a:\\hold.txt", ["File not found: a:\\hold.txt"])
         run_and_expect(monitor, dump_path, "d:", [])
+        # The text after the path is the application's arguments
+        run_and_expect(monitor, dump_path, "run \\apps\\e93hello one two", ["Hello, World!"])
+        run_and_expect(monitor, dump_path, 'run "\\apps\\e93hello.elf" one', ["Hello, World!"])
+        print("Checking E93EDIT on the CD...")
+        check_editor_read_only(monitor, dump_path)
 
         check_batch_files(monitor, dump_path)
 
@@ -2808,6 +2813,114 @@ def run_img_boot(img_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
+def editor_status(monitor, dump_path, text):
+    """Waits until the last row of the editor (80x25) starts with the text."""
+    return wait_for_screen(monitor, dump_path, lambda rows: rows[24].startswith(text),
+                           "the status row %r" % text, COMMAND_TIMEOUT)
+
+
+def wait_for_editor_end(monitor, dump_path):
+    """Waits until the editor has cleared the screen and the shell's prompt
+    is in its first row."""
+    wait_for_screen(monitor, dump_path, lambda rows: rows[0] == ">" and not any(rows[1:]), "the prompt alone",
+                    COMMAND_TIMEOUT)
+
+
+def check_editor(monitor, dump_path):
+    """E93EDIT on the RAM disk: a new file is typed, edited with the arrow
+    keys, Home, End and Delete, saved with F2 and shown by TYPE; Esc after
+    a change asks whether to save it: N keeps the file, Esc goes back to
+    the text, and Y saves it. The editor is started with RUN and by its
+    name, with the file as its argument."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "run c:\\apps\\e93edit z:\\t.txt\n")
+    screen = wait_for_text(monitor, dump_path, " E93EDIT - z:\\t.txt\n", COMMAND_TIMEOUT)
+    assert screen.split("\n")[24].startswith(" New file."), screen
+    type_text(monitor, "first line\nsecond\nthird")
+    press(monitor, "home")
+    type_text(monitor, ">")
+    press(monitor, "up")
+    press(monitor, "end")
+    type_text(monitor, "!")
+    press(monitor, "up")
+    press(monitor, "home")
+    press(monitor, "right", 5)
+    press(monitor, "delete")
+    screen = editor_status(monitor, dump_path, " Ln 1/3 Col 6 INS CRLF  F1 Help F2 Save Esc Quit")
+    rows = screen.split("\n")
+    assert rows[0] == " E93EDIT - z:\\t.txt *", screen
+    assert rows[1:5] == ["firstline", "second!", ">third", ""], screen
+    # Insert switches to typing over
+    press(monitor, "insert")
+    editor_status(monitor, dump_path, " Ln 1/3 Col 6 OVR CRLF")
+    press(monitor, "insert")
+    # F1 shows the keys until a key is pressed
+    press(monitor, "f1")
+    wait_for_text(monitor, dump_path, "E93EDIT keys", COMMAND_TIMEOUT)
+    press(monitor, "spc")
+    wait_for_text(monitor, dump_path, "\nfirstline\nsecond!\n", COMMAND_TIMEOUT)
+    press(monitor, "f2")
+    screen = editor_status(monitor, dump_path, " Saved.")
+    assert screen.split("\n")[0] == " E93EDIT - z:\\t.txt", screen
+    # Esc without changes ends it at once; the screen is cleared
+    press(monitor, "esc")
+    wait_for_editor_end(monitor, dump_path)
+    run_and_expect(monitor, dump_path, "type z:\\t.txt", ["firstline", "second!", ">third"])
+
+    # By its name: a change that is not saved
+    type_text(monitor, "cls\n")
+    type_text(monitor, "c:\\apps\\e93edit z:\\t.txt\n")
+    editor_status(monitor, dump_path, " Ln 1/3 Col 1 INS CRLF")
+    type_text(monitor, "X")
+    press(monitor, "esc")
+    editor_status(monitor, dump_path, " Save changes? (Y/N/Esc)")
+    type_text(monitor, "n")
+    wait_for_editor_end(monitor, dump_path)
+    run_and_expect(monitor, dump_path, "type z:\\t.txt", ["firstline", "second!", ">third"])
+
+    # A change that is saved after Esc went back to the text once; F4
+    # deletes a line, and Page Down goes to the last line
+    type_text(monitor, "cls\n")
+    type_text(monitor, "run c:\\apps\\e93edit z:\\t.txt\n")
+    editor_status(monitor, dump_path, " Ln 1/3 Col 1 INS CRLF")
+    press(monitor, "down")
+    press(monitor, "f4")
+    press(monitor, "pgdn")
+    press(monitor, "end")
+    type_text(monitor, "Z")
+    editor_status(monitor, dump_path, " Ln 2/2 Col 8 INS CRLF")
+    press(monitor, "esc")
+    editor_status(monitor, dump_path, " Save changes? (Y/N/Esc)")
+    press(monitor, "esc")
+    editor_status(monitor, dump_path, " Ln 2/2 Col 8 INS CRLF")
+    press(monitor, "esc")
+    editor_status(monitor, dump_path, " Save changes? (Y/N/Esc)")
+    type_text(monitor, "y")
+    wait_for_editor_end(monitor, dump_path)
+    run_and_expect(monitor, dump_path, "type z:\\t.txt", ["firstline", ">thirdZ"])
+    # The temporary file of the save is gone
+    run_and_expect(monitor, dump_path, "type z:\\t.$$$", ["File not found: z:\\t.$$$"])
+
+
+def check_editor_read_only(monitor, dump_path):
+    """E93EDIT opens a file of the CD, but F2 cannot save it; a file larger
+    than its buffer is not opened."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, "run \\apps\\e93edit \\docs\\cc0.txt\n")
+    editor_status(monitor, dump_path, " Ln 1/")
+    press(monitor, "pgdn")
+    editor_status(monitor, dump_path, " Ln 24/")
+    press(monitor, "pgup")
+    editor_status(monitor, dump_path, " Ln 1/")
+    press(monitor, "f2")
+    editor_status(monitor, dump_path, " Not saved: The drive cannot be written.")
+    press(monitor, "esc")
+    wait_for_editor_end(monitor, dump_path)
+    run_and_expect(monitor, dump_path, "run \\apps\\e93edit \\etc\\pci.ids",
+                   ["File too large: \\etc\\pci.ids (at most 180224 bytes)",
+                    "The application ended with exit code 1."])
+
+
 def run_ramdisk_boot(img_path, temp_dir):
     """Boots E93.img with the RAM disk entry of GRUB 2's menu: the RAM disk
     is Z:, is empty and can be written."""
@@ -2853,6 +2966,8 @@ def run_ramdisk_boot(img_path, temp_dir):
         type_text(monitor, "cls\n")
         type_text(monitor, "mem\n")
         wait_for_text(monitor, dump_path, "(the shell and the RAM disk)", COMMAND_TIMEOUT)
+        print("Checking E93EDIT...")
+        check_editor(monitor, dump_path)
     finally:
         stop_qemu(qemu, monitor)
 

@@ -14,7 +14,7 @@
 // US QWERTY layout, scancode set 1. 0 means "no character".
 static const char scancode_ascii[SCANCODE_MAX + 1] =
 {
-    0, 0, '1', '2', '3', '4', '5', '6',
+    0, KEY_CHAR_ESCAPE, '1', '2', '3', '4', '5', '6',
     '7', '8', '9', '0', '-', '=', KEY_CHAR_BACKSPACE,
     '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i',
     'o', 'p', '[', ']', KEY_CHAR_ENTER, 0,
@@ -27,7 +27,7 @@ static const char scancode_ascii[SCANCODE_MAX + 1] =
 
 static const char scancode_ascii_shift[SCANCODE_MAX + 1] =
 {
-    0, 0, '!', '@', '#', '$', '%', '^',
+    0, KEY_CHAR_ESCAPE, '!', '@', '#', '$', '%', '^',
     '&', '*', '(', ')', '_', '+', KEY_CHAR_BACKSPACE,
     '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I',
     'O', 'P', '{', '}', KEY_CHAR_ENTER, 0,
@@ -39,8 +39,10 @@ static const char scancode_ascii_shift[SCANCODE_MAX + 1] =
 };
 
 // The keypad keys from 7 (0x47) to the decimal point (0x53) with Num Lock
-// on, and the keys that they are with Num Lock off: the arrow keys, Insert
-// and Delete. 0 means "no character"; - and + are the same in both.
+// on, and the keys that they are with Num Lock off: Home, the arrow keys,
+// Page Up, End, Page Down, Insert and Delete, which the keys of their own
+// give after EXTENDED_PREFIX too. 0 means "no character"; - and + are the
+// same in both.
 static const char keypad_numbers[KEYPAD_LAST - KEYPAD_FIRST + 1] =
 {
     '7', '8', '9', '-',
@@ -51,9 +53,9 @@ static const char keypad_numbers[KEYPAD_LAST - KEYPAD_FIRST + 1] =
 
 static const char keypad_keys[KEYPAD_LAST - KEYPAD_FIRST + 1] =
 {
-    0, KEY_CHAR_UP, 0, '-',
+    KEY_CHAR_HOME, KEY_CHAR_UP, KEY_CHAR_PAGE_UP, '-',
     KEY_CHAR_LEFT, 0, KEY_CHAR_RIGHT, '+',
-    0, KEY_CHAR_DOWN, 0,
+    KEY_CHAR_END, KEY_CHAR_DOWN, KEY_CHAR_PAGE_DOWN,
     KEY_CHAR_INSERT, KEY_CHAR_DELETE
 };
 
@@ -252,6 +254,10 @@ void keydown_handler(uint8_t scancode)
         num_lock_on = !num_lock_on;
         update_leds();
     }
+    else if (scancode >= F1_KEY && scancode <= F4_KEY)
+    {
+        keyboard_buffer_put((char) (KEY_CHAR_F1 + (scancode - F1_KEY)));
+    }
     else if (scancode >= KEYPAD_FIRST && scancode <= KEYPAD_LAST)
     {
         char character = keypad_to_char(scancode);
@@ -329,29 +335,17 @@ static void keyboard_callback(registers_struct_type * registers)
         {
             keyboard_buffer_put(KEY_CHAR_ENTER);
         }
-        else if (scancode == ARROW_UP)
+        // The arrow keys, Insert, Delete, Home, End, Page Up and Page
+        // Down: the keys of the keypad with Num Lock off. Keypad - and +
+        // have no extended scancodes.
+        else if (scancode >= KEYPAD_FIRST && scancode <= KEYPAD_LAST)
         {
-            keyboard_buffer_put(KEY_CHAR_UP);
-        }
-        else if (scancode == ARROW_DOWN)
-        {
-            keyboard_buffer_put(KEY_CHAR_DOWN);
-        }
-        else if (scancode == ARROW_LEFT)
-        {
-            keyboard_buffer_put(KEY_CHAR_LEFT);
-        }
-        else if (scancode == ARROW_RIGHT)
-        {
-            keyboard_buffer_put(KEY_CHAR_RIGHT);
-        }
-        else if (scancode == INSERT)
-        {
-            keyboard_buffer_put(KEY_CHAR_INSERT);
-        }
-        else if (scancode == DELETE)
-        {
-            keyboard_buffer_put(KEY_CHAR_DELETE);
+            char character = keypad_keys[scancode - KEYPAD_FIRST];
+
+            if (character != 0 && character != '-' && character != '+')
+            {
+                keyboard_buffer_put(character);
+            }
         }
         else if (scancode == KEYPAD_DIVIDE)
         {

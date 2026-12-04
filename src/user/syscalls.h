@@ -27,11 +27,32 @@
 // left out. UTF-8 is decoded as the console does it.
 #define E93_SYS_WRITE 1
 
-// Waits for a key and returns its character (libc/io.h: KEY_CHAR_...).
-// The other processes go on meanwhile. Only the process in the
-// foreground gets the keys: one in the background waits until TASKKILL
-// ends it.
+// Waits for a key and returns its character: a printable character, Tab,
+// or one of E93_KEY_ below (drivers/keyboard.h: KEY_CHAR_...). The other
+// processes go on meanwhile. Only the process in the foreground gets the
+// keys: one in the background waits until TASKKILL ends it.
 #define E93_SYS_READ_CHAR 2
+
+// The keys that are not characters, and Ctrl+C
+#define E93_KEY_BREAK     0x03
+#define E93_KEY_BACKSPACE 0x08
+#define E93_KEY_TAB       0x09
+#define E93_KEY_ENTER     0x0A
+#define E93_KEY_UP        0x11
+#define E93_KEY_DOWN      0x12
+#define E93_KEY_LEFT      0x13
+#define E93_KEY_RIGHT     0x14
+#define E93_KEY_INSERT    0x15
+#define E93_KEY_DELETE    0x16
+#define E93_KEY_HOME      0x17
+#define E93_KEY_END       0x18
+#define E93_KEY_PAGE_UP   0x19
+#define E93_KEY_PAGE_DOWN 0x1A
+#define E93_KEY_ESCAPE    0x1B
+#define E93_KEY_F1        0x1C
+#define E93_KEY_F2        0x1D
+#define E93_KEY_F3        0x1E
+#define E93_KEY_F4        0x1F
 
 // Moves the cursor by EBX cells (back if negative) without changing the text
 #define E93_SYS_MOVE_CURSOR 3
@@ -247,6 +268,30 @@ struct e93_dir_entry
 #define E93_FILE_ERROR_TOO_MANY_OPEN   E93_FILE_ERROR(0xF1) // E93_FILE_HANDLES_PER_PROCESS, or all of the kernel's
 #define E93_FILE_ERROR_WRONG_MODE      E93_FILE_ERROR(0xF2) // Not opened for this, or wrong E93_OPEN_ flags
 #define E93_FILE_ERROR_BUSY            E93_FILE_ERROR(0xF3) // Another handle has the file open
+
+// The text screen of a full-screen application in the foreground (not
+// of the shells, nor of those in the background); E93_SYS_ERROR otherwise.
+//
+// Puts the bytes at ECX on the screen from the column in bits 0-15 of EBX
+// and the row in bits 16-31: their number is in bits 0-15 of EDX, the
+// color attribute in bits 16-23. Each byte is one cell, a character of
+// Latin-1 (ISO 8859-1, the first 256 of Unicode), not UTF-8. What is past
+// the end of the row is not shown; the cursor does not move and the
+// screen does not scroll. Returns the number of cells written.
+#define E93_SYS_PUT_TEXT 28
+
+// Puts the cursor at the column EBX and the row ECX (from 0), which are
+// kept on the screen
+#define E93_SYS_SET_CURSOR_POS 29
+
+// For every program: writes the text that came after the application's
+// path on the line that started it (RUN, or its name typed as a command),
+// without the blanks around it, NUL-terminated to the ECX bytes at EBX ("" for
+// a shell). Returns its length, which is ECX or more when it does not fit:
+// then the part that fits is written. RUN refuses a text of
+// E93_ARGUMENTS_SIZE characters or more.
+#define E93_SYS_ARGUMENTS 30
+#define E93_ARGUMENTS_SIZE 128
 
 // Returns 1 if Ctrl+C was pressed since the last call, or 0, and clears
 // it. Only the process in the foreground gets it (0 in the background).

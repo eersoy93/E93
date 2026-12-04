@@ -49,6 +49,19 @@ void e93_backspace(void);
 // The size of the console in characters
 void e93_screen_size(int * cols, int * rows);
 
+// The text screen, for full-screen applications in the foreground (not
+// the shells): e93_put_text() puts length bytes of Latin-1 text (one
+// cell each) at a column and a row in the color, clipped to the row,
+// without moving the cursor or scrolling; e93_set_cursor_pos() puts the
+// cursor at a column and a row (from 0)
+void e93_put_text(int col, int row, const char * text, uint32_t length, uint8_t color);
+void e93_set_cursor_pos(int col, int row);
+
+// Writes the text after the application's path on its RUN line (its
+// arguments, "" without them) NUL-terminated to the size bytes of buffer,
+// and returns its length: size or more if it was cut to fit
+uint32_t e93_arguments(char * buffer, uint32_t size);
+
 // For the shell: runs a command in the kernel (1, or 0 if the kernel does
 // not have it), and runs an application (E93_RUN_OK with its exit code in
 // *exit_code, or another E93_RUN_ result after the kernel printed why;

@@ -379,6 +379,30 @@ void set_cursor_column_and_row(int col, int row)
     show_cursor();
 }
 
+int screen_put_text_at(int col, int row, const uint8_t * text, int length, char attribute)
+{
+    if (col < 0 || row < 0 || col >= screen_cols || row >= screen_rows || length <= 0)
+    {
+        return 0;
+    }
+
+    if (length > screen_cols - col)
+    {
+        length = screen_cols - col;
+    }
+
+    // A graphics mode draws the cursor into its cell, which may be one of them
+    hide_cursor();
+
+    for (int i = 0; i < length; i++)
+    {
+        put_cell(col + i, row, text[i], attribute);
+    }
+
+    show_cursor();
+    return length;
+}
+
 uint8_t screen_set_mode(uint16_t mode_number)
 {
     if (display_find_mode(mode_number) == NULL)

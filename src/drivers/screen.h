@@ -46,6 +46,13 @@ void screen_move_cursor(int cells);
 
 void set_cursor_column_and_row(int col, int row);
 
+// Puts length characters (Unicode code points below 256, one byte each,
+// as Latin-1) in the cells of the row from the column, with the color
+// attribute. What does not fit in the row is left out; the cursor does
+// not move and the screen does not scroll. Returns the number of cells
+// written.
+int screen_put_text_at(int col, int row, const uint8_t * text, int length, char attribute);
+
 // Changes the video mode (the numbers of display.h) and keeps the text on
 // the screen: the lines up to the cursor are kept, the oldest ones are
 // dropped if the new mode has fewer rows. Returns 0 if there is no such

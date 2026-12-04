@@ -145,6 +145,38 @@ static uint32_t graphics_call(struct process * process, registers_struct_type * 
     }
 }
 
+// The text screen of the full-screen applications in the foreground (not
+// the shells, and not those in the background, as with graphics_call())
+static uint32_t screen_call(struct process * process, registers_struct_type * registers)
+{
+    struct user_program * program = &process->program;
+
+    if (process->shell_level != 0 || process->background)
+    {
+        return E93_SYS_ERROR;
+    }
+
+    if (registers->eax == E93_SYS_SET_CURSOR_POS)
+    {
+        int col = (registers->ebx >= (uint32_t) screen_get_cols()) ? screen_get_cols() - 1 : (int) registers->ebx;
+        int row = (registers->ecx >= (uint32_t) screen_get_rows()) ? screen_get_rows() - 1 : (int) registers->ecx;
+
+        set_cursor_column_and_row(col, row);
+        return 0;
+    }
+
+    uint32_t length = registers->edx & 0xFFFF;
+
+    if (!usermode_check(program, registers->ecx, length))
+    {
+        return E93_SYS_ERROR;
+    }
+
+    return (uint32_t) screen_put_text_at((int) (registers->ebx & 0xFFFF), (int) (registers->ebx >> 16),
+                                         (const uint8_t *) (uintptr_t) (program->base + registers->ecx),
+                                         (int) length, (char) (registers->edx >> 16));
+}
+
 // The address in the kernel of size bytes from the offset of the
 // program's memory, or NULL if they are not all in it. The pages of the
 // running process are mapped while it makes a system call, and the
@@ -158,6 +190,40 @@ static void * user_buffer(struct user_program * program, uint32_t offset, uint32
     }
 
     return (void *) (uintptr_t) (program->base + offset);
+}
+
+// E93_SYS_ARGUMENTS: the arguments of the process to the size bytes at
+// the offset of its memory
+static uint32_t copy_arguments(struct process * process, uint32_t offset, uint32_t size)
+{
+    uint32_t length = 0;
+
+    while (process->arguments[length] != '\0')
+    {
+        length++;
+    }
+
+    if (size == 0)
+    {
+        return length;
+    }
+
+    char * buffer = (char *) user_buffer(&process->program, offset, size);
+
+    if (buffer == NULL)
+    {
+        return E93_SYS_ERROR;
+    }
+
+    uint32_t copied = (length < size - 1) ? length : size - 1;
+
+    for (uint32_t i = 0; i < copied; i++)
+    {
+        buffer[i] = process->arguments[i];
+    }
+
+    buffer[copied] = '\0';
+    return length;
 }
 
 // The file calls, which all programs may make (user/syscalls.h)
@@ -353,6 +419,15 @@ void syscall_handler(registers_struct_type * registers)
         case E93_SYS_PROCESS_ID:
         case E93_SYS_PARENT_ID:
             result = (registers->eax == E93_SYS_PROCESS_ID) ? process->id : process->parent_id;
+            break;
+
+        case E93_SYS_PUT_TEXT:
+        case E93_SYS_SET_CURSOR_POS:
+            result = screen_call(process, registers);
+            break;
+
+        case E93_SYS_ARGUMENTS:
+            result = copy_arguments(process, registers->ebx, registers->ecx);
             break;
 
         case E93_SYS_CHECK_BREAK:

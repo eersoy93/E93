@@ -57,8 +57,9 @@ void app_loader_start_shell(void) __attribute__((noreturn));
 // E93_RUN_STOPPED (user/syscalls.h) after printing why.
 uint32_t app_loader_run_shell(void);
 
-// RUN: loads the application of the path (as the shell got it: the text up
-// to its end, or a text in double quotes) and runs it until it ends.
+// RUN: loads the application of the path (as the shell got it: up to the
+// first blank, or a text in double quotes) and runs it until it ends; the
+// text after the path is its arguments (E93_SYS_ARGUMENTS).
 // Returns E93_RUN_OK with its exit code in *exit_code, or E93_RUN_FAILED
 // or E93_RUN_STOPPED (user/syscalls.h) after printing why. With /B before
 // the path, the application runs in the background: this returns

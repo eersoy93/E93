@@ -51,8 +51,9 @@ SANITIZE_FLAGS = -std=gnu11 -O1 -g -fno-builtin -fno-omit-frame-pointer -fsaniti
 
 all: test
 
-test: $(OUT)/test_libc $(OUT)/test_font $(OUT)/test_iso9660 $(OUT)/fs_tool
+test: $(OUT)/test_libc $(OUT)/test_edit $(OUT)/test_font $(OUT)/test_iso9660 $(OUT)/fs_tool
 	$(OUT)/test_libc
+	$(OUT)/test_edit
 	python3 test_commands.py $(SRC)
 	$(OUT)/test_font $(SRC)/data/fonts
 	$(OUT)/test_iso9660 $(BUILD)/E93.iso $(SRC)/data/pci.ids
@@ -67,14 +68,27 @@ HANDLE_HEADERS = $(SRC)/kernel/file_handle.h $(SRC)/user/syscalls.h
 $(OUT)/fs_tool: fs_tool.c $(FS_SOURCES) $(FS_HEADERS) $(HANDLE_SOURCES) $(HANDLE_HEADERS)
 	$(CC) $(BASE_CFLAGS) fs_tool.c $(FS_SOURCES) $(HANDLE_SOURCES) -o $@
 
-sanitize: $(OUT)/test_libc_sanitized $(OUT)/test_iso9660_sanitized $(OUT)/fs_tool_sanitized
+sanitize: $(OUT)/test_libc_sanitized $(OUT)/test_edit_sanitized $(OUT)/test_iso9660_sanitized \
+          $(OUT)/fs_tool_sanitized
 	$(OUT)/test_libc_sanitized
+	$(OUT)/test_edit_sanitized
 	$(OUT)/test_iso9660_sanitized $(BUILD)/E93.iso $(SRC)/data/pci.ids
 	python3 test_fs.py $(OUT)/fs_tool_sanitized
 	python3 test_cd.py $(OUT)/fs_tool_sanitized
 
 $(OUT)/fs_tool_sanitized: fs_tool.c $(FS_SOURCES) $(FS_HEADERS) $(HANDLE_SOURCES) $(HANDLE_HEADERS)
 	$(CC) $(SANITIZE_FLAGS) fs_tool.c $(FS_SOURCES) $(HANDLE_SOURCES) -o $@
+
+# The buffer and the view of E93EDIT, with the host C library
+EDIT_SOURCES = $(SRC)/apps/E93EDIT/edit_buffer.c $(SRC)/apps/E93EDIT/edit_view.c
+EDIT_HEADERS = $(SRC)/apps/E93EDIT/edit_buffer.h $(SRC)/apps/E93EDIT/edit_view.h $(SRC)/drivers/keyboard.h \
+               $(SRC)/user/syscalls.h
+
+$(OUT)/test_edit: test_edit.c $(EDIT_SOURCES) $(EDIT_HEADERS)
+	$(CC) $(BASE_CFLAGS) test_edit.c $(EDIT_SOURCES) -o $@
+
+$(OUT)/test_edit_sanitized: test_edit.c $(EDIT_SOURCES) $(EDIT_HEADERS)
+	$(CC) $(SANITIZE_FLAGS) test_edit.c $(EDIT_SOURCES) -o $@
 
 $(OUT)/test_iso9660_sanitized: test_iso9660.c $(ISO_SOURCES) $(FS_SOURCES) $(FS_HEADERS)
 	$(CC) $(SANITIZE_FLAGS) test_iso9660.c $(ISO_SOURCES) $(FS_SOURCES) -o $@

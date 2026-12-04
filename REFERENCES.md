@@ -27,6 +27,7 @@ The sources that E93 was written with.
 - [FATX (Free60 Wiki)](https://free60.org/System-Software/Systems/FATX/)
 - [FATX (Xbox Dev Wiki)](https://xboxdevwiki.net/FATX)
 - [FreeVGA Project](http://www.osdever.net/FreeVGA/home.htm)
+- [Gap Buffer (Wikipedia)](https://en.wikipedia.org/wiki/Gap_buffer): the idea of the text buffer of E93EDIT (`src/apps/E93EDIT/edit_buffer.c`)
 - [GNU GRUB Manual (grub-mkimage, i386-pc images, grub.cfg)](https://www.gnu.org/software/grub/manual/grub/grub.html)
 - [GNU GRUB 2.12 Source, configure.ac (`-march=i386` for i386 targets, so GRUB 2 runs on a 386)](https://git.savannah.gnu.org/cgit/grub.git/tree/configure.ac?h=grub-2.12)
 - [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
@@ -42,6 +43,7 @@ The sources that E93 was written with.
 - [Intel 8259A Programmable Interrupt Controller Datasheet](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8259A.pdf)
 - [Intel 82077AA CHMOS Single-Chip Floppy Disk Controller Datasheet (bitsavers)](http://www.bitsavers.org/components/intel/)
 - [Intel AP-485: Intel Processor Identification and the CPUID Instruction](https://datasheets.chipdb.org/Intel/x86/CPUID/24161811.PDF)
+- [ISO/IEC 8859-1 (Wikipedia)](https://en.wikipedia.org/wiki/ISO/IEC_8859-1): the characters of `E93_SYS_PUT_TEXT` and of E93EDIT
 - [Jeffrey S. Lee's Programming the AdLib/Sound Blaster FM Music Chips](http://www.shipbrook.net/jeff/sb.html)
 - [Joliet Specification (Microsoft)](https://pismotec.com/cfs/jolspec.html)
 - [Linear Congruential Generator (Wikipedia)](https://en.wikipedia.org/wiki/Linear_congruential_generator): the multiplier 1103515245 and increment 12345 of the points of E93DEMO
