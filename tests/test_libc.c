@@ -22,6 +22,7 @@
 #include "../src/fs/vfs.h"
 #include "../src/fs/vfs_file.h"
 #include "../src/kernel/app_elf.h"
+#include "../src/libc/batch.h"
 #include "../src/libc/line_edit.h"
 #include "../src/libc/shell_history.h"
 #include "../src/libc/memory.h"
@@ -5014,6 +5015,294 @@ static void test_file_call_errors(void)
           offsetof(struct e93_dir_entry, year) == 818 && offsetof(struct e93_dir_entry, second) == 824);
 }
 
+// Takes the lines of the text as the shell does, from a chunk of at most
+// chunk_size bytes at each line's start, and writes them to out, one
+// "[line]" each, "!" for a line that was too long
+static void batch_lines(const char * text, uint32_t size, uint32_t chunk_size, char * out)
+{
+    uint32_t offset = 0;
+    uint8_t skipping = 0;
+    char line[BATCH_LINE_SIZE];
+
+    out[0] = '\0';
+
+    for (int guard = 0; guard < 100; guard++)
+    {
+        uint32_t count = (size - offset < chunk_size) ? size - offset : chunk_size;
+        uint32_t used = 0;
+        uint8_t result = batch_next_line(text + offset, count, offset + count == size, &skipping, line, &used);
+
+        offset += used;
+
+        if (result == BATCH_LINE_END)
+        {
+            return;
+        }
+
+        if (result == BATCH_LINE_OK)
+        {
+            strcat(out, "[");
+            strcat(out, line);
+            strcat(out, "]");
+        }
+        else if (result == BATCH_LINE_TOO_LONG)
+        {
+            strcat(out, "!");
+        }
+    }
+
+    strcat(out, "?");
+}
+
+static void test_batch_lines(void)
+{
+    static char out[4096];
+    static char text[2048];
+
+    // LF, CR LF, CR, and the last line without an end
+    batch_lines("A\nB\r\nC\rD", 9, 1024, out);
+    CHECK(same(out, "[A][B][C][D]"));
+
+    // Empty lines are lines too; nothing after the last end
+    batch_lines("\n\r\nX\n", 5, 1024, out);
+    CHECK(same(out, "[][][X]"));
+
+    batch_lines("", 0, 1024, out);
+    CHECK(same(out, ""));
+
+    // Ctrl+Z ends the file, also in the middle of a line
+    batch_lines("A\r\nB\x1A\r\nC\r\n", 10, 1024, out);
+    CHECK(same(out, "[A][B]"));
+
+    batch_lines("\x1A" "A\n", 3, 1024, out);
+    CHECK(same(out, ""));
+
+    // A line of 511 characters fits, one of 512 is too long and is skipped
+    for (int i = 0; i < 511; i++)
+    {
+        text[i] = 'x';
+    }
+
+    text[511] = '\n';
+    text[512] = 'Y';
+    text[513] = '\n';
+    batch_lines(text, 514, 1024, out);
+    CHECK(strlen(out) == 511 + 2 + 3 && out[512] == ']' && same(out + 513, "[Y]"));
+
+    for (int i = 0; i < 1500; i++)
+    {
+        text[i] = 'x';
+    }
+
+    // Longer than a chunk: skipped in parts, and the next line is read
+    text[1500] = '\r';
+    text[1501] = '\n';
+    text[1502] = 'Z';
+    batch_lines(text, 1503, 1024, out);
+    CHECK(same(out, "![Z]"));
+
+    // Too long at the end of the file, without an end
+    batch_lines(text, 1500, 1024, out);
+    CHECK(same(out, "!"));
+
+    batch_lines(text, 512, 1024, out);
+    CHECK(same(out, "!"));
+
+    // The smallest chunk that the lines need
+    batch_lines("AB\r\nCD\nE", 8, BATCH_LINE_SIZE + 1, out);
+    CHECK(same(out, "[AB][CD][E]"));
+}
+
+static void test_batch_classify(void)
+{
+    char line[64];
+    uint8_t no_echo = 9;
+    char * text = NULL;
+
+    line[0] = '\0';
+    strcat(line, "  \t ");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_EMPTY && !no_echo);
+
+    line[0] = '\0';
+    strcat(line, " @ ");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_EMPTY && no_echo);
+
+    line[0] = '\0';
+    strcat(line, "  @echo off");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_COMMAND && no_echo && same(text, "echo off"));
+
+    line[0] = '\0';
+    strcat(line, "dir a:");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_COMMAND && !no_echo && same(text, "dir a:"));
+
+    line[0] = '\0';
+    strcat(line, " :Loop here");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_LABEL && same(text, "Loop here"));
+
+    line[0] = '\0';
+    strcat(line, ":: a comment");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_LABEL && same(text, ": a comment"));
+
+    line[0] = '\0';
+    strcat(line, "rem A comment");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_REMARK && !no_echo);
+
+    line[0] = '\0';
+    strcat(line, "@REM");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_REMARK && no_echo);
+
+    // REMOVE is no REM
+    line[0] = '\0';
+    strcat(line, "REMOVE x");
+    CHECK(batch_classify(line, &no_echo, &text) == BATCH_KIND_COMMAND);
+
+    CHECK(batch_label_matches("loop", "LOOP"));
+    CHECK(batch_label_matches(" End of it", ":end"));
+    CHECK(batch_label_matches("END", "End now"));
+    CHECK(!batch_label_matches("ENDING", "END"));
+    CHECK(!batch_label_matches("END", "ENDING"));
+    CHECK(!batch_label_matches("", ":"));
+    CHECK(!batch_label_matches("X", ""));
+}
+
+static void test_batch_expand(void)
+{
+    char environment[128];
+    char out[32];
+    const char * arguments[BATCH_ARGUMENTS] = { "TEST.BAT", "one", "\"two words\"" };
+
+    batch_env_init(environment);
+    CHECK(batch_env_set(environment, sizeof(environment), "name", "E93") == BATCH_ENV_OK);
+
+    CHECK(batch_expand("Hi %NAME%, %Name%!", out, sizeof(out), environment, arguments) && same(out, "Hi E93, E93!"));
+    CHECK(batch_expand("%0 %1 %2.%3.", out, sizeof(out), environment, arguments) &&
+          same(out, "TEST.BAT one \"two words\".."));
+    CHECK(batch_expand("100%% %MISSING%x", out, sizeof(out), environment, arguments) && same(out, "100% x"));
+    // A lone % stays
+    CHECK(batch_expand("50% off", out, sizeof(out), environment, arguments) && same(out, "50% off"));
+    CHECK(batch_expand("%", out, sizeof(out), environment, arguments) && same(out, "%"));
+    CHECK(batch_expand("", out, sizeof(out), environment, arguments) && same(out, ""));
+
+    // 31 characters and the NUL fit; 32 do not, also from a variable
+    CHECK(batch_expand("abcdefghijklmnopqrstuvwxyz01234", out, sizeof(out), environment, arguments));
+    CHECK(!batch_expand("abcdefghijklmnopqrstuvwxyz012345", out, sizeof(out), environment, arguments));
+    CHECK(batch_expand("abcdefghijklmnopqrstuvwxyz0%NAME%", out, sizeof(out), environment, arguments) &&
+          same(out, "abcdefghijklmnopqrstuvwxyz0E93"));
+    CHECK(!batch_expand("abcdefghijklmnopqrstuvwxyz012%NAME%", out, sizeof(out), environment, arguments));
+    CHECK(!batch_expand("x", out, 1, environment, arguments));
+}
+
+static void test_batch_environment(void)
+{
+    char environment[24];
+    uint32_t position = 0;
+
+    batch_env_init(environment);
+    CHECK(batch_env_next(environment, &position) == NULL);
+    CHECK(batch_env_get(environment, "A") == NULL);
+
+    CHECK(batch_env_set(environment, sizeof(environment), "path", "C:\\") == BATCH_ENV_OK);
+    CHECK(batch_env_set(environment, sizeof(environment), "a", "1") == BATCH_ENV_OK);
+    CHECK(same(batch_env_get(environment, "PATH"), "C:\\") && same(batch_env_get(environment, "A"), "1"));
+
+    position = 0;
+    CHECK(same(batch_env_next(environment, &position), "PATH=C:\\"));
+    CHECK(same(batch_env_next(environment, &position), "A=1"));
+    CHECK(batch_env_next(environment, &position) == NULL);
+
+    // A new value goes to the end
+    CHECK(batch_env_set(environment, sizeof(environment), "Path", "D:") == BATCH_ENV_OK);
+    position = 0;
+    CHECK(same(batch_env_next(environment, &position), "A=1"));
+    CHECK(same(batch_env_next(environment, &position), "PATH=D:"));
+
+    // "A=1\0PATH=D:\0" is 12 bytes, and the block's NUL makes 13 of 24:
+    // "LONG=123456\0" (12) does not fit, "LONG=12345\0" (11) does
+    CHECK(batch_env_set(environment, sizeof(environment), "LONG", "123456") == BATCH_ENV_FULL);
+    CHECK(batch_env_get(environment, "LONG") == NULL && same(batch_env_get(environment, "A"), "1"));
+    CHECK(batch_env_set(environment, sizeof(environment), "LONG", "12345") == BATCH_ENV_OK);
+    // Replacing a value counts the space of the old one
+    CHECK(batch_env_set(environment, sizeof(environment), "LONG", "abcde") == BATCH_ENV_OK);
+    CHECK(batch_env_set(environment, sizeof(environment), "LONG", "abcdef") == BATCH_ENV_FULL);
+    CHECK(same(batch_env_get(environment, "long"), "abcde"));
+
+    // An empty value removes the name
+    CHECK(batch_env_set(environment, sizeof(environment), "a", "") == BATCH_ENV_OK);
+    CHECK(batch_env_get(environment, "A") == NULL);
+    CHECK(batch_env_set(environment, sizeof(environment), "NOTSET", "") == BATCH_ENV_OK);
+    position = 0;
+    CHECK(same(batch_env_next(environment, &position), "PATH=D:"));
+    CHECK(same(batch_env_next(environment, &position), "LONG=abcde"));
+    CHECK(batch_env_next(environment, &position) == NULL);
+
+    CHECK(batch_env_set(environment, sizeof(environment), "", "x") == BATCH_ENV_BAD_NAME);
+    CHECK(batch_env_set(environment, sizeof(environment), "A B", "x") == BATCH_ENV_BAD_NAME);
+
+    char arguments[32];
+    char * name = NULL;
+    char * value = NULL;
+
+    arguments[0] = '\0';
+    strcat(arguments, " Name = a value ");
+    CHECK(batch_parse_set(arguments, &name, &value) && same(name, "Name") && same(value, " a value "));
+    arguments[0] = '\0';
+    strcat(arguments, "X=");
+    CHECK(batch_parse_set(arguments, &name, &value) && same(name, "X") && same(value, ""));
+    arguments[0] = '\0';
+    strcat(arguments, "path  ");
+    CHECK(!batch_parse_set(arguments, &name, &value) && same(name, "path"));
+}
+
+static uint8_t batch_test_exists(const char * path)
+{
+    return same(path, "A:\\HERE.TXT") || same(path, "two words");
+}
+
+// batch_parse_if() of the text, which is copied first
+static uint8_t batch_if(const char * text, int32_t exit_code, char ** command)
+{
+    static char arguments[128];
+
+    arguments[0] = '\0';
+    strcat(arguments, (char *) text);
+    *command = NULL;
+    return batch_parse_if(arguments, exit_code, &batch_test_exists, command);
+}
+
+static void test_batch_if(void)
+{
+    char * command = NULL;
+
+    CHECK(batch_if("EXIST A:\\HERE.TXT echo yes", 0, &command) == BATCH_IF_TRUE && same(command, "echo yes"));
+    CHECK(batch_if("exist A:\\NOT.TXT echo yes", 0, &command) == BATCH_IF_FALSE && same(command, "echo yes"));
+    CHECK(batch_if("not  exist A:\\NOT.TXT  goto x", 0, &command) == BATCH_IF_TRUE && same(command, "goto x"));
+    CHECK(batch_if("EXIST \"two words\" REM", 0, &command) == BATCH_IF_TRUE && same(command, "REM"));
+    CHECK(batch_if("EXIST A:\\HERE.TXT", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("EXIST \"two words echo", 0, &command) == BATCH_IF_ERROR);
+
+    CHECK(batch_if("ERRORLEVEL 7 echo 7", 7, &command) == BATCH_IF_TRUE && same(command, "echo 7"));
+    CHECK(batch_if("ERRORLEVEL 7 echo 7", 8, &command) == BATCH_IF_TRUE);
+    CHECK(batch_if("ERRORLEVEL 7 echo 7", 6, &command) == BATCH_IF_FALSE);
+    CHECK(batch_if("NOT ERRORLEVEL 1 echo ok", 0, &command) == BATCH_IF_TRUE);
+    CHECK(batch_if("errorlevel 0 echo any", 0, &command) == BATCH_IF_TRUE);
+    // An exit code below 0 is more than any level
+    CHECK(batch_if("ERRORLEVEL 255 echo bad", -1, &command) == BATCH_IF_TRUE);
+    CHECK(batch_if("ERRORLEVEL x echo", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("ERRORLEVEL 7", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("ERRORLEVEL 99999999999 echo", 0, &command) == BATCH_IF_ERROR);
+
+    CHECK(batch_if("abc==abc echo same", 0, &command) == BATCH_IF_TRUE && same(command, "echo same"));
+    CHECK(batch_if("abc==ABC echo same", 0, &command) == BATCH_IF_FALSE);
+    CHECK(batch_if("\"\"==\"\" goto none", 0, &command) == BATCH_IF_TRUE && same(command, "goto none"));
+    CHECK(batch_if("\"a b\" == \"a b\" echo x", 0, &command) == BATCH_IF_TRUE && same(command, "echo x"));
+    CHECK(batch_if("NOT \"%1\"==\"\" shift", 0, &command) == BATCH_IF_TRUE && same(command, "shift"));
+    CHECK(batch_if("a==b", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("a= =b echo", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("==b echo", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("", 0, &command) == BATCH_IF_ERROR);
+    CHECK(batch_if("NOT", 0, &command) == BATCH_IF_ERROR);
+}
+
 int main(void)
 {
     test_app_elf();
@@ -5105,6 +5394,11 @@ int main(void)
     test_acpi_fadt();
     test_acpi_s5();
     test_file_call_errors();
+    test_batch_lines();
+    test_batch_classify();
+    test_batch_expand();
+    test_batch_environment();
+    test_batch_if();
 
     printf("%d checks, %d failures\n", checks, failures);
 

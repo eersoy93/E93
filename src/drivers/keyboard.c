@@ -77,6 +77,11 @@ static volatile uint32_t keyboard_buffer_head = 0;
 static volatile uint32_t keyboard_buffer_tail = 0;
 
 static uint8_t shift_pressed = 0;
+// The two Ctrl keys, each on its own, so that letting one go while the
+// other is held keeps Ctrl down
+static uint8_t left_ctrl_pressed = 0;
+static uint8_t right_ctrl_pressed = 0;
+static volatile uint8_t break_pressed = 0;
 static uint8_t caps_lock_on = 0;
 static uint8_t num_lock_on = 0;
 static uint8_t extended_scancode = 0;
@@ -160,6 +165,33 @@ char keyboard_get_char(void)
     return character;
 }
 
+uint8_t keyboard_ctrl_pressed(void)
+{
+    return left_ctrl_pressed || right_ctrl_pressed;
+}
+
+uint8_t keyboard_take_break(void)
+{
+    uint8_t pressed = break_pressed;
+
+    break_pressed = 0;
+    return pressed;
+}
+
+// The character of a key with Ctrl held down, or 0 if the key is not one
+// of E93's Ctrl keys; then it gives its own character. Only Ctrl+C is one:
+// it also sets the break flag.
+static char ctrl_key_to_char(uint8_t scancode)
+{
+    if (scancode == KEY_C)
+    {
+        break_pressed = 1;
+        return KEY_CHAR_BREAK;
+    }
+
+    return 0;
+}
+
 static char scancode_to_char(uint8_t scancode)
 {
     if (scancode > SCANCODE_MAX)
@@ -196,9 +228,19 @@ static char keypad_to_char(uint8_t scancode)
 
 void keydown_handler(uint8_t scancode)
 {
-    if (scancode == LEFT_SHIFT || scancode == RIGHT_SHIFT)
+    char ctrl_character = keyboard_ctrl_pressed() ? ctrl_key_to_char(scancode) : 0;
+
+    if (ctrl_character != 0)
+    {
+        keyboard_buffer_put(ctrl_character);
+    }
+    else if (scancode == LEFT_SHIFT || scancode == RIGHT_SHIFT)
     {
         shift_pressed = 1;
+    }
+    else if (scancode == CTRL)
+    {
+        left_ctrl_pressed = 1;
     }
     else if (scancode == CAPS_LOCK)
     {
@@ -234,6 +276,10 @@ void keyup_handler(uint8_t scancode)
     if (scancode == LEFT_SHIFT || scancode == RIGHT_SHIFT)
     {
         shift_pressed = 0;
+    }
+    else if (scancode == CTRL)
+    {
+        left_ctrl_pressed = 0;
     }
 }
 
@@ -273,8 +319,13 @@ static void keyboard_callback(registers_struct_type * registers)
         // share scancodes with other keys, so they are handled separately.
         extended_scancode = 0;
 
+        // Right Ctrl
+        if (scancode == CTRL || scancode == (CTRL | KEY_RELEASED))
+        {
+            right_ctrl_pressed = (scancode == CTRL);
+        }
         // Keypad Enter
-        if (scancode == ENTER)
+        else if (scancode == ENTER)
         {
             keyboard_buffer_put(KEY_CHAR_ENTER);
         }

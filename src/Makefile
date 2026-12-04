@@ -9,7 +9,8 @@ GEN = $(BUILD)/gen
 # applications, and which GRUB 2 loads with the kernel as a module
 # (grub.cfg).
 SOURCES_ASM = $(wildcard cpu/*.asm kernel/*.asm)
-SOURCES_C = $(wildcard cpu/*.c drivers/*.c fs/*.c kernel/*.c libc/*.c)
+# libc/batch.c is the shell's only (its batch files), so it is left out
+SOURCES_C = $(filter-out libc/batch.c,$(wildcard cpu/*.c drivers/*.c fs/*.c kernel/*.c libc/*.c))
 # The font data is made from src/data/fonts by tools/fontgen.py
 FONT_DATA = $(GEN)/font_data.c
 FONT_FILES = $(wildcard data/fonts/*.hex)
@@ -28,7 +29,7 @@ USER_LIBRARY = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm)
 USER_LDFLAGS = -T user/user.ld -melf_i386 -z noexecstack -z max-page-size=16
 SHELL_ELF = $(BUILD)/shell/E93SHELL.elf
 SHELL_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard shell/*.c)) libc/string.o libc/pager.o \
-                libc/line_edit.o libc/shell_history.o)
+                libc/line_edit.o libc/shell_history.o libc/batch.o)
 APP_NAMES = $(patsubst apps/%/,%,$(wildcard apps/*/))
 APP_FILES = $(APP_NAMES:%=$(BUILD)/apps/%.elf)
 APP_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/*/*.c)))

@@ -167,13 +167,36 @@ image (`E93.img`).
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage
   and argument help for `HELP`. The shell runs `END`, `EXIT`, `HELP`,
-  `RUN` and `SHELL` itself; the
+  `RUN`, `SHELL` and the batch file commands (`CALL`, `ECHO`, `GOTO`,
+  `IF`, `PAUSE`, `REM`, `SET`, `SHIFT`) itself; the
   others run in the kernel, so they also need an entry in `services[]` of
   `src/kernel/command_service.c` (`tests/test_commands.py` checks that the
   two tables agree). The shell reaches the console only through system
   calls (`src/shell/console.c`). Output that can be longer than a screen goes
   through the pager (`src/libc/pager.h`); switches such as `/V` are parsed
   with `src/libc/switches.h`.
+- Batch files (`src/shell/batch.c`): a name that is neither a shell nor a
+  kernel command runs `NAME.ELF` or else `NAME.BAT` (a name with an
+  extension runs that file; the shell checks with `E93_SYS_FILE_STAT`, so
+  a missing one is still "Unrecognized command"), and `RUN x.BAT` runs one
+  too (not with `/B`). The shell keeps a stack of at most 4 running batch
+  files (`CALL` adds one; another batch file without `CALL` takes the
+  place of the running one), each read through a file handle a line at a
+  time from its offset; `GOTO` reads it again from the start. The main loop
+  of `shell_main.c` runs the next line instead of reading a typed one while
+  a batch file runs. The pure parts (the lines, with LF, CR LF, CR and
+  Ctrl+Z; labels, `@` and `REM`; `%0`-`%9`, `%NAME%` and `%%`; the
+  environment block of `SET`; the conditions of `IF`) are
+  `src/libc/batch.c`, which only the shell links (it is left out of
+  `E93.elf`). Each shell has its own variables, ECHO state and last exit
+  code (`IF ERRORLEVEL`). The first shell (PID 1, level 1) runs
+  `\AUTOEXEC.BAT` of the current drive at startup; neither image has one.
+  Ctrl+C (`keyboard.c` tracks both Ctrl keys: `keyboard_ctrl_pressed()`,
+  and `ctrl_key_to_char()` gives the Ctrl keys their characters) puts
+  `KEY_CHAR_BREAK` (03h) in the key buffer and sets a flag, which
+  `E93_SYS_CHECK_BREAK` (31) gives to the process in the foreground and
+  clears; the shell checks it before each line of a batch file and at
+  `PAUSE`, and asks whether to stop them.
 - Storage drivers register their devices through the block device layer
   (`src/drivers/block.h`) and return error codes; they do not print. The
   file systems (ISO 9660 with Rock Ridge and Joliet, UDF, FAT12/16/32,
@@ -275,7 +298,9 @@ image (`E93.img`).
   be deleted until KILL ends it), nested
   shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL and KILL),
   applications in the background (RUN /B, whose address spaces the boot
-  test sees in CR3 while they take turns), REBOOT and SHUTDOWN (which must end QEMU) and a
+  test sees in CR3 while they take turns), batch files (from the floppy
+  disk of the user mode boot, with Ctrl+C stopping a GOTO loop, and
+  `AUTOEXEC.BAT` on a sparse copy of `E93.img`), REBOOT and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
   checked), and boots `E93.img` as a hard disk, also with its RAM disk
   entry (`Z:` is empty, is written and runs an application copied to it).

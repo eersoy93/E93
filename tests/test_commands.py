@@ -34,8 +34,11 @@ def main(source):
         errors.append("the shell's commands are not in alphabetical order")
     if kernel_names != sorted(kernel_names):
         errors.append("the kernel's commands are not in alphabetical order")
-    if own != ["END", "EXIT", "HELP", "RUN", "SHELL"]:
-        errors.append("the shell runs %s itself, not END, EXIT, HELP, RUN and SHELL" % own)
+    # The shell runs END, EXIT, HELP, RUN, SHELL and the commands of the
+    # batch files itself (src/shell/batch.c)
+    shell_own = ["CALL", "ECHO", "END", "EXIT", "GOTO", "HELP", "IF", "PAUSE", "REM", "RUN", "SET", "SHELL", "SHIFT"]
+    if own != shell_own:
+        errors.append("the shell runs %s itself, not %s" % (own, ", ".join(shell_own)))
     expected = [name for name in shell_names if name not in own]
     if kernel_names != expected:
         errors.append("the kernel has %s, the shell %s" % (kernel_names, expected))

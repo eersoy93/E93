@@ -82,13 +82,13 @@ $(OUT)/test_iso9660_sanitized: test_iso9660.c $(ISO_SOURCES) $(FS_SOURCES) $(FS_
 $(OUT)/test_libc_sanitized: test_libc.c
 	$(CC) $(SANITIZE_FLAGS) $(RENAMES) test_libc.c $(SRC)/libc/string.c $(SRC)/libc/memory.c \
 	    $(SRC)/libc/memory_map.c $(SRC)/fs/path.c $(SRC)/libc/utf8.c $(SRC)/libc/shell_history.c $(SRC)/libc/line_edit.c \
-	    $(SRC)/libc/switches.c $(SRC)/cpu/cpu_decode.c $(SRC)/drivers/isa_decode.c $(SRC)/drivers/isapnp.c \
+	    $(SRC)/libc/batch.c $(SRC)/libc/switches.c $(SRC)/cpu/cpu_decode.c $(SRC)/drivers/isa_decode.c $(SRC)/drivers/isapnp.c \
 	    $(SRC)/drivers/pci_decode.c $(SRC)/drivers/ata_identify.c $(SRC)/drivers/floppy_decode.c \
 	    $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/video_decode.c $(SRC)/drivers/acpi_decode.c \
 	    $(SRC)/kernel/app_elf.c -o $@
 
 LIBC_OBJECTS = $(addprefix $(OUT)/,string.o memory.o memory_map.o path.o utf8.o shell_history.o line_edit.o \
-               switches.o cpu_decode.o isa_decode.o isapnp.o pci_decode.o ata_identify.o floppy_decode.o \
+               batch.o switches.o cpu_decode.o isa_decode.o isapnp.o pci_decode.o ata_identify.o floppy_decode.o \
                sb16_decode.o video_decode.o acpi_decode.o app_elf.o)
 
 $(OUT)/test_libc: test_libc.c $(LIBC_OBJECTS)
@@ -116,6 +116,9 @@ $(OUT)/shell_history.o: $(SRC)/libc/shell_history.c $(SRC)/libc/shell_history.h 
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/line_edit.o: $(SRC)/libc/line_edit.c $(SRC)/libc/line_edit.h $(SRC)/libc/io.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/batch.o: $(SRC)/libc/batch.c $(SRC)/libc/batch.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/switches.o: $(SRC)/libc/switches.c $(SRC)/libc/switches.h

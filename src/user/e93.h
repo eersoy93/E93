@@ -67,6 +67,10 @@ int e93_shell_level(void);
 uint32_t e93_process_id(void);
 uint32_t e93_parent_id(void);
 
+// Returns 1 if Ctrl+C was pressed since the last call, and clears it; 0
+// in the background
+int e93_check_break(void);
+
 // The files (user/file.c; E93_SYS_FILE_ of syscalls.h). The results are a
 // handle, a count or a position, or an error that e93_is_error() tells:
 // E93_SYS_ERROR for an address outside the program's memory, or one of

@@ -8,6 +8,7 @@
 // when it has set up the devices (kernel/app_loader.c). It reads the
 // command lines and asks the kernel to run them, with system calls.
 
+#include "batch.h"
 #include "command.h"
 #include "input.h"
 #include "../libc/boolean.h"
@@ -41,10 +42,25 @@ int main(void)
     {
         println("\nWelcome to E93!", OUTPUT_COLOR);
         println("Type HELP for help.", OUTPUT_COLOR);
+
+        // \AUTOEXEC.BAT of the drive that E93 started from, once: a first
+        // shell that the kernel starts again after an exception has
+        // another PID
+        if (e93_process_id() == 1)
+        {
+            batch_start_autoexec();
+        }
     }
 
+    // The lines of the batch files, or else the typed ones
     while (TRUE)
     {
+        if (batch_active())
+        {
+            batch_step();
+            continue;
+        }
+
         show_prompt();
         command_execute(input());
     }

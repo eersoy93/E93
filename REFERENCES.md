@@ -49,7 +49,7 @@ The sources that E93 was written with.
 - [Michael Abrash's Graphics Programming Black Book, Chapters 47-49](https://www.jagregory.com/abrash-black-book/)
 - [Matching Wildcards (Wikipedia)](https://en.wikipedia.org/wiki/Matching_wildcards)
 - [Microsoft Extensible Firmware Initiative FAT32 File System Specification, Version 1.03](https://download.microsoft.com/download/1/6/1/161ba512-40e2-4cc9-843a-923143f3456c/fatgen103.doc)
-- [Microsoft Windows Commands: copy, del, move (Microsoft Learn)](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands)
+- [Microsoft Windows Commands: copy, del, move (Microsoft Learn)](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands); also call, echo, goto, if, pause, rem, set and shift: how the batch file commands of DOS behave (facts only, no code)
 - [Modern DOS Font](https://www.dafont.com/modern-dos.font)
 - [Multiboot Specification Version 0.6.96](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html)
 - [NEC µPD765 Single/Double Density Floppy Disk Controller Datasheet (bitsavers)](http://www.bitsavers.org/components/nec/)

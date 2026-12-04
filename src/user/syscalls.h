@@ -248,6 +248,11 @@ struct e93_dir_entry
 #define E93_FILE_ERROR_WRONG_MODE      E93_FILE_ERROR(0xF2) // Not opened for this, or wrong E93_OPEN_ flags
 #define E93_FILE_ERROR_BUSY            E93_FILE_ERROR(0xF3) // Another handle has the file open
 
+// Returns 1 if Ctrl+C was pressed since the last call, or 0, and clears
+// it. Only the process in the foreground gets it (0 in the background).
+// Ctrl+C also gives the key KEY_CHAR_BREAK (03h) to E93_SYS_READ_CHAR.
+#define E93_SYS_CHECK_BREAK 31
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception

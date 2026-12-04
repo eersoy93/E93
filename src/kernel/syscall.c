@@ -355,6 +355,11 @@ void syscall_handler(registers_struct_type * registers)
             result = (registers->eax == E93_SYS_PROCESS_ID) ? process->id : process->parent_id;
             break;
 
+        case E93_SYS_CHECK_BREAK:
+            // Ctrl+C is for the process that gets the keys
+            result = process_has_keyboard(process) ? keyboard_take_break() : 0;
+            break;
+
         case E93_SYS_GFX_INFO:
         case E93_SYS_GFX_SET_MODE:
         case E93_SYS_GFX_FILL_RECT:

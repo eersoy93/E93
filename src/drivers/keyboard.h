@@ -12,6 +12,8 @@
 // Scancodes (set 1)
 #define BACKSPACE 0x0E
 #define ENTER 0x1C
+// Left Ctrl; after EXTENDED_PREFIX, right Ctrl
+#define CTRL 0x1D
 #define LEFT_SHIFT 0x2A
 #define RIGHT_SHIFT 0x36
 #define CAPS_LOCK 0x3A
@@ -35,6 +37,10 @@
 #define DELETE 0x53
 // Keypad / after EXTENDED_PREFIX
 #define KEYPAD_DIVIDE 0x35
+// The bit of a key's scancode when it is let go
+#define KEY_RELEASED 0x80
+// The C key, for Ctrl+C
+#define KEY_C 0x2E
 
 // What the keyboard answers to a command
 #define KEYBOARD_ACK 0xFA
@@ -45,6 +51,8 @@
 // Characters produced by special keys
 #define KEY_CHAR_ENTER '\n'
 #define KEY_CHAR_BACKSPACE '\b'
+// Ctrl+C, which also sets the break flag (keyboard_take_break())
+#define KEY_CHAR_BREAK '\x03'
 // Control characters that no other key produces
 #define KEY_CHAR_UP '\x11'
 #define KEY_CHAR_DOWN '\x12'
@@ -61,6 +69,13 @@ void keyup_handler(uint8_t scancode);
 
 // Returns the next buffered character, or 0 if the buffer is empty
 char keyboard_get_char(void);
+
+// Whether a Ctrl key (left or right) is held down
+uint8_t keyboard_ctrl_pressed(void);
+
+// Returns 1 if Ctrl+C was pressed since the last call, or 0, and clears
+// the flag
+uint8_t keyboard_take_break(void);
 
 // Starts the keyboard. Num Lock and Caps Lock start as the BIOS left them,
 // and the keyboard LEDs show them.

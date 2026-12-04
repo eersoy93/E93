@@ -55,6 +55,8 @@ Applications can open, read, write, list, rename and delete files and directorie
 
 The shells and the applications run in user mode as processes, at the same time (preemptive multitasking: the timer switches between them), each in an address space of its own (paging). `RUN /B <file>` runs an application in the background: the shell goes on at once, and the application gets no keys and cannot draw graphics. `TASKLIST` lists the processes, and `TASKKILL` or `KILL` ends one with the ones that it started.
 
+Batch files (`.BAT`) are text files of command lines, which the shell runs one at a time: type the name of one (`TEST` runs `TEST.ELF`, or else `TEST.BAT`) or `RUN TEST.BAT`, with arguments that it gets as `%1` to `%9` (`%0` is its path). They use `ECHO` (`ON`, `OFF`, a text, or `ECHO.` for an empty line; `@` before a line does not show it), `REM`, `:LABEL` and `GOTO`, `IF [NOT] EXIST`, `IF [NOT] ERRORLEVEL n` (the exit code of the last application), `IF [NOT] a==b`, `CALL` (another batch file, which comes back; at most 4 at once), `SHIFT`, `PAUSE` and the variables of `SET` (`%NAME%`; `%%` is one `%`). Ctrl+C asks whether to stop the batch files. Each shell has its own variables: a shell that `SHELL` starts begins without any. At startup, the first shell runs `\AUTOEXEC.BAT` of the drive that E93 started from, if it is there (neither image has one).
+
 `A:` and `B:` are the floppy drives, hard disk volumes start at `C:`, and the CD-ROM gets the next letter (at least `D:`). The CD-ROM is the current drive at startup.
 
 ## Contributing

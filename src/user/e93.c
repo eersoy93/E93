@@ -118,3 +118,8 @@ uint32_t e93_parent_id(void)
 {
     return system_call(E93_SYS_PARENT_ID, 0, 0, 0);
 }
+
+int e93_check_break(void)
+{
+    return (int) system_call(E93_SYS_CHECK_BREAK, 0, 0, 0);
+}

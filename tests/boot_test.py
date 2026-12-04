@@ -41,6 +41,7 @@ HELP_LINES = [
     "AUDIODEVS: Lists the audio devices and their drivers.",
     "AUDIOTEST: Plays a test sound on the audio devices.",
     "BEEP: Beeps from the PC speaker.",
+    "CALL: Runs a batch file and comes back to this one.",
     "CD: Changes the current directory.",
     "CLS: Clears the screen.",
     "COPY: Copies files.",
@@ -48,10 +49,13 @@ HELP_LINES = [
     "DELETE: Deletes files (same as DEL).",
     "DIR: Lists a directory.",
     "DRIVES: Lists the drives, their file systems and free space.",
+    "ECHO: Prints a line, or shows the lines of the batch files or not.",
     "END: Leaves this shell and goes back to the shell that started it.",
     "EXIT: Leaves this shell (same as END).",
+    "GOTO: Goes on at a label of the batch file.",
     "HELP: Lists the commands or shows how a command is used.",
     "IDEDEVS: Lists IDE devices.",
+    "IF: Runs a command if a condition holds.",
     "ISADEVS: Lists ISA devices and their ports.",
     "KILL: Ends a process (same as TASKKILL).",
     "MD: Makes a directory (short for MKDIR).",
@@ -61,13 +65,17 @@ HELP_LINES = [
     "MOVE: Moves or renames files and directories.",
     "NEWFILE: Makes a new file.",
     "PAGE: Requests a kernel allocation.",
+    "PAUSE: Waits for a key.",
     "PCIDEVS: Lists PCI devices.",
     "PWD: Prints the current directory.",
     "RD: Removes an empty directory (short for RMDIR).",
     "REBOOT: Restarts the computer (same as SHUTDOWN /R).",
+    "REM: Starts a comment in a batch file.",
     "RMDIR: Removes an empty directory.",
     "RUN: Runs an application in user mode.",
+    "SET: Sets, shows or lists the variables of this shell.",
     "SHELL: Starts a new shell; END or EXIT goes back to this one.",
+    "SHIFT: Moves the arguments of the batch file down by one.",
     "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.",
     "SHUTDOWN: Turns off or restarts the computer.",
     "TASKKILL: Ends a process and the processes that it started.",
@@ -1751,6 +1759,76 @@ USER_MODE_PROGRAMS = [
 HOLD_PROGRAM = (b"\xb8\x11\x00\x00\x00\xbb\x13\x00\x00\x00\xb9\x06\x00\x00\x00\xcd\x80\xeb\xfe"
                 + b"A:\\HOLD.TXT\x00")
 
+# The batch files of the floppy disk of the user mode boot (CR LF lines, as
+# in DOS): TEST.BAT uses SET, %X%, %0, IF EXIST, GOTO, CALL with arguments
+# (SUB.BAT, with SHIFT) and IF ERRORLEVEL after EXIT7.ELF; ECHOON.BAT shows
+# its lines with ECHO ON; SPIN.BAT runs until Ctrl+C stops it.
+BATCH_FILES = [
+    ("TEST.BAT", ["@ECHO OFF", "REM The batch file test of E93", "SET X=Hello", "ECHO %X% from %0",
+                  "IF EXIST A:\\EXIT7.ELF ECHO EXIT7 is there", "IF NOT EXIST A:\\NONE.ELF ECHO NONE is not there",
+                  "GOTO skip", "ECHO This is not shown", ":SKIP", "CALL A:\\SUB.BAT first second",
+                  "ECHO Back with %Y%", "RUN A:\\EXIT7", "IF ERRORLEVEL 7 ECHO Level 7 or more",
+                  "IF NOT ERRORLEVEL 8 ECHO Level below 8", "ECHO.", "ECHO 100%% done"]),
+    ("SUB.BAT", ["ECHO Sub got %1 and %2", "SHIFT", "ECHO Then %1", "SET Y=sub"]),
+    ("ECHOON.BAT", ["echo one", "@echo two", ":: not shown", "rem shown"]),
+    ("SPIN.BAT", ["@ECHO OFF", ":AGAIN", "GOTO AGAIN"]),
+]
+
+# What "a:\test" prints
+BATCH_TEST_LINES = ["Hello from a:\\test.BAT", "EXIT7 is there", "NONE is not there", "Sub got first and second",
+                    "Then second", "Back with sub", "The application ended with exit code 7.", "Level 7 or more",
+                    "Level below 8", "", "100% done"]
+
+
+def write_batch_file(temp_dir, name, lines):
+    """Writes a batch file with CR LF lines and returns its path."""
+    path = os.path.join(temp_dir, name)
+    with open(path, "wb") as file:
+        file.write("".join(line + "\r\n" for line in lines).encode("ascii"))
+    return path
+
+
+def check_batch_files(monitor, dump_path):
+    """Runs the batch files of the floppy disk in A:."""
+    print("Checking the batch files...")
+    run_and_expect(monitor, dump_path, "a:\\test", BATCH_TEST_LINES)
+    # The variables stay in the shell; ECHO is on again after the batch file
+    run_and_expect(monitor, dump_path, "set", ["X=Hello", "Y=sub"])
+    run_and_expect(monitor, dump_path, "echo", ["ECHO is on."])
+    run_and_expect(monitor, dump_path, "a:\\echoon.bat", [">echo one", "one", "two", ">rem shown"])
+    # ECHO is on: the lines are shown before they run
+    run_and_expect(monitor, dump_path, "run a:\\sub.bat x y",
+                   [">ECHO Sub got x and y", "Sub got x and y", ">SHIFT", ">ECHO Then y", "Then y", ">SET Y=sub"])
+    # A program by its name: A:\EXIT7.ELF
+    run_and_expect(monitor, dump_path, "a:\\exit7", ["The application ended with exit code 7."])
+    run_and_expect(monitor, dump_path, "run /b a:\\test.bat", ["Batch files cannot run in the background."])
+    run_and_expect(monitor, dump_path, "goto x", ["GOTO works only in a batch file."])
+    # A shell that SHELL starts has no variables
+    type_text(monitor, "cls\n")
+    type_text(monitor, "shell\n")
+    wait_for_text(monitor, dump_path,
+                  ">shell\n\nThis is shell 2. Type END or EXIT to go back to shell 1.\n>", COMMAND_TIMEOUT)
+    run_and_expect(monitor, dump_path, "set", [])
+    type_text(monitor, "end\n")
+    time.sleep(1)
+    run_and_expect(monitor, dump_path, "set y", ["Y=sub"])
+    # Ctrl+C stops a GOTO loop after asking: N goes on, Y stops it
+    type_text(monitor, "cls\n")
+    type_text(monitor, "a:\\spin\n")
+    time.sleep(1)
+    monitor.command("sendkey ctrl-c")
+    wait_for_text(monitor, dump_path, ">a:\\spin\nStop the batch file (Y/N)? ", COMMAND_TIMEOUT)
+    type_text(monitor, "n")
+    wait_for_text(monitor, dump_path, ">a:\\spin\nStop the batch file (Y/N)? n\n", COMMAND_TIMEOUT)
+    time.sleep(1)
+    monitor.command("sendkey ctrl-c")
+    wait_for_text(monitor, dump_path, "(Y/N)? n\nStop the batch file (Y/N)? ", COMMAND_TIMEOUT)
+    type_text(monitor, "y")
+    wait_for_text(monitor, dump_path, ">a:\\spin\nStop the batch file (Y/N)? n\nStop the batch file (Y/N)? y\n>",
+                  COMMAND_TIMEOUT)
+    run_and_expect(monitor, dump_path, "pwd", ["D:\\"])
+    print("  %d batch files" % len(BATCH_FILES))
+
 
 # What E93FILES.elf prints on a drive that can be written, and on a CD
 FILES_PASSED = ["PASS write", "PASS share", "PASS read", "PASS seek", "PASS append", "PASS stat", "PASS directory",
@@ -1816,6 +1894,8 @@ def run_user_mode_boot(iso_path, temp_dir):
     with open(os.path.join(temp_dir, "HOLD.ELF"), "wb") as file:
         file.write(user_program(HOLD_PROGRAM))
     checked_tool("mcopy", "-i", floppy, os.path.join(temp_dir, "HOLD.ELF"), "::/HOLD.ELF")
+    for name, lines in BATCH_FILES:
+        checked_tool("mcopy", "-i", floppy, write_batch_file(temp_dir, name, lines), "::/" + name)
 
     monitor_path = os.path.join(temp_dir, "monitor_user_mode.sock")
     dump_path = os.path.join(temp_dir, "screen_user_mode.bin")
@@ -1896,6 +1976,8 @@ def run_user_mode_boot(iso_path, temp_dir):
         run_and_expect(monitor, dump_path, "del a:\\hold.txt", [])
         run_and_expect(monitor, dump_path, "del a:\\hold.txt", ["File not found: a:\\hold.txt"])
         run_and_expect(monitor, dump_path, "d:", [])
+
+        check_batch_files(monitor, dump_path)
 
         # An application that runs: in ring 3, with IOPL 0, and with code,
         # data and stack segments that cover only its memory: its 2 bytes
@@ -2775,6 +2857,48 @@ def run_ramdisk_boot(img_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
+def run_autoexec_boot(img_path, temp_dir):
+    """Boots a copy of E93.img with \\AUTOEXEC.BAT on it: the first shell
+    runs it once, and a shell that SHELL starts does not."""
+    if find_host_tool("mcopy") is None:
+        print("Skipping the AUTOEXEC.BAT boot: mtools not installed")
+        return
+    image = os.path.join(temp_dir, "autoexec.img")
+    # A sparse copy: the 1 GB image has few sectors written
+    subprocess.run(["cp", "--sparse=always", img_path, image], check=True)
+    autoexec = write_batch_file(temp_dir, "AUTOEXEC.BAT", ["@ECHO OFF", "ECHO Hello from AUTOEXEC.BAT", "SET BOOT=done"])
+    checked_tool("mcopy", "-i", "%s@@%d" % (image, 2048 * 512), autoexec, "::/AUTOEXEC.BAT")
+    monitor_path = os.path.join(temp_dir, "monitor_autoexec.sock")
+    dump_path = os.path.join(temp_dir, "screen_autoexec.bin")
+    drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % image, "-boot", "c"]
+    qemu = subprocess.Popen(
+        ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path]
+        + drive, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Booting E93.img with AUTOEXEC.BAT...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text)", BOOT_TIMEOUT)
+        monitor.command("sendkey ret")
+        screen = wait_for_text(monitor, dump_path, "Type HELP for help.\nHello from AUTOEXEC.BAT\n>", BOOT_TIMEOUT)
+        assert screen.count("Hello from AUTOEXEC.BAT") == 1, screen
+        run_and_expect(monitor, dump_path, "set", ["BOOT=done"])
+        run_and_expect(monitor, dump_path, "echo", ["ECHO is on."])
+        # Not in a shell that SHELL starts, nor again in the first one
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shell\n")
+        wait_for_text(monitor, dump_path,
+                      ">shell\n\nThis is shell 2. Type END or EXIT to go back to shell 1.\n>", COMMAND_TIMEOUT)
+        type_text(monitor, "end\n")
+        time.sleep(1)
+        screen = read_screen(monitor, dump_path)
+        assert "AUTOEXEC" not in screen, screen
+        # It can be run by its name
+        run_and_expect(monitor, dump_path, "\\autoexec", ["Hello from AUTOEXEC.BAT"])
+    finally:
+        stop_qemu(qemu, monitor)
+
+
 def check_img_layout(img_path):
     """E93.img is a 1 GB disk with GRUB 2's boot code, one active FAT32
     (LBA) partition from 1 MB to its end and GRUB 2's core.img in the
@@ -3045,6 +3169,7 @@ def run(iso_path, img_path=None):
                 check_img_layout(img_path)
                 run_img_boot(img_path, temp_dir)
                 run_ramdisk_boot(img_path, temp_dir)
+                run_autoexec_boot(img_path, temp_dir)
             else:
                 print("No E93.img given; the hard disk image is not tested")
 
