@@ -4644,7 +4644,7 @@ static void test_acpi_tables(void)
 
 static void test_acpi_fadt(void)
 {
-    uint8_t table[244];
+    uint8_t table[244] = {0};
     struct acpi_fadt fadt;
 
     // An ACPI 1.0 FADT (116 bytes): no reset register
