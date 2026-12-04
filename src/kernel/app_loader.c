@@ -9,6 +9,7 @@
 #include <stddef.h>
 
 #include "app_elf.h"
+#include "boot_module.h"
 #include "multiboot.h"
 #include "process.h"
 #include "../cpu/gdt.h"
@@ -145,76 +146,22 @@ static uint8_t load_program(struct program_source * source, uint8_t * memory, ui
     return APP_ELF_OK;
 }
 
-// Whether the last name of the path (after its last '/' or '\\') is
-// SHELL_FILE_NAME, in any case
-static boolean is_shell_file_name(const char * path)
-{
-    const char * name = path;
-
-    for (uint32_t i = 0; path[i] != '\0'; i++)
-    {
-        if (path[i] == '/' || path[i] == '\\')
-        {
-            name = path + i + 1;
-        }
-    }
-
-    const char * expected = SHELL_FILE_NAME;
-    uint32_t i = 0;
-
-    for (; name[i] != '\0' && expected[i] != '\0'; i++)
-    {
-        char letter = name[i];
-        char expected_letter = expected[i];
-
-        if (letter >= 'a' && letter <= 'z')
-        {
-            letter = (char) (letter - 'a' + 'A');
-        }
-
-        if (expected_letter >= 'a' && expected_letter <= 'z')
-        {
-            expected_letter = (char) (expected_letter - 'a' + 'A');
-        }
-
-        if (letter != expected_letter)
-        {
-            return FALSE;
-        }
-    }
-
-    return name[i] == '\0' && expected[i] == '\0';
-}
-
 boolean app_loader_find_shell(const struct multiboot_info * info)
 {
-    if (!(info->flags & MULTIBOOT_HAS_MODULES))
+    const struct multiboot_module * module = boot_module_find(info, SHELL_FILE_NAME);
+
+    if (module == NULL)
     {
         return FALSE;
     }
 
-    const struct multiboot_module * modules = (const struct multiboot_module *) (uintptr_t) info->modules_address;
+    shell_file = (const uint8_t *) (uintptr_t) module->start;
+    shell_file_size = module->end - module->start;
 
-    for (uint32_t i = 0; i < info->modules_count; i++)
-    {
-        const struct multiboot_module * module = &modules[i];
+    // The heap must not give the memory of the file
+    memory_reserve_until(module->end);
 
-        if (module->string == 0 || module->end <= module->start ||
-            !is_shell_file_name((const char *) (uintptr_t) module->string))
-        {
-            continue;
-        }
-
-        shell_file = (const uint8_t *) (uintptr_t) module->start;
-        shell_file_size = module->end - module->start;
-
-        // The heap must not give the memory of the file
-        memory_reserve_until(module->end);
-
-        return TRUE;
-    }
-
-    return FALSE;
+    return TRUE;
 }
 
 // Runs the loaded program as a process (kernel/process.h) until it ends,

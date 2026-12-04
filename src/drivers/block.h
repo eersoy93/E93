@@ -11,9 +11,9 @@
 
 // The block device layer is the common interface of the devices that are
 // read and written in sectors: IDE (ATA) disks, CompactFlash cards, the
-// CD-ROM drive and floppy drives. A driver fills a struct block_device and
-// registers it; the partition code and the file systems then use only the
-// functions below, never the driver.
+// CD-ROM drive, floppy drives and the RAM disk. A driver fills a struct
+// block_device and registers it; the partition code and the file systems
+// then use only the functions below, never the driver.
 //
 // The layer has a small cache of 512-byte sectors, which is write-through:
 // a write goes to the device before block_write_sector() returns, so the
@@ -69,6 +69,7 @@
 #define BLOCK_KIND_CDROM           2   // CD-ROM drive (ATAPI)
 #define BLOCK_KIND_FLOPPY          3   // Floppy drive
 #define BLOCK_KIND_MEMORY          4   // A disk image in memory or in a file (host tests)
+#define BLOCK_KIND_RAM             5   // The RAM disk (ramdisk.h)
 
 // The flags of a device
 #define BLOCK_FLAG_READ_ONLY       0x01   // It cannot be written

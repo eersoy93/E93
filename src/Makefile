@@ -36,6 +36,7 @@ APP_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/*/*.c)))
 DEPS = $(OBJECTS:.o=.d) $(SHELL_OBJECTS:.o=.d) $(USER_ARCHIVE_OBJECTS:.o=.d) $(APP_OBJECTS:.o=.d)
 
 KERNEL = $(BUILD)/E93.elf
+RAMDISK = $(BUILD)/ramdisk.img
 ISO = $(BUILD)/E93.iso
 IMG = $(BUILD)/E93.img
 ISO_DIRECTORY = $(BUILD)/iso
@@ -124,10 +125,11 @@ $(GRUB2_ELTORITO): Makefile
 	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc-eltorito -d $(GRUB2_DIRECTORY) -o $@ -p /boot/grub $(GRUB2_ELTORITO_MODULES)
 
-$(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+$(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -rf $(ISO_DIRECTORY)
 	mkdir -p $(ISO_DIRECTORY)/boot/grub/i386-pc $(ISO_DIRECTORY)/docs $(ISO_DIRECTORY)/etc $(ISO_DIRECTORY)/apps
 	cp $(KERNEL) $(ISO_DIRECTORY)/boot/E93.elf
+	cp $(RAMDISK) $(ISO_DIRECTORY)/boot/ramdisk.img
 	cp grub.cfg $(ISO_DIRECTORY)/boot/grub/grub.cfg
 	cp $(GRUB2_ELTORITO) $(ISO_DIRECTORY)/boot/grub/i386-pc/eltorito.img
 	cp $(GRUB2_DIRECTORY)/*.mod $(GRUB2_DIRECTORY)/*.lst $(ISO_DIRECTORY)/boot/grub/i386-pc/
@@ -144,12 +146,26 @@ $(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) grub.cfg $(GRUB2_ELTORITO) data/pci.
 
 iso: $(ISO)
 
+# The writable RAM disk, /boot/ramdisk.img on both images: a FAT12 volume
+# without a partition table, with the shell and the applications in /apps,
+# which the RAM disk entries of grub.cfg load as a module (RAMDISK.IMG).
+# E93 gives it Z: and writes it in memory; the file on the image is not
+# changed.
+RAMDISK_KB = 1024
+
+$(RAMDISK): $(SHELL_ELF) $(APP_FILES) Makefile
+	rm -f $@
+	$(MKFS_FAT) -C -F 12 -n RAMDISK -i E9300002 $@ $(RAMDISK_KB) > /dev/null
+	$(MTOOLS) mmd -i $@ ::/apps
+	$(MTOOLS) mcopy -i $@ $(SHELL_ELF) $(APP_FILES) ::/apps/
+
 # The hard disk image, E93.img: a 1 GB disk with GRUB 2 and one FAT32
-# partition with E93, the shell and the applications, the GRUB 2 menu
-# (grub.cfg), pci.ids and the license files. It boots from a hard disk or a USB stick that it is written to as
-# it is. tools/mkimg.py writes the MBR and GRUB 2's core.img and makes the
-# file as large as the disk without writing its empty sectors (a sparse
-# file); mkfs.fat and mtools then make the partition in the image itself.
+# partition with E93, the RAM disk, the shell and the applications, the
+# GRUB 2 menu (grub.cfg), pci.ids and the license files. It boots from a
+# hard disk or a USB stick that it is written to as it is. tools/mkimg.py
+# writes the MBR and GRUB 2's core.img and makes the file as large as the
+# disk without writing its empty sectors (a sparse file); mkfs.fat and
+# mtools then make the partition in the image itself.
 # GRUB 2 and all its modules are in core.img, so the partition needs no
 # GRUB 2 files other than the menu. "(,msdos1)" is the first partition of
 # the disk that GRUB 2 was started from.
@@ -168,12 +184,13 @@ $(GRUB2_CORE): Makefile
 	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc -d $(GRUB2_DIRECTORY) -o $@ -p '(,msdos1)/boot/grub' $(GRUB2_MODULES)
 
-$(IMG): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+$(IMG): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -f $@
 	python3 ../tools/mkimg.py $(GRUB2_DIRECTORY)/boot.img $(GRUB2_CORE) $(IMG_START) $(IMG_SECTORS) $@
 	$(MKFS_FAT) -F 32 -n E93 -i E9300001 -h $(IMG_START) --offset=$(IMG_START) $@ $(IMG_PARTITION_KB) > /dev/null
 	$(MTOOLS) mmd -i $(IMG_VOLUME) ::/boot ::/boot/grub ::/docs ::/etc ::/apps
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(KERNEL) ::/boot/E93.elf
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(RAMDISK) ::/boot/ramdisk.img
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) grub.cfg ::/boot/grub/grub.cfg
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) data/pci.ids ::/etc/pci.ids
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(SHELL_ELF) $(APP_FILES) ::/apps/

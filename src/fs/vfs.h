@@ -25,7 +25,8 @@
 // partitions X, Y, Z, C, E, F; the Xbox 360 partitions SysExt, SysExt2,
 // compatibility and Data; or the whole disk). Only volumes with a file
 // system that E93 knows get a letter. The CD-ROM drive gets the letter after
-// them, but at least D:, so that C: is always a hard disk letter. The
+// them, but at least D:, so that C: is always a hard disk letter. Z: is
+// kept for the RAM disk (vfs_add_ram_disk()), so the others end at Y:. The
 // letters are given once, at startup.
 //
 // Paths: "X:" chooses a drive, then a path with '\' or '/' between its
@@ -75,6 +76,9 @@
 #define VFS_FS_XTAF      8    // The FATX of the Xbox 360
 #define VFS_FS_NTFS      9    // Recognized, not supported
 #define VFS_FS_UDF       10
+
+// The drive letter of the RAM disk
+#define VFS_RAM_DISK_LETTER 'Z'
 
 // The states of a volume
 #define VFS_STATE_NOT_MOUNTED    0   // Not tried yet (removable media are mounted when they are used)
@@ -248,6 +252,10 @@ void vfs_reset(void);
 // Makes the volumes of all block devices, as described above, except the
 // CD-ROM drive, which fs/iso9660_vfs.c adds with vfs_add_volume()
 void vfs_init(void);
+
+// Makes the volume of the RAM disk, a block device without partitions,
+// and gives it Z: if E93 knows its file system
+void vfs_add_ram_disk(uint8_t number);
 
 // Adds a volume that is already mounted, with the next drive letter.
 // Returns it, or NULL if the table is full.

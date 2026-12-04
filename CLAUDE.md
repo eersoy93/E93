@@ -80,6 +80,18 @@ image (`E93.img`).
   makes the file 1 GB without writing the empty sectors (a sparse file);
   mkfs.fat (`--offset`) and mtools (`E93.img@@1M`) then make the file system
   in the image itself.
+- The writable RAM disk (`src/drivers/ramdisk.c`): the menu entry
+  "E93 (80x25 Text, RAM Disk)" of `grub.cfg` also loads
+  `/boot/ramdisk.img` as the module `RAMDISK.IMG` (found by its name with
+  `boot_module_find()` of `src/kernel/boot_module.c`, as the shell is).
+  The image is a 1 MB FAT12 volume without a partition table, with the
+  shell and the applications in `/apps`, made by `src/Makefile` with
+  mkfs.fat and mtools (`build/ramdisk.img`) and copied to both images.
+  The kernel keeps the heap from giving its memory and registers it as a
+  block device (`BLOCK_KIND_RAM`) that is read and written in that memory,
+  after the CD-ROM drive; it always gets `Z:` (`vfs_add_ram_disk()`), and
+  the other volumes end at `Y:`. MEM and MEMMAP count it with the boot
+  modules.
 - GRUB 2 needs 4 MB of RAM to load E93, so 4 MB is the least that E93
   supports.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,
@@ -183,7 +195,8 @@ image (`E93.img`).
 - Drive letters: `A:` and `B:` are the floppy drives, the hard disk volumes
   get `C:` onward (disks by IDE slot, volumes in partition table order), and
   the CD-ROM gets the next letter, but at least `D:` (`C:` is kept for a
-  hard disk), and is the current drive at startup.
+  hard disk), and is the current drive at startup. `Z:` is kept for the
+  RAM disk.
 - The decoding code that has no hardware access (`cpu_decode.c`,
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
   `acpi_decode.c`,
@@ -208,7 +221,8 @@ image (`E93.img`).
   mode, nested shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL
   and KILL), REBOOT and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
-  checked), and boots `E93.img` as a hard disk. The other CPUs, memory
+  checked), and boots `E93.img` as a hard disk, also with its RAM disk entry
+  (`Z:` is written and an application is run from it). The other CPUs, memory
   sizes, video devices, older Sound Blasters and boots of the images as
   other disks were left out to keep the test short, and so were the HELP
   texts of single commands (HELP is checked with CD, CLS and VIDMODE) and

@@ -11,6 +11,7 @@
 #include "../drivers/cdrom.h"
 #include "../drivers/floppy.h"
 #include "../drivers/ide_block.h"
+#include "../drivers/ramdisk.h"
 #include "../drivers/rtc.h"
 #include "../fs/cd_volume.h"
 #include "../fs/iso9660.h"
@@ -259,6 +260,12 @@ static void describe_place(struct vfs_volume * volume, char * text)
         return;
     }
 
+    // The RAM disk is a volume as a whole
+    if (device != NULL && device->kind == BLOCK_KIND_RAM)
+    {
+        return;
+    }
+
     if (device != NULL && device->kind == BLOCK_KIND_FLOPPY)
     {
         const char * drive = floppy_drive_name(device->driver_index);
@@ -308,6 +315,14 @@ void file_system_init(void)
     vfs_set_clock(rtc_clock);
     vfs_init();
     cd_volume_add();
+
+    // The RAM disk of the RAM disk entries of the GRUB menu, as Z:
+    uint8_t ramdisk = ramdisk_register();
+
+    if (ramdisk != BLOCK_NO_DEVICE)
+    {
+        vfs_add_ram_disk(ramdisk);
+    }
 }
 
 // Prints the current directory of the volume, such as "C:\BOOT"

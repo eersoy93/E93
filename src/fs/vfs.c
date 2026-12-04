@@ -173,9 +173,10 @@ static struct vfs_volume * new_volume(uint8_t device)
     return volume;
 }
 
+// Z: is kept for the RAM disk (vfs_add_ram_disk())
 static void give_letter(struct vfs_volume * volume)
 {
-    if (next_letter <= 'Z')
+    if (next_letter < VFS_RAM_DISK_LETTER)
     {
         volume->letter = next_letter++;
     }
@@ -371,6 +372,25 @@ void vfs_init(void)
                 give_letter(volume);
             }
         }
+    }
+}
+
+void vfs_add_ram_disk(uint8_t number)
+{
+    struct vfs_volume * volume = new_volume(number);
+
+    if (volume == NULL)
+    {
+        return;
+    }
+
+    // A device without partitions: mount_volume() takes it as a whole
+    volume->partition.kind = PARTITION_KIND_WHOLE;
+    mount_volume(volume);
+
+    if (volume->state == VFS_STATE_MOUNTED)
+    {
+        volume->letter = VFS_RAM_DISK_LETTER;
     }
 }
 

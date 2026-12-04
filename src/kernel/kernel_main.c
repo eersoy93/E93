@@ -11,6 +11,7 @@
 #include "app_loader.h"
 #include "../cpu/halt.h"
 #include "../drivers/display.h"
+#include "../drivers/ramdisk.h"
 #include "../drivers/screen.h"
 #include "../drivers/vga.h"
 #include "../libc/boolean.h"
@@ -47,6 +48,9 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
 
     // The shell's ELF file is a module, which the heap must not give
     boolean shell_found = app_loader_find_shell(mb_info);
+
+    // So is the disk image of the RAM disk, in the RAM disk entries
+    ramdisk_find(mb_info);
 
     cls();
 

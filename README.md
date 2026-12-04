@@ -47,6 +47,7 @@ Both images boot with GRUB 2 and use the same menu (`src/grub.cfg`).
 - **E93.iso** is a CD image. It is also a hybrid image: written as it is to a USB stick or a hard disk (`dd`, or Rufus's DD mode), it boots from there too.
 - **E93.img** is a 1 GB hard disk image with one FAT32 partition, which E93 sees as `C:`. Write it to a USB stick or a hard disk as it is, or give it to an emulator as a hard disk.
 - **Ventoy:** copy `E93.iso` or `E93.img` to the Ventoy disk (not tested).
+- **RAM disk:** the menu entry "E93 (80x25 Text, RAM Disk)" of both images also loads a writable 1 MB RAM disk (`/boot/ramdisk.img`, FAT12, with the applications in `/apps`), which E93 sees as `Z:`. What is written to it is lost when the computer is turned off or restarted; the file on the image is not changed.
 
 The applications are in `/apps` on both images: `RUN \APPS\E93HELLO` prints Hello, World!, and `RUN \APPS\E93DEMO` shows the graphics library in the current video mode (or in the default graphics mode from a text mode).
 

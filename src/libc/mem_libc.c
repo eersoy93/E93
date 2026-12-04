@@ -6,6 +6,7 @@
 
 #include "mem_libc.h"
 
+#include "../drivers/ramdisk.h"
 #include "../kernel/command_service.h"
 #include "io.h"
 #include "memory.h"
@@ -187,7 +188,8 @@ void memory_command(char * arguments)
     // A blank line between the groups of lines
     if (!pager_println("", OUTPUT_COLOR) || !print_kb_line("Used memory:", usage.used_kb, NULL)
         || !print_kb_line("  Kernel image:", usage.kernel_kb, "(code, data, BSS and stack)")
-        || !print_kb_line("  Boot modules:", usage.modules_kb, "(the shell)")
+        || !print_kb_line("  Boot modules:", usage.modules_kb,
+                          (ramdisk_size() != 0) ? "(the shell and the RAM disk)" : "(the shell)")
         || !print_kb_line("  Kernel heap:", usage.heap_kb, "(given by kmalloc)"))
     {
         return;
@@ -391,11 +393,13 @@ static boolean print_kernel(void)
         return FALSE;
     }
 
-    // The boot modules (the shell's ELF file) that the boot loader put
-    // after the kernel image, up to the next 4 KB; the heap starts there
+    // The boot modules (the shell's ELF file and the RAM disk) that the
+    // boot loader put after the kernel image, up to the next 4 KB; the
+    // heap starts there
     uint32_t start_of_heap = heap_start();
 
-    if (start_of_heap > end && !print_image_line("Boot modules:", end, start_of_heap, ", the shell"))
+    if (start_of_heap > end && !print_image_line("Boot modules:", end, start_of_heap,
+                                                 (ramdisk_size() != 0) ? ", the shell and the RAM disk" : ", the shell"))
     {
         return FALSE;
     }

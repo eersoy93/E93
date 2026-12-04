@@ -2603,6 +2603,44 @@ def run_img_boot(img_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
+def run_ramdisk_boot(img_path, temp_dir):
+    """Boots E93.img with the RAM disk entry of GRUB 2's menu: the RAM disk
+    is Z:, with the applications, and can be written."""
+    monitor_path = os.path.join(temp_dir, "monitor_ramdisk.sock")
+    dump_path = os.path.join(temp_dir, "screen_ramdisk.bin")
+    drive = ["-drive", "if=ide,index=0,format=raw,snapshot=on,file=%s" % img_path, "-boot", "c"]
+    qemu = subprocess.Popen(
+        ["qemu-system-i386", "-display", "none", "-no-reboot", "-monitor", "unix:%s,server,nowait" % monitor_path]
+        + drive, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    monitor = None
+    try:
+        monitor = Monitor(monitor_path)
+        print("Booting E93.img with the RAM disk...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text, RAM Disk)", BOOT_TIMEOUT)
+        monitor.command("sendkey down")
+        monitor.command("sendkey ret")
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        rows = command_rows(monitor, dump_path, "drives")
+        assert re.fullmatch(r"Z: +FAT12 +.+ +RAMDISK +RAM disk", drives_row(rows, "Z:")), "\n".join(rows)
+        assert rows[-1] == "Current drive: C:", "\n".join(rows)
+        run_and_expect(monitor, dump_path, "run z:\\apps\\e93hello", ["Hello, World!"])
+        for command, output in (("newfile z:\\note.txt Hello from the RAM disk", []),
+                                ("type z:\\note.txt", ["Hello from the RAM disk"]),
+                                ("md z:\\saved", []),
+                                ("copy c:\\docs\\cc0.txt z:\\saved", ["1 file(s) copied"]),
+                                ("z:", []), ("cd saved", []), ("pwd", ["Z:\\saved"])):
+            run_and_expect(monitor, dump_path, command, output)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir\n")
+        screen = wait_for_text(monitor, dump_path, "1 entries", COMMAND_TIMEOUT)
+        assert "cc0.txt" in screen, screen
+        type_text(monitor, "cls\n")
+        type_text(monitor, "mem\n")
+        wait_for_text(monitor, dump_path, "(the shell and the RAM disk)", COMMAND_TIMEOUT)
+    finally:
+        stop_qemu(qemu, monitor)
+
+
 def check_img_layout(img_path):
     """E93.img is a 1 GB disk with GRUB 2's boot code, one active FAT32
     (LBA) partition from 1 MB to its end and GRUB 2's core.img in the
@@ -2871,6 +2909,7 @@ def run(iso_path, img_path=None):
             if img_path is not None:
                 check_img_layout(img_path)
                 run_img_boot(img_path, temp_dir)
+                run_ramdisk_boot(img_path, temp_dir)
             else:
                 print("No E93.img given; the hard disk image is not tested")
 
