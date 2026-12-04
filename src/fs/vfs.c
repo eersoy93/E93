@@ -17,6 +17,7 @@ static char next_letter = 'C';
 static struct vfs_volume * current_drive = NULL;
 static struct vfs_volume * error_volume = NULL;
 static vfs_clock_function clock_function = NULL;
+static vfs_in_use_function in_use_function = NULL;
 
 static uint8_t sector[BLOCK_SECTOR_SIZE];
 
@@ -30,6 +31,16 @@ static char actual[PATH_SIZE];
 void vfs_set_clock(vfs_clock_function function)
 {
     clock_function = function;
+}
+
+void vfs_set_in_use_check(vfs_in_use_function function)
+{
+    in_use_function = function;
+}
+
+static uint8_t in_use(const struct vfs_volume * volume, const struct vfs_dir_entry * entry)
+{
+    return in_use_function != NULL && in_use_function(volume, entry);
 }
 
 void vfs_now(struct vfs_time * now)
@@ -933,6 +944,11 @@ uint8_t vfs_remove_directory(const char * input)
         return result;
     }
 
+    if (in_use(volume, &walk_entry))
+    {
+        return VFS_ERROR_IN_USE;
+    }
+
     return volume->operations->remove_directory(volume, &parent_entry.node, &walk_entry);
 }
 
@@ -1075,6 +1091,11 @@ uint8_t vfs_delete_file(struct vfs_volume * volume, struct vfs_dir_entry * file)
         return VFS_ERROR_ACCESS_DENIED;
     }
 
+    if (in_use(volume, file))
+    {
+        return VFS_ERROR_IN_USE;
+    }
+
     vfs_parent_node(file, &parent);
     return volume->operations->remove_file(volume, &parent, file);
 }
@@ -1202,6 +1223,12 @@ uint8_t vfs_rename(const char * source, const char * destination)
     if (result != VFS_OK)
     {
         return result;
+    }
+
+    // An open file keeps its entry where it is
+    if (in_use(volume, &moved))
+    {
+        return VFS_ERROR_IN_USE;
     }
 
     // A directory cannot go into itself, or into a directory in it
@@ -1377,6 +1404,10 @@ const char * vfs_error_string(uint8_t result)
             return "A file cannot be copied onto itself";
         case VFS_ERROR_OTHER_DRIVE:
             return "The destination is on another drive";
+        case VFS_ERROR_IN_USE:
+            return "The file is in use";
+        case VFS_ERROR_BAD_POSITION:
+            return "Invalid file position";
         default:
             return "Unknown error";
     }

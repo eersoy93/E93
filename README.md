@@ -49,7 +49,9 @@ Both images boot with GRUB 2 and use the same menu (`src/grub.cfg`).
 - **Ventoy:** copy `E93.iso` or `E93.img` to the Ventoy disk (not tested).
 - **RAM disk:** the menu entry "E93 (80x25 Text, RAM Disk)" of both images also loads a writable 64 MB RAM disk (`/boot/ramdisk.img`, an empty FAT16 volume), which E93 sees as `Z:`. This entry needs more than 64 MB of RAM; GRUB 2 cannot load the RAM disk with less. What is written to it is lost when the computer is turned off or restarted; the file on the image is not changed.
 
-The applications are in `/apps` on both images: `RUN \APPS\E93HELLO` prints Hello, World!, and `RUN \APPS\E93DEMO` shows the graphics library in the current video mode (or in the default graphics mode from a text mode).
+The applications are in `/apps` on both images: `RUN \APPS\E93HELLO` prints Hello, World!, `RUN \APPS\E93DEMO` shows the graphics library in the current video mode (or in the default graphics mode from a text mode), and `RUN \APPS\E93FILES` tries the file calls in the current directory (it makes, reads, lists, renames and deletes `FTEST.TXT` and `FTESTDIR` there, and prints a PASS line for each part; on a CD it checks that nothing can be written).
+
+Applications can open, read, write, list, rename and delete files and directories through system calls (`src/user/e93.h`). A file can be read by several handles at the same time, or written by one; writing always adds at the end of the file. A file that is open cannot be deleted, renamed or overwritten, so `DEL`, `MOVE` and `COPY` say "The file is in use" for it until the application closes it or ends.
 
 The shells and the applications run in user mode as processes, at the same time (preemptive multitasking: the timer switches between them), each in an address space of its own (paging). `RUN /B <file>` runs an application in the background: the shell goes on at once, and the application gets no keys and cannot draw graphics. `TASKLIST` lists the processes, and `TASKKILL` or `KILL` ends one with the ones that it started.
 

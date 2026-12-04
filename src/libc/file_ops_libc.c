@@ -540,8 +540,9 @@ static void delete_files(char * name, char * arguments)
         {
             print_file_error(source_shown, deleted);
 
-            // A read-only file is left, the others go on
-            if (deleted != VFS_ERROR_ACCESS_DENIED)
+            // A read-only file or one that a program has open is left,
+            // the others go on
+            if (deleted != VFS_ERROR_ACCESS_DENIED && deleted != VFS_ERROR_IN_USE)
             {
                 return;
             }

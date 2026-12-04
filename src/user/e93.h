@@ -67,4 +67,29 @@ int e93_shell_level(void);
 uint32_t e93_process_id(void);
 uint32_t e93_parent_id(void);
 
+// The files (user/file.c; E93_SYS_FILE_ of syscalls.h). The results are a
+// handle, a count or a position, or an error that e93_is_error() tells:
+// E93_SYS_ERROR for an address outside the program's memory, or one of
+// E93_FILE_ERROR_. e93_open() takes the E93_OPEN_ flags; writing always
+// adds at the end of the file, and e93_seek() moves where e93_read()
+// reads. e93_read_dir() gives the entries of a directory that was opened
+// with E93_OPEN_READ: 1 for an entry, 0 after the last one. The kernel
+// closes the files that are still open when the program ends.
+static inline int e93_is_error(uint32_t result)
+{
+    return result >= E93_FILE_ERROR_BASE;
+}
+
+uint32_t e93_open(const char * path, uint32_t flags);
+uint32_t e93_read(uint32_t handle, void * buffer, uint32_t size);
+uint32_t e93_file_write(uint32_t handle, const void * buffer, uint32_t size);
+uint32_t e93_close(uint32_t handle);
+uint32_t e93_seek(uint32_t handle, int32_t offset, uint32_t whence);
+uint32_t e93_read_dir(uint32_t handle, struct e93_dir_entry * entry);
+uint32_t e93_stat(const char * path, struct e93_dir_entry * entry);
+uint32_t e93_delete(const char * path);
+uint32_t e93_mkdir(const char * path);
+uint32_t e93_rmdir(const char * path);
+uint32_t e93_rename(const char * source, const char * destination);
+
 #endif

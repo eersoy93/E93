@@ -19,6 +19,8 @@
 #include "../src/drivers/sb16_decode.h"
 #include "../src/drivers/video_decode.h"
 #include "../src/fs/path.h"
+#include "../src/fs/vfs.h"
+#include "../src/fs/vfs_file.h"
 #include "../src/kernel/app_elf.h"
 #include "../src/libc/line_edit.h"
 #include "../src/libc/shell_history.h"
@@ -27,6 +29,7 @@
 #include "../src/libc/string.h"
 #include "../src/libc/switches.h"
 #include "../src/libc/utf8.h"
+#include "../src/user/syscalls.h"
 
 // Compiling this header checks its on-disk structure sizes (_Static_assert)
 #include "../src/fs/iso9660.h"
@@ -4945,6 +4948,72 @@ static void test_video_clip(void)
     CHECK(video_color_count(&mode) == 4);
 }
 
+// The errors of the file calls that the programs get are the VFS result
+// codes, and the flags of E93_SYS_FILE_OPEN those of fs/vfs_file.h
+static void test_file_call_errors(void)
+{
+    static const struct
+    {
+        uint32_t call;
+        uint8_t vfs;
+    } errors[] = {
+        { E93_FILE_ERROR_NOT_FOUND, VFS_ERROR_NOT_FOUND },
+        { E93_FILE_ERROR_NOT_DIRECTORY, VFS_ERROR_NOT_DIRECTORY },
+        { E93_FILE_ERROR_IS_DIRECTORY, VFS_ERROR_IS_DIRECTORY },
+        { E93_FILE_ERROR_NOT_EMPTY, VFS_ERROR_NOT_EMPTY },
+        { E93_FILE_ERROR_EXISTS, VFS_ERROR_EXISTS },
+        { E93_FILE_ERROR_INVALID_NAME, VFS_ERROR_INVALID_NAME },
+        { E93_FILE_ERROR_READ_ONLY, VFS_ERROR_READ_ONLY },
+        { E93_FILE_ERROR_DISK_FULL, VFS_ERROR_DISK_FULL },
+        { E93_FILE_ERROR_ROOT_FULL, VFS_ERROR_ROOT_FULL },
+        { E93_FILE_ERROR_DIRECTORY_FULL, VFS_ERROR_DIRECTORY_FULL },
+        { E93_FILE_ERROR_IO, VFS_ERROR_IO },
+        { E93_FILE_ERROR_NO_MEDIUM, VFS_ERROR_NO_MEDIUM },
+        { E93_FILE_ERROR_MEDIA_CHANGED, VFS_ERROR_MEDIA_CHANGED },
+        { E93_FILE_ERROR_CORRUPT, VFS_ERROR_CORRUPT },
+        { E93_FILE_ERROR_UNSUPPORTED, VFS_ERROR_UNSUPPORTED },
+        { E93_FILE_ERROR_INVALID_DRIVE, VFS_ERROR_INVALID_DRIVE },
+        { E93_FILE_ERROR_NO_FILE_SYSTEM, VFS_ERROR_NO_FILE_SYSTEM },
+        { E93_FILE_ERROR_PATH_TOO_LONG, VFS_ERROR_PATH_TOO_LONG },
+        { E93_FILE_ERROR_IS_ROOT, VFS_ERROR_IS_ROOT },
+        { E93_FILE_ERROR_IS_CURRENT, VFS_ERROR_IS_CURRENT },
+        { E93_FILE_ERROR_NO_DRIVE, VFS_ERROR_NO_DRIVE },
+        { E93_FILE_ERROR_ACCESS_DENIED, VFS_ERROR_ACCESS_DENIED },
+        { E93_FILE_ERROR_INTO_ITSELF, VFS_ERROR_INTO_ITSELF },
+        { E93_FILE_ERROR_TOO_LARGE, VFS_ERROR_TOO_LARGE },
+        { E93_FILE_ERROR_SAME_FILE, VFS_ERROR_SAME_FILE },
+        { E93_FILE_ERROR_OTHER_DRIVE, VFS_ERROR_OTHER_DRIVE },
+        { E93_FILE_ERROR_IN_USE, VFS_ERROR_IN_USE },
+        { E93_FILE_ERROR_BAD_POSITION, VFS_ERROR_BAD_POSITION },
+    };
+    static const uint32_t handle_errors[] = { E93_FILE_ERROR_BAD_HANDLE, E93_FILE_ERROR_TOO_MANY_OPEN,
+                                              E93_FILE_ERROR_WRONG_MODE, E93_FILE_ERROR_BUSY };
+
+    for (uint32_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++)
+    {
+        CHECK(errors[i].call == (0xFFFFFF00u | errors[i].vfs));
+        CHECK(errors[i].call >= E93_FILE_ERROR_BASE && errors[i].call != E93_SYS_ERROR);
+    }
+
+    // Every VFS error has its call error, and the errors of the handles
+    // are none of them
+    CHECK(sizeof(errors) / sizeof(errors[0]) == VFS_ERROR_BAD_POSITION - VFS_ERROR_NOT_FOUND + 1);
+
+    for (uint32_t i = 0; i < sizeof(handle_errors) / sizeof(handle_errors[0]); i++)
+    {
+        CHECK(handle_errors[i] >= E93_FILE_ERROR_BASE && handle_errors[i] != E93_SYS_ERROR);
+        CHECK((handle_errors[i] & 0xFF) > VFS_ERROR_BAD_POSITION);
+    }
+
+    CHECK(E93_OPEN_READ == VFS_FILE_READ && E93_OPEN_WRITE == VFS_FILE_WRITE && E93_OPEN_CREATE == VFS_FILE_CREATE &&
+          E93_OPEN_TRUNCATE == VFS_FILE_TRUNCATE && E93_OPEN_NEW == VFS_FILE_NEW);
+    CHECK(E93_NAME_SIZE == VFS_NAME_SIZE && E93_SHORT_NAME_SIZE == VFS_SHORT_NAME_SIZE);
+    // The layout that the kernel and the programs share
+    CHECK(sizeof(struct e93_dir_entry) == 828);
+    CHECK(offsetof(struct e93_dir_entry, size_low) == 808 && offsetof(struct e93_dir_entry, attributes) == 816 &&
+          offsetof(struct e93_dir_entry, year) == 818 && offsetof(struct e93_dir_entry, second) == 824);
+}
+
 int main(void)
 {
     test_app_elf();
@@ -5035,6 +5104,7 @@ int main(void)
     test_acpi_tables();
     test_acpi_fadt();
     test_acpi_s5();
+    test_file_call_errors();
 
     printf("%d checks, %d failures\n", checks, failures);
 

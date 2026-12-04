@@ -10,6 +10,7 @@
 
 #include "app_loader.h"
 #include "command_service.h"
+#include "file_handle.h"
 #include "process.h"
 #include "../cpu/usermode.h"
 #include "../drivers/graphics.h"
@@ -25,6 +26,10 @@
 // The texts of the shell's calls, copied out of its memory
 static char command_name[COMMAND_NAME_SIZE];
 static char command_arguments[INPUT_BUFFER_SIZE];
+
+// The paths of the file calls, copied out of the program's memory
+static char file_path[PATH_SIZE];
+static char second_path[PATH_SIZE];
 
 // Copies the NUL-terminated text at the offset of the program's memory to
 // buffer; FALSE if it is not in the memory, or longer than the buffer
@@ -137,6 +142,98 @@ static uint32_t graphics_call(struct process * process, registers_struct_type * 
             return graphics_draw_text(low_half(registers->ebx), high_half(registers->ebx), command_arguments,
                                       (uint8_t) registers->edx, (uint8_t) (registers->edx >> 8),
                                       (registers->edx & E93_GFX_TRANSPARENT) != 0) ? 0 : E93_SYS_ERROR;
+    }
+}
+
+// The address in the kernel of size bytes from the offset of the
+// program's memory, or NULL if they are not all in it. The pages of the
+// running process are mapped while it makes a system call, and the
+// kernel does not switch to another process during a file call, so the
+// file systems read and write them directly.
+static void * user_buffer(struct user_program * program, uint32_t offset, uint32_t size)
+{
+    if (!usermode_check(program, offset, size))
+    {
+        return NULL;
+    }
+
+    return (void *) (uintptr_t) (program->base + offset);
+}
+
+// The file calls, which all programs may make (user/syscalls.h)
+static uint32_t file_call(struct process * process, registers_struct_type * registers)
+{
+    struct user_program * program = &process->program;
+    uint32_t handle = registers->ebx;
+
+    switch (registers->eax)
+    {
+        case E93_SYS_FILE_READ:
+        case E93_SYS_FILE_WRITE:
+        {
+            void * buffer = user_buffer(program, registers->ecx, registers->edx);
+
+            if (buffer == NULL)
+            {
+                return E93_SYS_ERROR;
+            }
+
+            return (registers->eax == E93_SYS_FILE_READ)
+                       ? file_handle_read(process->id, handle, buffer, registers->edx)
+                       : file_handle_write(process->id, handle, buffer, registers->edx);
+        }
+
+        case E93_SYS_FILE_CLOSE:
+            return file_handle_close(process->id, handle);
+
+        case E93_SYS_FILE_SEEK:
+            return file_handle_seek(process->id, handle, (int32_t) registers->ecx, registers->edx);
+
+        case E93_SYS_FILE_READ_DIR:
+        {
+            struct e93_dir_entry * entry = user_buffer(program, registers->ecx, sizeof(struct e93_dir_entry));
+
+            return (entry == NULL) ? E93_SYS_ERROR : file_handle_read_dir(process->id, handle, entry);
+        }
+
+        default:
+            break;
+    }
+
+    // The calls with a path
+    if (!copy_text(program, registers->ebx, file_path, sizeof(file_path)))
+    {
+        return E93_SYS_ERROR;
+    }
+
+    switch (registers->eax)
+    {
+        case E93_SYS_FILE_OPEN:
+            return file_handle_open(process->id, file_path, registers->ecx);
+
+        case E93_SYS_FILE_STAT:
+        {
+            struct e93_dir_entry * entry = user_buffer(program, registers->ecx, sizeof(struct e93_dir_entry));
+
+            return (entry == NULL) ? E93_SYS_ERROR : file_handle_stat(file_path, entry);
+        }
+
+        case E93_SYS_FILE_DELETE:
+            return file_handle_delete(file_path);
+
+        case E93_SYS_FILE_MKDIR:
+            return file_handle_make_directory(file_path);
+
+        case E93_SYS_FILE_RMDIR:
+            return file_handle_remove_directory(file_path);
+
+        default:
+            if (!copy_text(program, registers->ecx, second_path, sizeof(second_path)))
+            {
+                return E93_SYS_ERROR;
+            }
+
+            return file_handle_rename(file_path, second_path);
     }
 }
 
@@ -263,6 +360,20 @@ void syscall_handler(registers_struct_type * registers)
         case E93_SYS_GFX_FILL_RECT:
         case E93_SYS_GFX_TEXT:
             result = graphics_call(process, registers);
+            break;
+
+        case E93_SYS_FILE_OPEN:
+        case E93_SYS_FILE_READ:
+        case E93_SYS_FILE_WRITE:
+        case E93_SYS_FILE_CLOSE:
+        case E93_SYS_FILE_SEEK:
+        case E93_SYS_FILE_READ_DIR:
+        case E93_SYS_FILE_STAT:
+        case E93_SYS_FILE_DELETE:
+        case E93_SYS_FILE_MKDIR:
+        case E93_SYS_FILE_RMDIR:
+        case E93_SYS_FILE_RENAME:
+            result = file_call(process, registers);
             break;
 
         default:

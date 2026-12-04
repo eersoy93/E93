@@ -66,6 +66,27 @@ image (`E93.img`).
   (`graphics_program_end()`), which also shows the console's text again.
   `src/apps/E93DEMO` (`E93DEMO.elf`) shows the library in the current
   mode, or in the default graphics mode from a text mode.
+- Programs use files with the system calls 17-27 (`E93_SYS_FILE_OPEN`,
+  `_READ`, `_WRITE`, `_CLOSE`, `_SEEK`, `_READ_DIR`, `_STAT`, `_DELETE`,
+  `_MKDIR`, `_RMDIR`, `_RENAME` of `src/user/syscalls.h`; `e93_open()`,
+  `e93_read()`, `e93_file_write()`, ... of `src/user/file.c`), which all
+  programs may make, in the background too. `kernel/syscall.c` checks the
+  addresses and copies the paths; `kernel/file_handle.c` keeps one table
+  of 32 open files (`fs/vfs_file.c`, which keeps the volume, its media
+  generation and the node) with the PID of their process (at most
+  `E93_FILE_HANDLES_PER_PROCESS`, 8, each; the handle is the index + 1),
+  and `process_exit()` closes them. Many handles read a file or one
+  writes it (`E93_FILE_ERROR_BUSY` otherwise); writing always appends,
+  as the drivers do, and each write updates the directory entry, so
+  closing writes nothing. `vfs_set_in_use_check()` makes
+  `vfs_delete_file()`, `vfs_rename()` and `vfs_remove_directory()` refuse
+  an open entry with `VFS_ERROR_IN_USE` (so DEL, MOVE and COPY of the
+  shell too). The results at or above `E93_FILE_ERROR_BASE`
+  (0xFFFFFF00) are errors (`e93_is_error()`): `E93_FILE_ERROR(code)`
+  with the VFS result code, or the handle errors from 0xF0, and
+  `E93_SYS_ERROR` for a bad address. The calls print nothing.
+  `src/apps/E93FILES` (`E93FILES.elf`) tries them in the current
+  directory. Number 32 is kept for a later call.
 - Each program that runs in user mode is a process (`src/kernel/process.c`,
   started by `app_loader.c`; at most `PROCESS_MAX`, 16): it has a PID of
   its own (from 1, not used again), its parent's PID (0 for the first
@@ -228,7 +249,8 @@ image (`E93.img`).
 - The decoding code that has no hardware access (`cpu_decode.c`,
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
   `acpi_decode.c`,
-  `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`, `src/fs/`) is tested on
+  `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`,
+  `kernel/file_handle.c`, `src/fs/`) is tested on
   the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
   which must stay below 16 MB. E93 must still boot with 4 MB of RAM
@@ -240,13 +262,17 @@ image (`E93.img`).
   and the decoding code, `test_font.c` for the font data, `test_iso9660.c`
   for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
   `test_commands.py` for the command tables, `test_fs.py` with `fs_tool.c` for the partition and file system code on
-  disk images; `exfat_image.py` and `fatx_image.py` make and check exFAT,
+  disk images (also the file handles of the system calls on each file
+  system); `exfat_image.py` and `fatx_image.py` make and check exFAT,
   FATX and XTAF images; `test_cd.py` for the CD-ROM file systems, with
   `udf_image.py` making UDF images; `exfat_image.py check` finds allocation
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with ISA
   devices, hard disks, floppy disks, a UDF disc, test applications in user
-  mode (also a page fault after the end of a program's memory), nested
+  mode (also a page fault after the end of a program's memory), the file
+  calls (E93FILES on the CD, a floppy disk, `C:` of `E93.img` and the RAM
+  disk; a file that an application in the background holds open cannot
+  be deleted until KILL ends it), nested
   shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL and KILL),
   applications in the background (RUN /B, whose address spaces the boot
   test sees in CR3 while they take turns), REBOOT and SHUTDOWN (which must end QEMU) and a

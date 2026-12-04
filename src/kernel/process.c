@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 
+#include "file_handle.h"
 
 #include "../cpu/cpu.h"
 #include "../cpu/halt.h"
@@ -378,6 +379,9 @@ void process_preempt(void)
 
 void process_exit(uint32_t code, uint8_t stopped)
 {
+    // Its files are closed: each write has written their entries already
+    file_handle_close_all(current->id);
+
     asm volatile("cli" : : : "memory");
 
     current->exit_code = code;

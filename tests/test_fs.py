@@ -129,10 +129,10 @@ def fs_tool(images, *commands, floppy=None, read_only=(), cds=()):
     for command in commands:
         name, _, argument = command.partition(" ")
         arguments.append(name)
-        if name in ("write", "append", "rename", "copy", "match"):
+        if name in ("write", "append", "rename", "copy", "match", "open", "read", "readall", "fwrite", "seek"):
             first, _, second = argument.partition("|")
             arguments += [first, second]
-        elif name not in ("drives", "pwd", "change", "eject", "insert", "cp437", "upcase", "cdinfo"):
+        elif name not in ("drives", "pwd", "change", "eject", "insert", "cp437", "upcase", "cdinfo", "closeall"):
             arguments.append(argument)
     result = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
     text = result.stdout.decode("utf-8", "replace")
@@ -981,6 +981,18 @@ def test_floppy():
     expect(results, 11, "ERROR No medium in the drive on Floppy A:")
     expect(results, 12, "ERROR No medium in the drive on Floppy A:")
     expect(results, 14, "OK")
+
+    # A file that is open when the disk is changed is not read from the
+    # new disk
+    shutil.copy(first, drive)
+    results = fs_tool([], "newfile A:/open.txt", "open r|A:/open.txt", "open r|A:/", "change", "read 1|1",
+                      "readdir 2", "close 1", "open r|A:/open.txt", "read 1|1", floppy=drive)
+    statuses = [status for _, _, status in results.items]
+    check(statuses == ["OK"] * 4 + ["ERROR The medium was changed, try again"] * 2 + ["OK"] * 3, results.text)
+    # A read-only disk is not written through a handle
+    results = fs_tool([first], "open c|C:/new.txt", "open w|C:/first", "open r|C:/first", read_only=[first])
+    statuses = [status for _, _, status in results.items]
+    check(statuses == ["ERROR The drive is read-only"] * 2 + ["OK"], results.text)
     print("  Floppy drive A:: no partitions, a media change, no disk")
 
 
@@ -1128,7 +1140,126 @@ def test_file_writing(image, tools, cluster_size, long_names=True):
     all_ok(results)
     check(free_in(results, len(commands) - 1) == space([image]), "the free count of E93 is wrong at the end")
     check_files(image, tools, {}, [], gone=list(files) + ["/parent"])
+    test_open_files(image, tools, cluster_size)
     return len(files)
+
+
+def test_open_files(image, tools, cluster_size):
+    """The file handles of the system calls (kernel/file_handle.c with
+    fs/vfs_file.c): making, writing at the end across clusters, reading,
+    seeking, listing, truncating, the sharing of a file between handles and
+    processes, and files that cannot be deleted, renamed or removed while
+    they are open."""
+    first = pattern(2 * cluster_size + 777, 70)
+    more = pattern(cluster_size + 5, 71)
+    read_back = path_in_temp("read back")
+    commands_and_status = [
+        ("open c|C:/handles.bin", "OK"),                  # handle 1, made
+        ("fwrite 1|" + make_file("first", first), "OK"),
+        ("open r|C:/handles.bin", "ERROR Busy"),          # one writer
+        ("open w|C:/handles.bin", "ERROR Busy"),
+        ("open t|C:/handles.bin", "ERROR Busy"),
+        ("del C:/handles.bin", "ERROR The file is in use"),
+        ("rename C:/handles.bin|C:/other.bin", "ERROR The file is in use"),
+        ("read 1|11", "ERROR Wrong mode"),
+        ("pid 2", "OK"),
+        ("close 1", "ERROR Bad handle"),                  # another process's
+        ("pid 1", "OK"),
+        ("close 1", "OK"),
+        ("close 1", "ERROR Bad handle"),
+        ("open w|C:/handles.bin", "OK"),                  # handle 1: adds at the end
+        ("fwrite 1|" + make_file("more", more), "OK"),
+        ("close 1", "OK"),
+        ("open r|C:/handles.bin", "OK"),                  # handle 1, many readers
+        ("pid 2", "OK"),
+        ("open r|C:/handles.bin", "OK"),                  # handle 2
+        ("pid 1", "OK"),
+        ("open w|C:/handles.bin", "ERROR Busy"),
+        ("open n|C:/handles.bin", "ERROR A file or directory with this name exists"),
+        ("fwrite 1|" + make_file("byte", b"y"), "ERROR Wrong mode"),
+        ("readall 1|" + read_back, "OK"),
+        ("read 1|10", "OK"),                               # at the end: nothing
+        ("seek 1|set:%d" % (cluster_size - 2), "OK"),
+        ("read 1|5", "OK"),                                # across a cluster
+        ("seek 1|cur:-7", "OK"),
+        ("read 1|3", "OK"),
+        ("seek 1|end:-1", "OK"),
+        ("read 1|9", "OK"),
+        ("seek 1|end:100", "OK"),
+        ("seek 1|cur:-%d" % (len(first) + len(more) + 1), "ERROR Invalid file position"),
+        ("seek 1|bad:0", "ERROR Invalid file position"),
+        ("closeall", "OK"),                                # process 1 ends
+        ("del C:/handles.bin", "ERROR The file is in use"),  # process 2 has it
+        ("pid 2", "OK"),
+        ("closeall", "OK"),
+        ("pid 1", "OK"),
+        ("mkdir C:/listed", "OK"),
+        ("open c|C:/listed/one.txt", "OK"),               # handle 1
+        ("open r|C:/listed", "OK"),                        # handle 2, a directory
+        ("open w|C:/listed", "ERROR This is a directory"),
+        ("open r|C:/listed", "OK"),                        # handle 3, directories are shared
+        ("read 2|1", "ERROR This is a directory"),
+        ("readdir 1", "ERROR Not a directory"),
+        ("readdir 2", "OK"),
+        ("readdir 2", "OK"),                               # after the last entry
+        ("rmdir C:/listed", "ERROR The file is in use"),
+        ("closeall", "OK"),
+        ("rmdir C:/listed", "ERROR The directory is not empty"),
+        ("del C:/listed/one.txt", "OK"),
+        ("open r|C:/listed", "OK"),                        # handle 1
+        ("rmdir C:/listed", "ERROR The file is in use"),
+        ("close 1", "OK"),
+        ("rmdir C:/listed", "OK"),
+        ("open t|C:/handles.bin", "OK"),                   # handle 1, made empty
+        ("stat C:/handles.bin", "OK"),
+        ("close 1", "OK"),
+        ("open r|C:/nothing.bin", "ERROR File not found"),
+        ("open r|C:/missing/nothing.bin", "ERROR File not found"),
+        ("open -|C:/handles.bin", "ERROR Wrong mode"),
+        ("open rx|C:/handles.bin", "ERROR Wrong mode"),
+        ("open w|C:/", "ERROR This is a directory"),
+        ("stat C:/", "OK"),
+    ]
+    # Eight handles for each process, and 32 in all
+    many = []
+    for process in range(1, 6):
+        many.append(("pid %d" % process, "OK"))
+        many += [("open r|C:/handles.bin", "OK" if process * 8 - 7 + index <= 32 else "ERROR Too many open files")
+                 for index in range(8)]
+        many.append(("open r|C:/handles.bin", "ERROR Too many open files"))
+    for process in range(1, 6):
+        many += [("pid %d" % process, "OK"), ("closeall", "OK")]
+    many += [("pid 1", "OK"), ("del C:/handles.bin", "OK"), ("space C", "OK")]
+    commands_and_status += many
+    results = fs_tool([image], *[command for command, _ in commands_and_status])
+    for index, (command, status) in enumerate(commands_and_status):
+        expect(results, index, status)
+
+    def read_result(command):
+        index = [command_text for command_text, _ in commands_and_status].index(command)
+        line = results[index][1][0]
+        count, _, data = line.partition(" ")
+        return int(count.split("=")[1]), bytes.fromhex(data)
+
+    whole = first + more
+    with open(read_back, "rb") as file:
+        check(file.read() == whole, "the file read through a handle differs from what was written")
+    check(read_result("read 1|10") == (0, b""), "reading at the end: %r" % (read_result("read 1|10"),))
+    at = cluster_size - 2
+    check(read_result("read 1|5") == (5, whole[at:at + 5]), "read across a cluster")
+    check(read_result("read 1|3") == (3, whole[at - 2:at + 1]), "read after seeking back")
+    check(read_result("read 1|9") == (1, whole[-1:]), "read the last byte")
+    for command, wanted in (("seek 1|end:-1", len(whole) - 1), ("seek 1|end:100", len(whole))):
+        index = [command_text for command_text, _ in commands_and_status].index(command)
+        check(results[index][1] == ["position=%d" % wanted], "%s: %r" % (command, results[index][1]))
+    listing = results[[command for command, _ in commands_and_status].index("readdir 2")][1]
+    check(len(listing) == 1 and listing[0].split("\t")[0] == "F" and listing[0].split("\t")[5] == "one.txt",
+          "readdir: %r" % listing)
+    stat = results[[command for command, _ in commands_and_status].index("stat C:/handles.bin")][1]
+    check(len(stat) == 1 and stat[0].split("\t")[:2] == ["F", "0"] and stat[0].split("\t")[2] == FIXED_TIME,
+          "stat of a truncated file: %r" % stat)
+    check(free_in(results, len(commands_and_status) - 1) == space([image]), "the free count is wrong after the handles")
+    check_files(image, tools, {}, [], gone=["/handles.bin", "/listed"])
 
 
 def test_disk_full(image, tools):

@@ -225,6 +225,27 @@ def test_copy_from_cd(cd, kind):
     test_fs.check_files(disk, test_fs.fat_tools(disk), files, [])
     print("  %s: files copied from the CD-ROM to a FAT volume" % kind)
 
+    # The file handles of the system calls: the CD-ROM is read, and writing
+    # is refused when a file is opened, whether it is there or not
+    read_back = test_fs.path_in_temp("read from the CD")
+    commands_and_status = [("open w|D:/readme.txt", "ERROR The drive is read-only"),
+                           ("open c|D:/new.txt", "ERROR The drive is read-only"),
+                           ("open t|D:/big.bin", "ERROR The drive is read-only"),
+                           ("open r|D:/big.bin", "OK"), ("open r|D:/big.bin", "OK"),
+                           ("readall 1|" + read_back, "OK"), ("seek 2|set:39990", "OK"), ("read 2|20", "OK"),
+                           ("del D:/big.bin", "ERROR The drive is read-only"),
+                           ("open r|D:/docs", "OK"), ("readdir 3", "OK"), ("stat D:/docs/inside.txt", "OK")]
+    results = fs_tool([], *[command for command, _ in commands_and_status], cds=[cd])
+    for index, (_, status) in enumerate(commands_and_status):
+        expect(results, index, status)
+    with open(read_back, "rb") as file:
+        check(file.read() == files["/big.bin"], "%s: the file read through a handle differs" % kind)
+    check(results[7][1] == ["read=10 " + files["/big.bin"][39990:].hex()], results.text)
+    check("inside.txt" in [line.split("\t")[5] for line in results[10][1]], results.text)
+    check(results[11][1][0].split("\t")[:2] == ["F", "12"], results.text)
+    check(test_fs.digest(cd) == before, "the CD-ROM image was written")
+    print("  %s: files read through handles; writing refused" % kind)
+
 
 def test_joliet(tools):
     files = common_files()

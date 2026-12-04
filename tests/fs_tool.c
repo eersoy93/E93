@@ -44,6 +44,22 @@
 //   cp437                  Prints the Unicode character of each code page 437 byte
 //   upcase                 Prints fs_upcase() and fs_downcase() of the characters up to U+04FF
 //
+// The file handles of the system calls (kernel/file_handle.c), as process
+// 1 unless pid chooses another:
+//   pid N                  The process that the next commands are made for
+//   open FLAGS PATH        Opens a file with the letters of FLAGS: r(ead),
+//                          w(rite), c(reate), t(runcate), n(ew), x (a bit
+//                          that is not a flag) or - (none); prints the handle
+//   read H N               Reads up to N bytes; prints their number and hex
+//   readall H FILE         Reads the rest of the file to FILE of the host,
+//                          in parts of 777 bytes
+//   fwrite H FILE          Writes the bytes of FILE of the host, in parts of
+//                          3000 bytes; prints how many were written
+//   seek H WHENCE:OFFSET   WHENCE is set, cur, end or bad; prints the position
+//   readdir H              Lists the rest of the directory
+//   close H, closeall      Closes a handle, or all of the process
+//   stat PATH              Prints the entry of the path as the calls give it
+//
 // Each command prints "OK" or "ERROR <message>" after its output. The
 // exit code is 0 unless the options are wrong.
 
@@ -60,6 +76,7 @@
 #include "../src/fs/partition.h"
 #include "../src/fs/udf.h"
 #include "../src/fs/vfs.h"
+#include "../src/kernel/file_handle.h"
 
 #define MAX_IMAGES 8
 
@@ -485,6 +502,217 @@ static uint8_t copy_file(const char * input, const char * destination)
     return vfs_copy_file(from, &child, to, &directory, name, buffer, sizeof(buffer));
 }
 
+// File handles
+
+static uint32_t process_id = 1;
+
+static void print_handle_result(uint32_t result)
+{
+    if (result == E93_SYS_ERROR)
+    {
+        printf("ERROR Bad address\n");
+    }
+    else if (result == E93_FILE_ERROR_BAD_HANDLE)
+    {
+        printf("ERROR Bad handle\n");
+    }
+    else if (result == E93_FILE_ERROR_TOO_MANY_OPEN)
+    {
+        printf("ERROR Too many open files\n");
+    }
+    else if (result == E93_FILE_ERROR_WRONG_MODE)
+    {
+        printf("ERROR Wrong mode\n");
+    }
+    else if (result == E93_FILE_ERROR_BUSY)
+    {
+        printf("ERROR Busy\n");
+    }
+    else if (result >= E93_FILE_ERROR_BASE)
+    {
+        printf("ERROR %s\n", vfs_error_string((uint8_t) (result & 0xFF)));
+    }
+    else
+    {
+        printf("OK\n");
+    }
+}
+
+static uint32_t open_flags(const char * letters)
+{
+    uint32_t flags = 0;
+
+    for (uint32_t i = 0; letters[i] != '\0'; i++)
+    {
+        switch (letters[i])
+        {
+            case 'r': flags |= E93_OPEN_READ; break;
+            case 'w': flags |= E93_OPEN_WRITE; break;
+            case 'c': flags |= E93_OPEN_CREATE; break;
+            case 't': flags |= E93_OPEN_TRUNCATE; break;
+            case 'n': flags |= E93_OPEN_NEW; break;
+            case 'x': flags |= 0x100; break;
+            default: break;
+        }
+    }
+
+    return flags;
+}
+
+static uint32_t handle_open(const char * letters, const char * path)
+{
+    uint32_t result = file_handle_open(process_id, path, open_flags(letters));
+
+    if (result < E93_FILE_ERROR_BASE)
+    {
+        printf("handle=%u\n", result);
+    }
+
+    return result;
+}
+
+static uint32_t handle_read(uint32_t handle, uint32_t count)
+{
+    static uint8_t buffer[65536];
+    uint32_t result = file_handle_read(process_id, handle, buffer, (count > sizeof(buffer)) ? sizeof(buffer) : count);
+
+    if (result < E93_FILE_ERROR_BASE)
+    {
+        printf("read=%u ", result);
+
+        for (uint32_t i = 0; i < result; i++)
+        {
+            printf("%02x", buffer[i]);
+        }
+
+        printf("\n");
+    }
+
+    return result;
+}
+
+static uint32_t handle_read_all(uint32_t handle, const char * host_path)
+{
+    static uint8_t buffer[777];
+    FILE * target = fopen(host_path, "wb");
+    uint32_t result = 0;
+    uint64_t total = 0;
+
+    if (target == NULL)
+    {
+        perror(host_path);
+        exit(2);
+    }
+
+    while ((result = file_handle_read(process_id, handle, buffer, sizeof(buffer))) != 0 &&
+           result < E93_FILE_ERROR_BASE)
+    {
+        fwrite(buffer, 1, result, target);
+        total += result;
+    }
+
+    fclose(target);
+    printf("read=%llu\n", (unsigned long long) total);
+    return result;
+}
+
+static uint32_t handle_write(uint32_t handle, const char * host_path)
+{
+    static uint8_t buffer[3000];
+    FILE * source = fopen(host_path, "rb");
+    uint32_t result = 0;
+    uint64_t total = 0;
+
+    if (source == NULL)
+    {
+        perror(host_path);
+        exit(2);
+    }
+
+    while (result < E93_FILE_ERROR_BASE)
+    {
+        size_t count = fread(buffer, 1, sizeof(buffer), source);
+
+        if (count == 0)
+        {
+            break;
+        }
+
+        result = file_handle_write(process_id, handle, buffer, (uint32_t) count);
+
+        if (result < E93_FILE_ERROR_BASE)
+        {
+            total += result;
+        }
+    }
+
+    fclose(source);
+    printf("written=%llu\n", (unsigned long long) total);
+    return result;
+}
+
+static uint32_t handle_seek(uint32_t handle, const char * where)
+{
+    uint32_t whence = 7;
+
+    if (strncmp(where, "set:", 4) == 0)
+    {
+        whence = E93_SEEK_SET;
+    }
+    else if (strncmp(where, "cur:", 4) == 0)
+    {
+        whence = E93_SEEK_CUR;
+    }
+    else if (strncmp(where, "end:", 4) == 0)
+    {
+        whence = E93_SEEK_END;
+    }
+
+    uint32_t result = file_handle_seek(process_id, handle, (int32_t) atoi(where + 4), whence);
+
+    if (result < E93_FILE_ERROR_BASE)
+    {
+        printf("position=%u\n", result);
+    }
+
+    return result;
+}
+
+static void print_call_entry(const struct e93_dir_entry * call_entry)
+{
+    printf("%c\t%llu\t%04u-%02u-%02u %02u:%02u:%02u\t%s\t%02X\t%s\n", call_entry->is_directory ? 'D' : 'F',
+           (unsigned long long) call_entry->size_low | ((unsigned long long) call_entry->size_high << 32),
+           call_entry->year, call_entry->month, call_entry->day, call_entry->hour, call_entry->minute,
+           call_entry->second, call_entry->short_name[0] ? call_entry->short_name : "-", call_entry->attributes,
+           call_entry->name);
+}
+
+static uint32_t handle_read_directory(uint32_t handle)
+{
+    static struct e93_dir_entry call_entry;
+    uint32_t result = 0;
+
+    while ((result = file_handle_read_dir(process_id, handle, &call_entry)) == 1)
+    {
+        print_call_entry(&call_entry);
+    }
+
+    return result;
+}
+
+static uint32_t handle_stat(const char * path)
+{
+    static struct e93_dir_entry call_entry;
+    uint32_t result = file_handle_stat(path, &call_entry);
+
+    if (result == 0)
+    {
+        print_call_entry(&call_entry);
+    }
+
+    return result;
+}
+
 static void list_drives(void)
 {
     for (uint32_t i = 0; i < vfs_volume_count(); i++)
@@ -573,15 +801,20 @@ int main(int argc, char * argv[])
 
         printf("> %s", command);
 
+        uint8_t handle_command = 0;
+        uint32_t handle_result = 0;
+
         if (strcmp(command, "drives") == 0 || strcmp(command, "pwd") == 0 || strcmp(command, "change") == 0 ||
             strcmp(command, "eject") == 0 || strcmp(command, "insert") == 0 || strcmp(command, "cp437") == 0 ||
-            strcmp(command, "upcase") == 0 || strcmp(command, "cdinfo") == 0)
+            strcmp(command, "upcase") == 0 || strcmp(command, "cdinfo") == 0 || strcmp(command, "closeall") == 0)
         {
             takes_argument = 0;
             printf("\n");
         }
         else if (strcmp(command, "write") == 0 || strcmp(command, "append") == 0 || strcmp(command, "rename") == 0 ||
-                 strcmp(command, "copy") == 0 || strcmp(command, "match") == 0)
+                 strcmp(command, "copy") == 0 || strcmp(command, "match") == 0 || strcmp(command, "open") == 0 ||
+                 strcmp(command, "read") == 0 || strcmp(command, "readall") == 0 || strcmp(command, "fwrite") == 0 ||
+                 strcmp(command, "seek") == 0)
         {
             printf(" %s %s\n", argument, second);
             index += 2;
@@ -738,12 +971,65 @@ int main(int argc, char * argv[])
         }
         else
         {
-            printf("Unknown command\n");
-            return 2;
+            handle_command = 1;
+
+            if (strcmp(command, "pid") == 0)
+            {
+                process_id = (uint32_t) atoi(argument);
+            }
+            else if (strcmp(command, "open") == 0)
+            {
+                handle_result = handle_open(argument, second);
+            }
+            else if (strcmp(command, "read") == 0)
+            {
+                handle_result = handle_read((uint32_t) atoi(argument), (uint32_t) atoi(second));
+            }
+            else if (strcmp(command, "readall") == 0)
+            {
+                handle_result = handle_read_all((uint32_t) atoi(argument), second);
+            }
+            else if (strcmp(command, "fwrite") == 0)
+            {
+                handle_result = handle_write((uint32_t) atoi(argument), second);
+            }
+            else if (strcmp(command, "seek") == 0)
+            {
+                handle_result = handle_seek((uint32_t) atoi(argument), second);
+            }
+            else if (strcmp(command, "readdir") == 0)
+            {
+                handle_result = handle_read_directory((uint32_t) atoi(argument));
+            }
+            else if (strcmp(command, "close") == 0)
+            {
+                handle_result = file_handle_close(process_id, (uint32_t) atoi(argument));
+            }
+            else if (strcmp(command, "closeall") == 0)
+            {
+                file_handle_close_all(process_id);
+            }
+            else if (strcmp(command, "stat") == 0)
+            {
+                handle_result = handle_stat(argument);
+            }
+            else
+            {
+                printf("Unknown command\n");
+                return 2;
+            }
         }
 
         (void) takes_argument;
-        print_result(result);
+
+        if (handle_command)
+        {
+            print_handle_result(handle_result);
+        }
+        else
+        {
+            print_result(result);
+        }
     }
 
     for (uint32_t i = 0; i < image_count; i++)

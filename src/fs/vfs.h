@@ -63,6 +63,8 @@
 #define VFS_ERROR_TOO_LARGE       25   // Larger than the file system allows (4 GB - 1 for FAT and FATX)
 #define VFS_ERROR_SAME_FILE       26   // A file cannot be copied onto itself
 #define VFS_ERROR_OTHER_DRIVE     27   // A rename cannot move an entry to another drive
+#define VFS_ERROR_IN_USE          28   // A program has the file or the directory open (vfs_set_in_use_check())
+#define VFS_ERROR_BAD_POSITION    29   // A file position before the start of the file
 
 // The file systems
 #define VFS_FS_NONE      0
@@ -313,6 +315,14 @@ void vfs_parent_node(const struct vfs_dir_entry * entry, struct vfs_node * paren
 uint8_t vfs_same_entry(const struct vfs_volume * volume_1, const struct vfs_dir_entry * entry_1,
                        const struct vfs_volume * volume_2, const struct vfs_dir_entry * entry_2);
 
+// Tells whether a program has the entry of the volume open (the file
+// handles of kernel/file_handle.c). vfs_delete_file(), vfs_rename() and
+// vfs_remove_directory() refuse such an entry with VFS_ERROR_IN_USE, so a
+// file is not deleted, moved or overwritten (COPY deletes the old file
+// first) while it is open. Without a function nothing is in use.
+typedef uint8_t (* vfs_in_use_function)(const struct vfs_volume * volume, const struct vfs_dir_entry * entry);
+void vfs_set_in_use_check(vfs_in_use_function function);
+
 // VFS_OK if files can be written on the volume, or else VFS_ERROR_READ_ONLY
 uint8_t vfs_check_writable(struct vfs_volume * volume);
 
@@ -324,8 +334,9 @@ uint8_t vfs_create_file(struct vfs_volume * volume, struct vfs_node * directory,
                         struct vfs_dir_entry * entry);
 uint8_t vfs_write_file(struct vfs_volume * volume, struct vfs_dir_entry * file, const void * buffer, uint32_t size);
 
-// Deletes a file: VFS_ERROR_IS_DIRECTORY for a directory, and
-// VFS_ERROR_ACCESS_DENIED if it has the read-only attribute
+// Deletes a file: VFS_ERROR_IS_DIRECTORY for a directory,
+// VFS_ERROR_ACCESS_DENIED if it has the read-only attribute, and
+// VFS_ERROR_IN_USE if a program has it open
 uint8_t vfs_delete_file(struct vfs_volume * volume, struct vfs_dir_entry * file);
 
 // Copies the source file, which may be on another volume, to a new file of

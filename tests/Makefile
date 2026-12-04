@@ -38,9 +38,9 @@ CD_HEADERS = $(SRC)/drivers/cdrom.h $(SRC)/fs/cd_cache.h $(SRC)/fs/rock_ridge.h 
              $(SRC)/fs/iso9660_vfs.h $(SRC)/fs/udf.h $(SRC)/fs/cd_volume.h
 
 # The file system code, which the kernel and these tests share
-FS_SOURCES = $(SRC)/drivers/block.c $(SRC)/fs/partition.c $(SRC)/fs/vfs.c $(SRC)/fs/fat.c $(SRC)/fs/exfat.c \
-             $(SRC)/fs/fatx.c $(SRC)/fs/fs_name.c $(SRC)/fs/path.c $(SRC)/libc/utf8.c $(CD_SOURCES)
-FS_HEADERS = $(SRC)/drivers/block.h $(SRC)/fs/partition.h $(SRC)/fs/vfs.h $(SRC)/fs/fs_state.h \
+FS_SOURCES = $(SRC)/drivers/block.c $(SRC)/fs/partition.c $(SRC)/fs/vfs.c $(SRC)/fs/vfs_file.c $(SRC)/fs/fat.c \
+             $(SRC)/fs/exfat.c $(SRC)/fs/fatx.c $(SRC)/fs/fs_name.c $(SRC)/fs/path.c $(SRC)/libc/utf8.c $(CD_SOURCES)
+FS_HEADERS = $(SRC)/drivers/block.h $(SRC)/fs/partition.h $(SRC)/fs/vfs.h $(SRC)/fs/vfs_file.h $(SRC)/fs/fs_state.h \
              $(SRC)/fs/fs_bytes.h $(SRC)/fs/fs_name.h $(SRC)/fs/path.h $(SRC)/libc/utf8.h $(CD_HEADERS)
 ISO_SOURCES = $(SRC)/libc/pci_ids.c $(SRC)/libc/memory.c
 
@@ -59,9 +59,13 @@ test: $(OUT)/test_libc $(OUT)/test_font $(OUT)/test_iso9660 $(OUT)/fs_tool
 	python3 test_fs.py $(OUT)/fs_tool
 	python3 test_cd.py $(OUT)/fs_tool
 
-# Reads the disk images that test_fs.py makes
-$(OUT)/fs_tool: fs_tool.c $(FS_SOURCES) $(FS_HEADERS)
-	$(CC) $(BASE_CFLAGS) fs_tool.c $(FS_SOURCES) -o $@
+# Reads the disk images that test_fs.py makes, also through the file
+# handles of the system calls
+HANDLE_SOURCES = $(SRC)/kernel/file_handle.c
+HANDLE_HEADERS = $(SRC)/kernel/file_handle.h $(SRC)/user/syscalls.h
+
+$(OUT)/fs_tool: fs_tool.c $(FS_SOURCES) $(FS_HEADERS) $(HANDLE_SOURCES) $(HANDLE_HEADERS)
+	$(CC) $(BASE_CFLAGS) fs_tool.c $(FS_SOURCES) $(HANDLE_SOURCES) -o $@
 
 sanitize: $(OUT)/test_libc_sanitized $(OUT)/test_iso9660_sanitized $(OUT)/fs_tool_sanitized
 	$(OUT)/test_libc_sanitized
@@ -69,8 +73,8 @@ sanitize: $(OUT)/test_libc_sanitized $(OUT)/test_iso9660_sanitized $(OUT)/fs_too
 	python3 test_fs.py $(OUT)/fs_tool_sanitized
 	python3 test_cd.py $(OUT)/fs_tool_sanitized
 
-$(OUT)/fs_tool_sanitized: fs_tool.c $(FS_SOURCES) $(FS_HEADERS)
-	$(CC) $(SANITIZE_FLAGS) fs_tool.c $(FS_SOURCES) -o $@
+$(OUT)/fs_tool_sanitized: fs_tool.c $(FS_SOURCES) $(FS_HEADERS) $(HANDLE_SOURCES) $(HANDLE_HEADERS)
+	$(CC) $(SANITIZE_FLAGS) fs_tool.c $(FS_SOURCES) $(HANDLE_SOURCES) -o $@
 
 $(OUT)/test_iso9660_sanitized: test_iso9660.c $(ISO_SOURCES) $(FS_SOURCES) $(FS_HEADERS)
 	$(CC) $(SANITIZE_FLAGS) test_iso9660.c $(ISO_SOURCES) $(FS_SOURCES) -o $@

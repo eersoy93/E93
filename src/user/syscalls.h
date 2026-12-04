@@ -113,6 +113,141 @@ struct e93_gfx_info
     uint8_t char_height;
 };
 
+// The files, for every program (the shells and the applications, in the
+// background too). Paths are NUL-terminated, as the user types them: "X:"
+// chooses a drive, and a path without it is on the current drive, from
+// its current directory unless it starts with '\' or '/'. A file is used
+// through a handle (1, 2, ...) that only the program that opened it can
+// use; a program has at most E93_FILE_HANDLES_PER_PROCESS open, and the
+// kernel closes them when it ends. A file that is open cannot be deleted,
+// renamed or overwritten (DEL, MOVE and COPY of the shell say so too).
+//
+// The results are a number (a handle, a count, a position) or an error:
+// e93_is_error() of user/e93.h. E93_SYS_ERROR is the error of an address
+// outside the program's memory, and E93_FILE_ERROR(code) the others. The
+// calls print nothing.
+
+// Opens the file or the directory of the path at EBX with the E93_OPEN_
+// flags in ECX, and returns its handle. Many handles may read a file at
+// the same time, or one may write it: an open that does not fit with the
+// others is E93_FILE_ERROR_BUSY. A directory can only be opened for
+// reading (for E93_SYS_FILE_READ_DIR). Writing needs a writable drive
+// (E93_FILE_ERROR_READ_ONLY on a CD) and a file without the read-only
+// attribute (E93_FILE_ERROR_ACCESS_DENIED).
+#define E93_SYS_FILE_OPEN 17
+#define E93_OPEN_READ     0x01   // Read from the position, which starts at 0
+#define E93_OPEN_WRITE    0x02   // Write: the bytes are always added at the end of the file
+#define E93_OPEN_CREATE   0x04   // Make the file if it is not there (opens it for writing)
+#define E93_OPEN_TRUNCATE 0x08   // Make an existing file empty (opens it for writing)
+#define E93_OPEN_NEW      0x10   // Make the file, E93_FILE_ERROR_EXISTS if it is there (opens it for writing)
+
+// Reads up to EDX bytes of the file of handle EBX from its position to
+// ECX, and returns the number read: 0 at the end of the file
+#define E93_SYS_FILE_READ 18
+
+// Adds EDX bytes from ECX at the end of the file of handle EBX, and
+// returns the number written
+#define E93_SYS_FILE_WRITE 19
+
+// Closes the handle EBX; returns 0
+#define E93_SYS_FILE_CLOSE 20
+
+// Moves the read position of the file of handle EBX by ECX (signed) bytes
+// from EDX: E93_SEEK_SET, _CUR or _END, and returns the new position. A
+// position after the end is the end.
+#define E93_SYS_FILE_SEEK 21
+#define E93_SEEK_SET 0
+#define E93_SEEK_CUR 1
+#define E93_SEEK_END 2
+
+// Writes the next entry of the directory of handle EBX to the struct
+// e93_dir_entry at ECX and returns 1, or returns 0 after the last one.
+// "." and ".." are left out.
+#define E93_SYS_FILE_READ_DIR 22
+
+// Writes the entry of the path at EBX to the struct e93_dir_entry at ECX;
+// returns 0
+#define E93_SYS_FILE_STAT 23
+
+// Delete the file, make or remove the directory (which must be empty) of
+// the path at EBX; return 0
+#define E93_SYS_FILE_DELETE 24
+#define E93_SYS_FILE_MKDIR  25
+#define E93_SYS_FILE_RMDIR  26
+
+// Renames or moves the file or the directory of the path at EBX to the
+// path at ECX, on the same drive; returns 0
+#define E93_SYS_FILE_RENAME 27
+
+#define E93_FILE_HANDLES_PER_PROCESS 8
+
+// Names are UTF-8
+#define E93_NAME_SIZE       768
+#define E93_SHORT_NAME_SIZE 40
+
+struct e93_dir_entry
+{
+    char name[E93_NAME_SIZE];               // The long name, or the short name; "" for a root directory
+    char short_name[E93_SHORT_NAME_SIZE];   // FAT: the 8.3 name, "README.TXT"; "" for the others
+    uint32_t size_low;                      // The size in bytes (0 for most directories)
+    uint32_t size_high;
+    uint8_t attributes;                     // E93_ATTRIBUTE_
+    uint8_t is_directory;
+    uint16_t year;                          // When it was written; 0 if it has no time
+    uint8_t month;
+    uint8_t day;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t second;
+    uint8_t reserved[3];
+};
+
+// The attributes of FAT, which exFAT and FATX have too
+#define E93_ATTRIBUTE_READ_ONLY 0x01
+#define E93_ATTRIBUTE_HIDDEN    0x02
+#define E93_ATTRIBUTE_SYSTEM    0x04
+#define E93_ATTRIBUTE_DIRECTORY 0x10
+#define E93_ATTRIBUTE_ARCHIVE   0x20
+
+// The errors of the file calls: the result codes of the kernel's file
+// systems (fs/vfs.h, which tests/test_libc.c checks against these), and
+// those of the handles
+#define E93_FILE_ERROR_BASE 0xFFFFFF00
+#define E93_FILE_ERROR(code) (E93_FILE_ERROR_BASE | (uint32_t) (code))
+
+#define E93_FILE_ERROR_NOT_FOUND       E93_FILE_ERROR(2)
+#define E93_FILE_ERROR_NOT_DIRECTORY   E93_FILE_ERROR(3)
+#define E93_FILE_ERROR_IS_DIRECTORY    E93_FILE_ERROR(4)
+#define E93_FILE_ERROR_NOT_EMPTY       E93_FILE_ERROR(5)
+#define E93_FILE_ERROR_EXISTS          E93_FILE_ERROR(6)
+#define E93_FILE_ERROR_INVALID_NAME    E93_FILE_ERROR(7)
+#define E93_FILE_ERROR_READ_ONLY       E93_FILE_ERROR(8)    // The drive cannot be written
+#define E93_FILE_ERROR_DISK_FULL       E93_FILE_ERROR(9)
+#define E93_FILE_ERROR_ROOT_FULL       E93_FILE_ERROR(10)
+#define E93_FILE_ERROR_DIRECTORY_FULL  E93_FILE_ERROR(11)
+#define E93_FILE_ERROR_IO              E93_FILE_ERROR(12)
+#define E93_FILE_ERROR_NO_MEDIUM       E93_FILE_ERROR(13)
+#define E93_FILE_ERROR_MEDIA_CHANGED   E93_FILE_ERROR(14)   // The disk was changed while the file was open
+#define E93_FILE_ERROR_CORRUPT         E93_FILE_ERROR(15)
+#define E93_FILE_ERROR_UNSUPPORTED     E93_FILE_ERROR(16)
+#define E93_FILE_ERROR_INVALID_DRIVE   E93_FILE_ERROR(17)
+#define E93_FILE_ERROR_NO_FILE_SYSTEM  E93_FILE_ERROR(18)
+#define E93_FILE_ERROR_PATH_TOO_LONG   E93_FILE_ERROR(19)
+#define E93_FILE_ERROR_IS_ROOT         E93_FILE_ERROR(20)
+#define E93_FILE_ERROR_IS_CURRENT      E93_FILE_ERROR(21)
+#define E93_FILE_ERROR_NO_DRIVE        E93_FILE_ERROR(22)
+#define E93_FILE_ERROR_ACCESS_DENIED   E93_FILE_ERROR(23)   // A read-only file
+#define E93_FILE_ERROR_INTO_ITSELF     E93_FILE_ERROR(24)
+#define E93_FILE_ERROR_TOO_LARGE       E93_FILE_ERROR(25)
+#define E93_FILE_ERROR_SAME_FILE       E93_FILE_ERROR(26)
+#define E93_FILE_ERROR_OTHER_DRIVE     E93_FILE_ERROR(27)
+#define E93_FILE_ERROR_IN_USE          E93_FILE_ERROR(28)   // Delete, rename or remove what is open
+#define E93_FILE_ERROR_BAD_POSITION    E93_FILE_ERROR(29)   // Seek before the start
+#define E93_FILE_ERROR_BAD_HANDLE      E93_FILE_ERROR(0xF0) // Not a handle of this program
+#define E93_FILE_ERROR_TOO_MANY_OPEN   E93_FILE_ERROR(0xF1) // E93_FILE_HANDLES_PER_PROCESS, or all of the kernel's
+#define E93_FILE_ERROR_WRONG_MODE      E93_FILE_ERROR(0xF2) // Not opened for this, or wrong E93_OPEN_ flags
+#define E93_FILE_ERROR_BUSY            E93_FILE_ERROR(0xF3) // Another handle has the file open
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception

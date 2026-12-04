@@ -1737,7 +1737,35 @@ USER_MODE_PROGRAMS = [
     # page that is not there
     ("PAGEFLT.ELF", b"\xc7\x05\x00\x00\x01\x00\x00\x00\x00\x00" + USER_EXIT,
      ["PAGEFLT.ELF was stopped: Page Fault at 0x0, error code 0x6"]),
+    # E93_SYS_FILE_OPEN with a path outside the application: refused
+    ("FILEPTR.ELF", b"\xb8\x11\x00\x00\x00\xbb\x00\x00\x10\x00\xb9\x01\x00\x00\x00\xcd\x80" + USER_EXIT,
+     ["The application ended with exit code -1."]),
+    # E93_SYS_FILE_CLOSE of a handle that it does not have:
+    # E93_FILE_ERROR_BAD_HANDLE (0xFFFFFFF0)
+    ("FILEHND.ELF", b"\xb8\x14\x00\x00\x00\xbb\x05\x00\x00\x00\xcd\x80" + USER_EXIT,
+     ["The application ended with exit code -16."]),
 ]
+
+# Opens A:\HOLD.TXT with E93_SYS_FILE_OPEN for writing (made if it is not
+# there) and runs until it is ended: its path follows its 19 bytes of code
+HOLD_PROGRAM = (b"\xb8\x11\x00\x00\x00\xbb\x13\x00\x00\x00\xb9\x06\x00\x00\x00\xcd\x80\xeb\xfe"
+                + b"A:\\HOLD.TXT\x00")
+
+
+# What E93FILES.elf prints on a drive that can be written, and on a CD
+FILES_PASSED = ["PASS write", "PASS share", "PASS read", "PASS seek", "PASS append", "PASS stat", "PASS directory",
+                "PASS truncate", "PASS handles", "PASS delete", "PASS errors", "All file tests passed."]
+FILES_READ_ONLY = ["PASS read-only", "PASS read", "PASS errors", "All file tests passed."]
+FILES_TIMEOUT = 60
+
+
+def run_e93files(monitor, dump_path, command, output_lines):
+    """Runs E93FILES.elf, which takes longer than a command, and waits for
+    exactly its output."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    wait_for_text(monitor, dump_path, ">" + command + "\n" + "".join(line + "\n" for line in output_lines) + ">",
+                  FILES_TIMEOUT)
 
 
 def start_in_background(monitor, dump_path, command, image):
@@ -1785,6 +1813,9 @@ def run_user_mode_boot(iso_path, temp_dir):
     with open(os.path.join(temp_dir, "LOOP.ELF"), "wb") as file:
         file.write(user_program(b"\xeb\xfe"))
     checked_tool("mcopy", "-i", floppy, os.path.join(temp_dir, "LOOP.ELF"), "::/LOOP.ELF")
+    with open(os.path.join(temp_dir, "HOLD.ELF"), "wb") as file:
+        file.write(user_program(HOLD_PROGRAM))
+    checked_tool("mcopy", "-i", floppy, os.path.join(temp_dir, "HOLD.ELF"), "::/HOLD.ELF")
 
     monitor_path = os.path.join(temp_dir, "monitor_user_mode.sock")
     dump_path = os.path.join(temp_dir, "screen_user_mode.bin")
@@ -1847,6 +1878,24 @@ def run_user_mode_boot(iso_path, temp_dir):
         check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf", "Running"), (second, 1, "LOOP.ELF", "Running")])
         run_and_expect(monitor, dump_path, "kill %d" % second, ["Ending process %d (LOOP.ELF)." % second])
         check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf")])
+
+        # The file calls: E93FILES.elf on the CD, where nothing can be
+        # written, and on the floppy disk (FAT12)
+        print("Checking the file calls...")
+        run_e93files(monitor, dump_path, "run \\apps\\e93files", FILES_READ_ONLY)
+        run_and_expect(monitor, dump_path, "a:", [])
+        run_e93files(monitor, dump_path, "run d:\\apps\\e93files", FILES_PASSED)
+        # A file that an application in the background has open cannot be
+        # deleted until the application is ended, which closes it
+        hold = start_in_background(monitor, dump_path, "run /b a:\\hold", "HOLD.ELF")
+        time.sleep(1)
+        run_and_expect(monitor, dump_path, "del a:\\hold.txt", ["The file is in use: A:\\HOLD.TXT"])
+        run_and_expect(monitor, dump_path, "kill %d" % hold, ["Ending process %d (HOLD.ELF)." % hold])
+        # It ends at its next timer interrupt
+        time.sleep(0.5)
+        run_and_expect(monitor, dump_path, "del a:\\hold.txt", [])
+        run_and_expect(monitor, dump_path, "del a:\\hold.txt", ["File not found: a:\\hold.txt"])
+        run_and_expect(monitor, dump_path, "d:", [])
 
         # An application that runs: in ring 3, with IOPL 0, and with code,
         # data and stack segments that cover only its memory: its 2 bytes
@@ -2666,6 +2715,8 @@ def run_img_boot(img_path, temp_dir):
         for name in ("license.txt", "gplv3.txt", "bsd3.txt", "cc0.txt"):
             assert name in screen, screen
         run_and_expect(monitor, dump_path, "run c:\\apps\\e93hello.elf", ["Hello, World!"])
+        # The file calls on the FAT32 volume (QEMU writes to a copy)
+        run_e93files(monitor, dump_path, "run \\apps\\e93files", FILES_PASSED)
         # Without a CD, PCIDEVS reads the names from C:\etc\pci.ids
         type_text(monitor, "cls\n")
         type_text(monitor, "pcidevs\n")
@@ -2711,6 +2762,12 @@ def run_ramdisk_boot(img_path, temp_dir):
         type_text(monitor, "dir\n")
         screen = wait_for_text(monitor, dump_path, "1 entries", COMMAND_TIMEOUT)
         assert "cc0.txt" in screen, screen
+        # The file calls on the RAM disk, in Z:\saved
+        run_e93files(monitor, dump_path, "run c:\\apps\\e93files", FILES_PASSED)
+        type_text(monitor, "cls\n")
+        type_text(monitor, "dir\n")
+        screen = wait_for_text(monitor, dump_path, "1 entries", COMMAND_TIMEOUT)
+        assert "FTEST" not in screen, screen
         type_text(monitor, "cls\n")
         type_text(monitor, "mem\n")
         wait_for_text(monitor, dump_path, "(the shell and the RAM disk)", COMMAND_TIMEOUT)
