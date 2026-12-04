@@ -27,7 +27,10 @@
 // left out. UTF-8 is decoded as the console does it.
 #define E93_SYS_WRITE 1
 
-// Waits for a key and returns its character (libc/io.h: KEY_CHAR_...)
+// Waits for a key and returns its character (libc/io.h: KEY_CHAR_...).
+// The other processes go on meanwhile. Only the process in the
+// foreground gets the keys: one in the background waits until TASKKILL
+// ends it.
 #define E93_SYS_READ_CHAR 2
 
 // Moves the cursor by EBX cells (back if negative) without changing the text
@@ -52,7 +55,9 @@
 // For the shell only: runs the application of the path at EBX (as RUN
 // takes it) in user mode and waits until it ends. Returns E93_RUN_OK with
 // its exit code in EDX, or another E93_RUN_ result; the kernel has printed
-// why then.
+// why then. With "/B" before the path, the application runs in the
+// background: the call returns E93_RUN_OK with the exit code 0 once it
+// has started.
 #define E93_SYS_RUN 8
 
 // For a shell only: starts a new shell, which runs until END or EXIT
@@ -69,7 +74,7 @@
 #define E93_SYS_PROCESS_ID 11
 #define E93_SYS_PARENT_ID  12
 
-// Graphics, for applications only (user/gfx.h). The colors are the 16
+// Graphics, for applications in the foreground only (user/gfx.h). The colors are the 16
 // console colors (screen_colors.h); a mode with fewer colors draws the
 // nearest one. Coordinates are pixels from the top left corner; what is
 // off the screen is not drawn. When an application that has used these

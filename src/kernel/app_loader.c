@@ -14,6 +14,7 @@
 #include "process.h"
 #include "../cpu/gdt.h"
 #include "../cpu/halt.h"
+#include "../cpu/paging.h"
 #include "../drivers/graphics.h"
 #include "../fs/vfs.h"
 #include "../libc/boolean.h"
@@ -27,21 +28,6 @@
 // kernel (NULL without it), which every shell is loaded from
 static const uint8_t * shell_file = NULL;
 static uint32_t shell_file_size = 0;
-
-// The shells that run: shell_programs[0] is the first one, and
-// shell_count is how many run. The first shell's memory is in the BSS, the
-// others' from the heap (NULL until a SHELL needs it), kept for the next
-// shells of that level.
-static uint8_t shell_memory[SHELL_MEMORY_SIZE] __attribute__((aligned(16)));
-static uint8_t * shell_memories[SHELL_LEVELS_MAX] = { shell_memory };
-static struct user_program shell_programs[SHELL_LEVELS_MAX];
-static uint32_t shell_count = 0;
-
-// The application's memory (from the heap at the first RUN), and its name
-// for the messages
-static uint8_t * app_memory = NULL;
-static struct user_program app_program;
-static char app_name[64];
 
 // The file of RUN
 static struct vfs_dir_entry app_entry;
@@ -98,11 +84,16 @@ static uint8_t source_read(struct program_source * source, uint32_t offset, uint
     return VFS_OK;
 }
 
-// Loads the program into the memory and fills in where it is, its entry
-// and its stack. Returns APP_ELF_OK, an APP_ELF_ error, or LOAD_READ_ERROR
-// with the VFS result in *read_result.
-static uint8_t load_program(struct program_source * source, uint8_t * memory, uint32_t memory_size,
-                            uint32_t stack_size, struct user_program * program, uint8_t * read_result)
+// load_program() could not make the process; process_create() has printed why
+#define LOAD_NO_PROCESS 0xFE
+
+// Makes a process of the program and loads the program into its address
+// space, with its entry and its stack. Returns APP_ELF_OK with the
+// process in *created, an APP_ELF_ error, LOAD_NO_PROCESS, or
+// LOAD_READ_ERROR with the VFS result in *read_result.
+static uint8_t load_program(struct program_source * source, uint32_t memory_size, uint32_t stack_size,
+                            const char * image, uint32_t shell_level, uint8_t background,
+                            struct process ** created, uint8_t * read_result)
 {
     uint8_t header[APP_ELF_HEADER_SIZE];
     uint32_t header_size = (source->size < sizeof(header)) ? source->size : sizeof(header);
@@ -114,35 +105,42 @@ static uint8_t load_program(struct program_source * source, uint8_t * memory, ui
         return LOAD_READ_ERROR;
     }
 
-    struct app_elf_image image;
-    uint8_t result = app_elf_read(header, header_size, source->size, memory_size, stack_size, &image);
+    struct app_elf_image elf;
+    uint8_t result = app_elf_read(header, header_size, source->size, memory_size, stack_size, &elf);
 
     if (result != APP_ELF_OK)
     {
         return result;
     }
 
-    // Zeros where no data is loaded: the BSS, the gaps and the stack
-    for (uint32_t i = 0; i < image.size; i++)
+    // Its pages are zeroed: the BSS, the gaps and the stack need no data
+    struct process * process = process_create(image, elf.size, shell_level, background);
+
+    if (process == NULL)
     {
-        memory[i] = 0;
+        return LOAD_NO_PROCESS;
     }
 
-    for (uint32_t i = 0; i < image.segment_count; i++)
-    {
-        struct app_elf_segment * segment = &image.segments[i];
-        *read_result = source_read(source, segment->offset, memory + segment->address, segment->file_size);
+    process_load_begin(process);
 
-        if (*read_result != VFS_OK)
-        {
-            return LOAD_READ_ERROR;
-        }
+    for (uint32_t i = 0; i < elf.segment_count && *read_result == VFS_OK; i++)
+    {
+        struct app_elf_segment * segment = &elf.segments[i];
+        *read_result = source_read(source, segment->offset, (uint8_t *) (uintptr_t) (USER_BASE + segment->address),
+                                   segment->file_size);
     }
 
-    program->base = (uint32_t) memory;
-    program->size = image.size;
-    program->entry = image.entry;
-    program->stack = image.size;
+    process_load_end();
+
+    if (*read_result != VFS_OK)
+    {
+        process_discard(process);
+        return LOAD_READ_ERROR;
+    }
+
+    process->program.entry = elf.entry;
+    process->program.stack = elf.size;
+    *created = process;
     return APP_ELF_OK;
 }
 
@@ -164,33 +162,15 @@ boolean app_loader_find_shell(const struct multiboot_info * info)
     return TRUE;
 }
 
-// Runs the loaded program as a process (kernel/process.h) until it ends,
-// and returns its exit code in *code. Returns FALSE, after printing why,
-// if no more processes can run.
-static boolean run_process(struct user_program * program, const char * image, uint32_t * code)
-{
-    struct process * process = process_create(program, image);
-
-    if (process == NULL)
-    {
-        println("No more processes can run.", ERROR_COLOR);
-        return FALSE;
-    }
-
-    *code = usermode_run(program);
-    process_end(process);
-    return TRUE;
-}
-
-// Loads the shell of the level (0 for the first shell) from its ELF file
-// (the module of the boot loader) into its memory, and runs it until it
-// ends. Returns FALSE if it could not be loaded.
-static boolean run_shell(uint32_t level)
+// Loads a shell of the level (1 for the first shell) from its ELF file
+// (the module of the boot loader) and starts it as a child of the running
+// process; NULL after printing why if it could not be loaded
+static struct process * start_shell(uint32_t level)
 {
     if (shell_file == NULL)
     {
         println("The shell cannot be loaded: the boot loader did not load " SHELL_FILE_PATH ".", ERROR_COLOR);
-        return FALSE;
+        return NULL;
     }
 
     struct program_source source = {
@@ -198,61 +178,61 @@ static boolean run_shell(uint32_t level)
         .bytes = shell_file,
         .size = shell_file_size
     };
-    struct user_program * program = &shell_programs[level];
+    struct process * process = NULL;
     uint8_t read_result = VFS_OK;
+    uint8_t result = load_program(&source, SHELL_MEMORY_SIZE, SHELL_STACK_SIZE, SHELL_FILE_NAME, level, FALSE,
+                                  &process, &read_result);
 
-    program->name = "The shell";
-    program->code_selector = USER_SHELL_CODE_SELECTOR;
-    program->data_selector = USER_SHELL_DATA_SELECTOR;
-
-    if (load_program(&source, shell_memories[level], SHELL_MEMORY_SIZE, SHELL_STACK_SIZE, program,
-                     &read_result) != APP_ELF_OK)
+    if (result != APP_ELF_OK)
     {
-        println("The shell cannot be loaded.", ERROR_COLOR);
-        return FALSE;
+        if (result != LOAD_NO_PROCESS)
+        {
+            println("The shell cannot be loaded.", ERROR_COLOR);
+        }
+
+        return NULL;
     }
 
-    uint32_t code = 0;
-    shell_count = level + 1;
-    boolean ran = run_process(program, SHELL_FILE_NAME, &code);
-    shell_count = level;
-    return ran;
+    process->program.name = "The shell";
+    process->program.code_selector = USER_SHELL_CODE_SELECTOR;
+    process->program.data_selector = USER_SHELL_DATA_SELECTOR;
+    process_start(process);
+    return process;
 }
 
 void app_loader_start_shell(void)
 {
+    if (!paging_init())
+    {
+        println("Out of memory: the kernel heap has no room for the page tables.", ERROR_COLOR);
+        halt();
+    }
+
     println("Starting the shell...", OUTPUT_COLOR);
 
     while (TRUE)
     {
-        if (!run_shell(0))
+        struct process * shell = start_shell(1);
+
+        if (shell == NULL)
         {
             halt();
         }
+
+        // The kernel's own code waits here while the processes run
+        uint8_t stopped = 0;
+        process_wait_for(shell, &stopped);
 
         // An exception stopped it (the first shell does not end otherwise)
         println("Starting the shell again...", WARNING_COLOR);
     }
 }
 
-uint32_t app_loader_shell_level(struct user_program * program)
-{
-    for (uint32_t i = 0; i < shell_count; i++)
-    {
-        if (program == &shell_programs[i])
-        {
-            return i + 1;
-        }
-    }
-
-    return 0;
-}
-
 uint32_t app_loader_run_shell(void)
 {
-    uint32_t level = shell_count;
+    uint32_t level = process_current()->shell_level + 1;
 
-    if (level >= SHELL_LEVELS_MAX)
+    if (level > SHELL_LEVELS_MAX)
     {
         char number[12] = "";
         int_to_ascii(SHELL_LEVELS_MAX, number);
@@ -262,23 +242,16 @@ uint32_t app_loader_run_shell(void)
         return E93_RUN_FAILED;
     }
 
-    if (shell_memories[level] == NULL)
-    {
-        shell_memories[level] = (uint8_t *) kmalloc(SHELL_MEMORY_SIZE, 1, NULL);
+    struct process * shell = start_shell(level);
 
-        if (shell_memories[level] == NULL)
-        {
-            println("Out of memory: the kernel heap has no room for another shell.", ERROR_COLOR);
-            return E93_RUN_FAILED;
-        }
-    }
-
-    if (!run_shell(level))
+    if (shell == NULL)
     {
         return E93_RUN_FAILED;
     }
 
-    return shell_programs[level].stopped ? E93_RUN_STOPPED : E93_RUN_OK;
+    uint8_t stopped = 0;
+    process_wait_for(shell, &stopped);
+    return stopped ? E93_RUN_STOPPED : E93_RUN_OK;
 }
 
 // Whether the last name of the path has a '.', as in "HELLO.ELF"
@@ -338,10 +311,38 @@ static char * open_application(char * path, struct vfs_volume ** volume)
     return path;
 }
 
+// Whether the arguments start with the switch /B (in any case), which is
+// then taken off them
+static boolean take_background_switch(char ** arguments)
+{
+    char * text = *arguments;
+
+    while (*text == ' ')
+    {
+        text++;
+    }
+
+    if (text[0] != '/' || (text[1] != 'B' && text[1] != 'b') || (text[2] != ' ' && text[2] != '\0'))
+    {
+        return FALSE;
+    }
+
+    text += 2;
+
+    while (*text == ' ')
+    {
+        text++;
+    }
+
+    *arguments = text;
+    return TRUE;
+}
+
 uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
 {
     *exit_code = 0;
 
+    boolean background = take_background_switch(&arguments);
     char * path = path_argument("RUN", arguments);
 
     if (path == NULL)
@@ -351,7 +352,7 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
 
     if (path[0] == '\0')
     {
-        println("Usage: RUN <file>", ERROR_COLOR);
+        println("Usage: RUN [/B] <file>", ERROR_COLOR);
         return E93_RUN_FAILED;
     }
 
@@ -363,31 +364,26 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
         return E93_RUN_FAILED;
     }
 
-    if (app_memory == NULL)
-    {
-        app_memory = (uint8_t *) kmalloc(APP_MEMORY_SIZE, 1, NULL);
-
-        if (app_memory == NULL)
-        {
-            println("Out of memory: the kernel heap has no room for applications.", ERROR_COLOR);
-            return E93_RUN_FAILED;
-        }
-    }
-
     struct program_source source = {
         .volume = volume,
         .node = app_entry.node,
         .bytes = NULL,
         .size = (app_entry.node.size > 0xFFFFFFFF) ? 0xFFFFFFFF : (uint32_t) app_entry.node.size
     };
+    struct process * process = NULL;
     uint8_t read_result = VFS_OK;
-    uint8_t result = load_program(&source, app_memory, APP_MEMORY_SIZE, APP_STACK_SIZE, &app_program,
-                                  &read_result);
+
+    // Its name as it is on the disk, for the messages and TASKLIST
+    uint8_t result = load_program(&source, APP_MEMORY_SIZE, APP_STACK_SIZE, app_entry.name, 0, background,
+                                  &process, &read_result);
 
     switch (result)
     {
         case APP_ELF_OK:
             break;
+
+        case LOAD_NO_PROCESS:
+            return E93_RUN_FAILED;
 
         case LOAD_READ_ERROR:
             print_file_error(path, read_result);
@@ -409,33 +405,33 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
             return E93_RUN_FAILED;
     }
 
-    // Its name as it is on the disk, for the messages
-    uint32_t length = 0;
+    process->program.name = process->image;
+    process->program.code_selector = USER_APP_CODE_SELECTOR;
+    process->program.data_selector = USER_APP_DATA_SELECTOR;
 
-    while (app_entry.name[length] != '\0' && length < sizeof(app_name) - 1)
+    if (background)
     {
-        app_name[length] = app_entry.name[length];
-        length++;
+        char number[12] = "";
+
+        process_start(process);
+        int_to_ascii((int32_t) process->id, number);
+        print("Started process ", OUTPUT_COLOR);
+        print(number, OUTPUT_COLOR);
+        print(" (", OUTPUT_COLOR);
+        print(process->image, OUTPUT_COLOR);
+        println(") in the background.", OUTPUT_COLOR);
+        return E93_RUN_OK;
     }
-
-    app_name[length] = '\0';
-    app_program.name = app_name;
-    app_program.code_selector = USER_APP_CODE_SELECTOR;
-    app_program.data_selector = USER_APP_DATA_SELECTOR;
-
-    uint32_t code = 0;
 
     // The mode of the console comes back after an application's graphics
+    uint8_t stopped = 0;
+
     graphics_program_start();
-    boolean ran = run_process(&app_program, app_name, &code);
+    process_start(process);
+    uint32_t code = process_wait_for(process, &stopped);
     graphics_program_end();
 
-    if (!ran)
-    {
-        return E93_RUN_FAILED;
-    }
-
-    if (app_program.stopped)
+    if (stopped)
     {
         return E93_RUN_STOPPED;
     }

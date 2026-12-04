@@ -54,7 +54,7 @@
 #define APM_SIGNATURE         0x504D  // "PM" in BX
 
 // A pointer to physical memory: the kernel's data segment starts at 0 and
-// has no paging. The empty asm statement keeps GCC from taking the first
+// its pages are at the physical addresses (cpu/paging.h). The empty asm statement keeps GCC from taking the first
 // page for a null pointer.
 static const uint8_t * physical(uint32_t address)
 {

@@ -46,6 +46,10 @@ saved_esp:
 saved_idtr:
     dw 0
     dd 0
+saved_cr0:
+    dd 0
+saved_cr3:
+    dd 0
 
 section .text
 
@@ -71,6 +75,20 @@ realmode_call:
     rep movsb
     mov [LOW(interrupt_number)], dl
 
+    ; Real mode has no paging: it is turned off here, where the code runs
+    ; at the same addresses without it (cpu/paging.h), and the TLB is
+    ; emptied as the processor manuals ask
+    mov eax, cr3
+    mov [saved_cr3], eax
+    mov eax, cr0
+    mov [saved_cr0], eax
+    and eax, 0x7FFFFFFF
+    mov cr0, eax
+    jmp .paging_off
+.paging_off:
+    xor eax, eax
+    mov cr3, eax
+
     jmp CODE16_SELECTOR:REALMODE_CODE
 
 ; Back from real mode, with the kernel's GDT loaded again
@@ -83,6 +101,14 @@ back_in_protected_mode:
     mov ss, ax
     mov esp, [saved_esp]
     lidt [saved_idtr]
+
+    ; Paging on again, if it was on, with the same page directory
+    mov eax, [saved_cr3]
+    mov cr3, eax
+    mov eax, [saved_cr0]
+    mov cr0, eax
+    jmp .paging_back
+.paging_back:
 
     popfd
     pop edi

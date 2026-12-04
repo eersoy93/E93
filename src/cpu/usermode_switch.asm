@@ -4,47 +4,54 @@
 ; LICENSE: Licensed with MIT License. See LICENSE file for details.
 
 bits 32
-global usermode_enter
-global usermode_leave
+global usermode_task_switch
+global usermode_start
 
 section .text
 
-; uint32_t usermode_enter(uint32_t eip, uint32_t esp, uint32_t code_selector,
-;                         uint32_t data_selector, uint32_t * kernel_esp,
-;                         uint32_t * tss_esp0)
+; void usermode_task_switch(uint32_t * old_esp, uint32_t new_esp,
+;                           uint32_t directory)
 ;
-; Saves the registers that the C calling convention keeps, writes where
-; they are to *kernel_esp and *tss_esp0, and goes to ring 3 with IRET.
-; Interrupts in ring 3 then use the kernel stack below the saved registers.
-; usermode_leave() comes back to them.
-usermode_enter:
+; Switches from the kernel stack of one task (a process, or the kernel's
+; own code) to another's: saves the registers that the C calling
+; convention keeps, writes the stack pointer to *old_esp, loads CR3 with
+; the page directory of the other task if it is another one, and takes
+; the other task's registers from its stack. The call returns when a
+; later switch comes back to this stack.
+usermode_task_switch:
     push ebp
     push ebx
     push esi
     push edi
 
-    mov eax, [esp + 36]             ; kernel_esp
+    mov eax, [esp + 20]             ; old_esp
+    mov ecx, [esp + 24]             ; new_esp
+    mov edx, [esp + 28]             ; directory
     mov [eax], esp
-    mov eax, [esp + 40]             ; tss_esp0
-    mov [eax], esp
+    mov esp, ecx
 
-    mov esi, [esp + 20]             ; eip
-    mov edi, [esp + 24]             ; esp
-    mov edx, [esp + 28]             ; code_selector
-    mov ecx, [esp + 32]             ; data_selector
+    ; Loading CR3 empties the TLB, so it is done only when needed
+    mov eax, cr3
+    cmp eax, edx
+    je .same_directory
+    mov cr3, edx
+.same_directory:
 
-    ; The frame of IRET to another ring: SS, ESP, EFLAGS, CS, EIP. EFLAGS
-    ; has interrupts on (IF) and IOPL 0.
-    push ecx
-    push edi
-    push dword 0x00000202
-    push edx
-    push esi
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    ret
 
-    mov ds, cx
-    mov es, cx
-    mov fs, cx
-    mov gs, cx
+; The first switch to a new process returns here, with the frame of IRET
+; to ring 3 (EIP, CS, EFLAGS, ESP, SS) on its kernel stack
+; (usermode_initial_stack() in usermode.c).
+usermode_start:
+    mov eax, [esp + 16]             ; SS: the program's data segment
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
 
     ; The program does not get the kernel's values
     xor eax, eax
@@ -55,18 +62,3 @@ usermode_enter:
     xor edi, edi
     xor ebp, ebp
     iretd
-
-; void usermode_leave(uint32_t kernel_esp, uint32_t code)
-;
-; Called in the kernel (a system call or an exception handler, whose
-; segment registers are the kernel's) to end the program: returns the code
-; from the usermode_enter() call whose registers are at kernel_esp.
-usermode_leave:
-    mov eax, [esp + 8]
-    mov esp, [esp + 4]
-
-    pop edi
-    pop esi
-    pop ebx
-    pop ebp
-    ret

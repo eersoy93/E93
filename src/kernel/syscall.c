@@ -13,6 +13,7 @@
 #include "process.h"
 #include "../cpu/usermode.h"
 #include "../drivers/graphics.h"
+#include "../drivers/keyboard.h"
 #include "../drivers/screen.h"
 #include "../libc/boolean.h"
 #include "../libc/io.h"
@@ -90,10 +91,14 @@ static int32_t high_half(uint32_t value)
     return (int16_t) (value >> 16);
 }
 
-// The graphics calls, which applications make (not the shells)
-static uint32_t graphics_call(struct user_program * program, registers_struct_type * registers)
+// The graphics calls, which applications in the foreground make (not the
+// shells, and not those in the background, which share the console with
+// them)
+static uint32_t graphics_call(struct process * process, registers_struct_type * registers)
 {
-    if (app_loader_shell_level(program) != 0)
+    struct user_program * program = &process->program;
+
+    if (process->shell_level != 0 || process->background)
     {
         return E93_SYS_ERROR;
     }
@@ -135,29 +140,54 @@ static uint32_t graphics_call(struct user_program * program, registers_struct_ty
     }
 }
 
+// Waits for a key, while the other processes go on. Only the process in
+// the foreground gets the keys: one in the background waits until
+// TASKKILL ends it. Returns 0 then.
+static uint32_t read_key(struct process * process)
+{
+    while (!process->ended)
+    {
+        if (process_has_keyboard(process))
+        {
+            char character = keyboard_get_char();
+
+            if (character != 0)
+            {
+                return (uint8_t) character;
+            }
+        }
+
+        process_wait();
+    }
+
+    return 0;
+}
+
 void syscall_handler(registers_struct_type * registers)
 {
-    struct user_program * program = usermode_current();
+    struct process * process = process_current();
     uint32_t result = E93_SYS_ERROR;
 
     // Only programs in user mode make system calls
-    if (program == NULL || (registers->cs & 3) != 3)
+    if (process == NULL || (registers->cs & 3) != 3)
     {
         registers->eax = result;
         return;
     }
 
+    struct user_program * program = &process->program;
+
     switch (registers->eax)
     {
         case E93_SYS_EXIT:
-            usermode_exit(registers->ebx);
+            process_exit(registers->ebx, 0);
 
         case E93_SYS_WRITE:
             result = write_text(program, registers->ebx, registers->ecx, (char) registers->edx);
             break;
 
         case E93_SYS_READ_CHAR:
-            result = (uint8_t) read_char();
+            result = read_key(process);
             break;
 
         case E93_SYS_MOVE_CURSOR:
@@ -189,7 +219,7 @@ void syscall_handler(registers_struct_type * registers)
 
         case E93_SYS_COMMAND:
             // The commands reach the hardware and the files: for the shell only
-            if (app_loader_shell_level(program) != 0 &&
+            if (process->shell_level != 0 &&
                 copy_text(program, registers->ebx, command_name, sizeof(command_name)) &&
                 copy_text(program, registers->ecx, command_arguments, sizeof(command_arguments)))
             {
@@ -199,8 +229,8 @@ void syscall_handler(registers_struct_type * registers)
             break;
 
         case E93_SYS_RUN:
-            // One application runs at a time, started by a shell
-            if (app_loader_shell_level(program) != 0 &&
+            // Started by a shell, in the foreground or in the background
+            if (process->shell_level != 0 &&
                 copy_text(program, registers->ebx, command_arguments, sizeof(command_arguments)))
             {
                 uint32_t exit_code = 0;
@@ -212,7 +242,7 @@ void syscall_handler(registers_struct_type * registers)
 
         case E93_SYS_SHELL:
             // A shell starts another one, not an application
-            if (app_loader_shell_level(program) != 0)
+            if (process->shell_level != 0)
             {
                 result = app_loader_run_shell();
             }
@@ -220,40 +250,30 @@ void syscall_handler(registers_struct_type * registers)
             break;
 
         case E93_SYS_SHELL_LEVEL:
-            result = app_loader_shell_level(program);
+            result = process->shell_level;
             break;
 
         case E93_SYS_PROCESS_ID:
         case E93_SYS_PARENT_ID:
-        {
-            struct process * process = process_of(program);
-
-            if (process != NULL)
-            {
-                result = (registers->eax == E93_SYS_PROCESS_ID) ? process->id : process->parent_id;
-            }
-
+            result = (registers->eax == E93_SYS_PROCESS_ID) ? process->id : process->parent_id;
             break;
-        }
 
         case E93_SYS_GFX_INFO:
         case E93_SYS_GFX_SET_MODE:
         case E93_SYS_GFX_FILL_RECT:
         case E93_SYS_GFX_TEXT:
-            result = graphics_call(program, registers);
+            result = graphics_call(process, registers);
             break;
 
         default:
             break;
     }
 
-    // TASKKILL ended this process: in this call, or in the process that it
-    // started and that has now ended
-    struct process * process = process_of(program);
-
-    if (process != NULL && process->ended)
+    // TASKKILL ended this process: in this call, while it waited, or in
+    // the process that it started and that has now ended
+    if (process->ended)
     {
-        usermode_exit(PROCESS_KILLED_EXIT_CODE);
+        process_exit(PROCESS_KILLED_EXIT_CODE, 0);
     }
 
     registers->eax = result;

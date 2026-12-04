@@ -15,9 +15,11 @@
 #define REALMODE_CODE16_SELECTOR (uint16_t)0x18  // Used by realmode_call.asm
 #define REALMODE_DATA16_SELECTOR (uint16_t)0x20
 
-// The segments of the programs in user mode (cpu/usermode.h): the shell's
-// and the application's code and data, with their bases at the start of
-// the program's memory and with ring 3 (RPL 3) in the selectors
+// The segments of the programs in user mode (cpu/usermode.h): the shells'
+// and the applications' code and data, with their bases at USER_BASE
+// (cpu/paging.h), where each program's memory is in its address space,
+// and with ring 3 (RPL 3) in the selectors. The programs of a kind share
+// them: the limits are set for each one when it goes on.
 #define USER_SHELL_CODE_SELECTOR (uint16_t)0x2B
 #define USER_SHELL_DATA_SELECTOR (uint16_t)0x33
 #define USER_APP_CODE_SELECTOR (uint16_t)0x3B

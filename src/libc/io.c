@@ -8,6 +8,7 @@
 
 #include "../drivers/keyboard.h"
 #include "../drivers/screen.h"
+#include "../kernel/process.h"
 
 void print_char(char character, char attribute)
 {
@@ -35,10 +36,11 @@ char read_char(void)
 {
     char character = 0;
 
-    // Sleep until the next interrupt instead of busy-waiting
+    // The other processes go on meanwhile, and the CPU halts until the
+    // next interrupt when they all wait too
     while ((character = keyboard_get_char()) == 0)
     {
-        asm volatile("hlt");
+        process_wait();
     }
 
     return character;

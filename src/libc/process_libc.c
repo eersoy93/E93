@@ -83,11 +83,11 @@ static void format_run_time(uint32_t ticks, char * text)
 static boolean print_process(struct process * process, uint32_t now)
 {
     char text[16] = "";
-    uint32_t memory_kb = (process->program->size + 1023) / 1024;
+    uint32_t memory_kb = (process->program.size + 1023) / 1024;
 
     if (!print_number(process->id, PID_WIDTH) || !print_number(process->parent_id, PID_WIDTH + 1) ||
         !print_column("  ", 2, FALSE) || !print_column((char *) process->image, IMAGE_WIDTH, FALSE) ||
-        !print_column((process_state(process) == PROCESS_RUNNING) ? "Running" : "Waiting", STATE_WIDTH, FALSE))
+        !print_column((process->state == PROCESS_WAITING) ? "Waiting" : "Running", STATE_WIDTH, FALSE))
     {
         return FALSE;
     }
@@ -116,18 +116,21 @@ void task_list_command(void)
         return;
     }
 
-    for (uint32_t i = 0; i < process_count(); i++)
+    struct process * list[PROCESS_MAX];
+    uint32_t count = process_list(list);
+
+    for (uint32_t i = 0; i < count; i++)
     {
-        if (!print_process(process_get(i), now))
+        if (!print_process(list[i], now))
         {
             return;
         }
     }
 
     char number[12] = "";
-    int_to_ascii((int32_t) process_count(), number);
+    int_to_ascii((int32_t) count, number);
     pager_print(number, OUTPUT_COLOR);
-    pager_println((process_count() == 1) ? " process" : " processes", OUTPUT_COLOR);
+    pager_println((count == 1) ? " process" : " processes", OUTPUT_COLOR);
 }
 
 // Reads the PID of the arguments: decimal digits, and spaces after them.
@@ -194,9 +197,9 @@ static void end_process(char * name, char * arguments)
         return;
     }
 
-    uint32_t index = process_find(id);
+    struct process * process = process_find(id);
 
-    if (index >= process_count())
+    if (process == NULL)
     {
         char number[12] = "";
         int_to_ascii((int32_t) id, number);
@@ -206,19 +209,23 @@ static void end_process(char * name, char * arguments)
         return;
     }
 
-    if (process_kill(index) == PROCESS_KILL_FIRST)
+    struct process * ended[PROCESS_MAX];
+    uint32_t count = 0;
+
+    if (process_kill(process, ended, &count) == PROCESS_KILL_FIRST)
     {
         print("Process ", ERROR_COLOR);
-        print_process_name(process_get(index), ERROR_COLOR);
+        print_process_name(process, ERROR_COLOR);
         println(" is the first shell and cannot be ended.", ERROR_COLOR);
         return;
     }
 
-    // The last one ends first, then each one that waited for it
-    for (uint32_t i = process_count(); i > index; i--)
+    // The last started one first: a process that waits for one that it
+    // started ends after it
+    for (uint32_t i = 0; i < count; i++)
     {
         print("Ending process ", OUTPUT_COLOR);
-        print_process_name(process_get(i - 1), OUTPUT_COLOR);
+        print_process_name(ended[i], OUTPUT_COLOR);
         println(".", OUTPUT_COLOR);
     }
 }

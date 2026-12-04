@@ -616,7 +616,6 @@ def check_memory(monitor, dump_path, megabytes):
     shows a map that fits the RAM size, that MEM counts the same RAM as it,
     and that PAGE takes its memory from the heap."""
     ranges, kernel, heap, given = read_memmap(monitor, dump_path, 8)
-    assert given == "0 bytes", given
 
     def available(start, end):
         return sum(max(0, min(last + 1, end) - max(first, start))
@@ -633,11 +632,15 @@ def check_memory(monitor, dump_path, megabytes):
     assert numbers["Below 1 MB"] == available(0, 1 << 20) // 1024 == 639, text
     assert numbers["From 1 MB up"] == numbers["Total memory"] - numbers["Below 1 MB"], text
     assert numbers["Kernel image"] == (kernel[1] - kernel[0]) // 1024, text
-    assert numbers["Kernel heap"] == 0, text
+    # The heap has given whole pages: the page tables, and the kernel
+    # stacks and the pages of the processes
+    heap_given = numbers["Kernel heap"] * 1024
+    assert heap_given > 0 and heap_given % 4096 == 0 and given == format_size(heap_given), text
     assert numbers["Boot modules"] == (heap[0] - kernel[1]) // 1024, text
-    assert numbers["Used memory"] == numbers["Kernel image"] + numbers["Boot modules"], text
+    assert numbers["Used memory"] == (numbers["Kernel image"] + numbers["Boot modules"] +
+                                      numbers["Kernel heap"]), text
     assert numbers["Free memory"] == numbers["Total memory"] - numbers["Used memory"], text
-    assert numbers["For the heap"] == (heap[1] - heap[0]) // 1024, text
+    assert numbers["For the heap"] == (heap[1] - heap[0] - heap_given) // 1024, text
     # Only the numbers: the explanations are in README.md
     assert rows[0].startswith("Total memory:") and rows[-1].startswith("  For the heap:"), text
     # The groups of lines are between blank lines: total, used, free
@@ -650,8 +653,9 @@ def check_memory(monitor, dump_path, megabytes):
     # PAGE gives 1000 bytes, each at a new page
     type_text(monitor, "cls\n")
     type_text(monitor, "page\n")
-    wait_for_text(monitor, dump_path, ">page\nMemory has been allocated. Page: 0x%X\n" % heap[0], COMMAND_TIMEOUT)
-    used = 1000
+    wait_for_text(monitor, dump_path, ">page\nMemory has been allocated. Page: 0x%X\n" % (heap[0] + heap_given),
+                  COMMAND_TIMEOUT)
+    used = heap_given + 1000
     ranges, kernel, heap, given = read_memmap(monitor, dump_path, 8)
     assert given == format_size(used), given
     rows, numbers = read_mem(monitor, dump_path)
@@ -1209,7 +1213,8 @@ TASKLIST_LINE = re.compile(r"^ {0,4}(\d+) {1,5}(\d+)  (\S+) +(Running|Waiting) +
 
 def check_tasklist(monitor, dump_path, expected):
     """Runs TASKLIST and checks its processes: a (PID, PPID, file) for each,
-    in their order; the last one runs, the others wait."""
+    in their order; the last one runs, the others wait. A (PID, PPID, file,
+    state) gives the state itself."""
     type_text(monitor, "cls\n")
     type_text(monitor, "tasklist\n")
     count = len(expected)
@@ -1219,10 +1224,11 @@ def check_tasklist(monitor, dump_path, expected):
     start = rows.index(">tasklist")
     assert rows[start + 1] == "  PID  PPID  Image name    State      Memory  Run time", screen
     assert rows[start + 2] == "  ---  ----  ------------  -------  --------  --------", screen
-    for index, (pid, ppid, image) in enumerate(expected):
+    for index, process in enumerate(expected):
+        pid, ppid, image = process[:3]
         match = TASKLIST_LINE.match(rows[start + 3 + index])
         assert match, screen
-        state = "Running" if index == count - 1 else "Waiting"
+        state = process[3] if len(process) > 3 else "Running" if index == count - 1 else "Waiting"
         assert match.group(1, 2, 3, 4) == (str(pid), str(ppid), image, state), screen
         assert 0 < int(match.group(5)) <= 64, screen
     assert rows[start + 3 + count] == summary, screen
@@ -1725,7 +1731,37 @@ USER_MODE_PROGRAMS = [
     ("PARENT.ELF", b"\xb8\x0c\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code 1."]),
     # An unknown system call
     ("UNKNOWN.ELF", b"\xb8\x63\x00\x00\x00\xcd\x80" + USER_EXIT, ["The application ended with exit code -1."]),
+    # MOV DWORD [10000h], 0: a write after the end of its memory, where it
+    # has no page (QEMU's emulator does not check the segment limit, which
+    # would stop it first on a PC); error code 6: a write in ring 3 to a
+    # page that is not there
+    ("PAGEFLT.ELF", b"\xc7\x05\x00\x00\x01\x00\x00\x00\x00\x00" + USER_EXIT,
+     ["PAGEFLT.ELF was stopped: Page Fault at 0x0, error code 0x6"]),
 ]
+
+
+def start_in_background(monitor, dump_path, command, image):
+    """Runs RUN /B and returns the PID of the process that it started."""
+    type_text(monitor, "cls\n")
+    type_text(monitor, command + "\n")
+    pattern = re.compile(r"Started process (\d+) \(%s\) in the background\." % re.escape(image))
+    screen = wait_for_screen(monitor, dump_path,
+                             lambda lines: len(lines) > 2 and lines[0] == ">" + command and pattern.fullmatch(lines[1])
+                             and lines[2].startswith(">"), "the output of " + command, COMMAND_TIMEOUT)
+    return int(pattern.fullmatch(screen.split("\n")[1]).group(1))
+
+
+def user_mode_directories(monitor, samples=40):
+    """Returns the page directories (CR3) that QEMU shows in ring 3 in some
+    samples of the registers."""
+    directories = set()
+    for _ in range(samples):
+        registers = monitor.command("info registers").decode("ascii", "replace")
+        match = re.search(r"CPL=3", registers) and re.search(r"CR3=([0-9a-f]{8})", registers)
+        if match:
+            directories.add(int(match.group(1), 16))
+        time.sleep(0.05)
+    return directories
 
 
 def run_user_mode_boot(iso_path, temp_dir):
@@ -1764,7 +1800,8 @@ def run_user_mode_boot(iso_path, temp_dir):
         run_and_expect(monitor, dump_path, "cd \\apps", [])
         run_and_expect(monitor, dump_path, "run e93hello", ["Hello, World!"])
         run_and_expect(monitor, dump_path, "cd \\", [])
-        for command, message in (("run", "Usage: RUN <file>"),
+        for command, message in (("run", "Usage: RUN [/B] <file>"),
+                                 ("run /b", "Usage: RUN [/B] <file>"),
                                  ("run \\apps\\missing.elf", "File not found: \\apps\\missing.elf"),
                                  ("run \\apps", "This is a directory: \\apps"),
                                  ("run \\docs\\license.txt", "Not an E93 application: \\docs\\license.txt"),
@@ -1780,17 +1817,51 @@ def run_user_mode_boot(iso_path, temp_dir):
         run_and_expect(monitor, dump_path, "pwd", ["D:\\"])
         print("  %d test applications" % len(USER_MODE_PROGRAMS))
 
+        # RUN /B: applications in the background run with the shell, which
+        # goes on at once; each process has an address space of its own,
+        # and the timer switches between them. TASKLIST shows them, and
+        # TASKKILL ends them.
+        print("Checking RUN /B, multitasking and paging...")
+        first = start_in_background(monitor, dump_path, "run /b a:\\loop", "LOOP.ELF")
+        second = start_in_background(monitor, dump_path, "RUN /B A:\\LOOP.ELF", "LOOP.ELF")
+        assert second == first + 1, (first, second)
+        assert len(user_mode_directories(monitor)) == 2
+        run_and_expect(monitor, dump_path, "run \\apps\\e93hello", ["Hello, World!"])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf", "Running"), (first, 1, "LOOP.ELF", "Running"),
+                                            (second, 1, "LOOP.ELF", "Running")])
+        run_and_expect(monitor, dump_path, "taskkill %d" % first, ["Ending process %d (LOOP.ELF)." % first])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf", "Running"), (second, 1, "LOOP.ELF", "Running")])
+        # A shell that is ended ends the processes that it started in the
+        # background too
+        type_text(monitor, "cls\n")
+        type_text(monitor, "shell\n")
+        wait_for_text(monitor, dump_path,
+                      ">shell\n\nThis is shell 2. Type END or EXIT to go back to shell 1.\n>", COMMAND_TIMEOUT)
+        third = start_in_background(monitor, dump_path, "run /b a:\\loop", "LOOP.ELF")
+        shell = third - 1
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf", "Waiting"), (second, 1, "LOOP.ELF", "Running"),
+                                            (shell, 1, "E93SHELL.elf", "Running"),
+                                            (third, shell, "LOOP.ELF", "Running")])
+        run_and_expect(monitor, dump_path, "kill %d" % shell,
+                       ["Ending process %d (LOOP.ELF)." % third, "Ending process %d (E93SHELL.elf)." % shell])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf", "Running"), (second, 1, "LOOP.ELF", "Running")])
+        run_and_expect(monitor, dump_path, "kill %d" % second, ["Ending process %d (LOOP.ELF)." % second])
+        check_tasklist(monitor, dump_path, [(1, 0, "E93SHELL.elf")])
+
         # An application that runs: in ring 3, with IOPL 0, and with code,
         # data and stack segments that cover only its memory: its 2 bytes
         # and the 16 KB stack after them, at a 16-byte boundary. (QEMU's
         # emulator does not check the segment limits of memory accesses, so
-        # an access beyond them cannot be tried here.)
+        # an access beyond them is stopped by paging here: PAGEFLT.ELF.)
         type_text(monitor, "cls\n")
         type_text(monitor, "run a:\\loop\n")
         time.sleep(1)
         registers = monitor.command("info registers").decode("ascii", "replace")
         match = re.search(r"EFL=([0-9a-f]{8}) .*CPL=3", registers)
         assert match and int(match.group(1), 16) & 0x3200 == 0x0200, registers
+        # Paging is on (CR0.PG)
+        match = re.search(r"CR0=([0-9a-f]{8})", registers)
+        assert match and int(match.group(1), 16) & 0x80000001 == 0x80000001, registers
         bases = set()
         for name, selector, kind in (("CS", 0x3B, "fa"), ("DS", 0x43, "f3"), ("SS", 0x43, "f3"), ("ES", 0x43, "f3")):
             match = re.search(r"^%s =([0-9a-f]{4}) ([0-9a-f]{8}) ([0-9a-f]{8}) ([0-9a-f]{8}) DPL=3" % name, registers,
@@ -1798,7 +1869,8 @@ def run_user_mode_boot(iso_path, temp_dir):
             assert match and int(match.group(1), 16) == selector, registers
             assert int(match.group(3), 16) == 0x10 + 16384 - 1 and match.group(4)[4:6] == kind, registers
             bases.add(int(match.group(2), 16))
-        assert len(bases) == 1 and bases.pop() >= 0x100000, registers
+        # USER_BASE of src/cpu/paging.h, where its pages are
+        assert bases == {0x40000000}, registers
     finally:
         stop_qemu(qemu, monitor)
 
@@ -2775,8 +2847,9 @@ def run(iso_path, img_path=None):
             print("Checking the DIR command...")
             type_text(monitor, "cls\n")
             type_text(monitor, "dir /boot\n")
-            screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "5 entries", COMMAND_TIMEOUT)
             assert "<DIR>       grub" in screen, screen
+            assert "ramdisk.img" in screen, screen
             assert "test.txt" in screen, screen
             assert "unicode.txt" in screen, screen
             type_text(monitor, "cls\n")
@@ -2821,7 +2894,7 @@ def run(iso_path, img_path=None):
             # DIR and TYPE use the current directory for relative paths
             type_text(monitor, "cls\n")
             type_text(monitor, "dir\n")
-            screen = wait_for_text(monitor, dump_path, "4 entries", COMMAND_TIMEOUT)
+            screen = wait_for_text(monitor, dump_path, "5 entries", COMMAND_TIMEOUT)
             assert "<DIR>       grub" in screen, screen
             type_text(monitor, "type test.txt\n")
             wait_for_text(monitor, dump_path, "Hello from the E93 CD-ROM!", COMMAND_TIMEOUT)

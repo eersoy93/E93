@@ -9,12 +9,14 @@
 #include <stddef.h>
 
 #include "gdt.h"
+#include "../kernel/process.h"
 #include "../libc/io.h"
 #include "../libc/string.h"
 
 // The 32-bit task state segment. E93 does not switch tasks with it: the
 // CPU only takes the kernel stack (SS0:ESP0) from it when an interrupt or
-// an exception comes in ring 3.
+// an exception comes in ring 3; each process has its own kernel stack,
+// which usermode_prepare() puts here.
 struct task_state_segment
 {
     uint32_t previous_task;
@@ -34,15 +36,12 @@ _Static_assert(sizeof(struct task_state_segment) == 104, "The TSS is 104 bytes")
 
 static struct task_state_segment tss;
 
-static struct user_program * current_program = NULL;
+// In usermode_switch.asm: where usermode_task_switch() goes to start a
+// program, with the IRET frame above it
+extern void usermode_start(void);
 
-// In usermode_switch.asm: usermode_enter() saves the kernel's registers and
-// stack in *kernel_esp, sets the kernel stack of ring 3 (*tss_esp0) below
-// them and starts the program; it returns the exit code that
-// usermode_leave() gives it, on that saved stack.
-extern uint32_t usermode_enter(uint32_t eip, uint32_t esp, uint32_t code_selector, uint32_t data_selector,
-                               uint32_t * kernel_esp, uint32_t * tss_esp0);
-extern void usermode_leave(uint32_t kernel_esp, uint32_t code) __attribute__((noreturn));
+// EFLAGS in ring 3: interrupts on (IF), IOPL 0, and bit 1, which is always set
+#define USER_EFLAGS 0x00000202
 
 void usermode_init(void)
 {
@@ -56,50 +55,44 @@ void usermode_init(void)
     asm volatile("ltr %0" : : "r" (TSS_SELECTOR));
 }
 
-uint32_t usermode_run(struct user_program * program)
+void usermode_prepare(struct user_program * program, uint32_t kernel_stack_top)
 {
+    // The programs of a kind share their selectors, so the segments are
+    // set again for each one; the segment registers load them on the way
+    // back to ring 3
     gdt_set_user_segments(program->code_selector, program->data_selector, program->base, program->size);
+    tss.esp0 = kernel_stack_top;
+}
 
-    // The program that called this one (the shell for an application) gets
-    // its kernel stack back afterwards
-    uint32_t caller_esp0 = tss.esp0;
-    program->caller = current_program;
-    program->stopped = 0;
-    current_program = program;
+uint32_t usermode_initial_stack(struct user_program * program, uint32_t kernel_stack_top)
+{
+    uint32_t * stack = (uint32_t *) (uintptr_t) kernel_stack_top;
 
-    uint32_t code = usermode_enter(program->entry, program->stack, program->code_selector, program->data_selector,
-                                   &program->kernel_esp, &tss.esp0);
+    // The frame of IRET to another ring: SS, ESP, EFLAGS, CS, EIP
+    *--stack = program->data_selector;
+    *--stack = program->stack;
+    *--stack = USER_EFLAGS;
+    *--stack = program->code_selector;
+    *--stack = program->entry;
 
-    current_program = program->caller;
-    tss.esp0 = caller_esp0;
+    // The return address of usermode_task_switch(), and the EBP, EBX, ESI
+    // and EDI that it takes from the stack, in that order from the top
+    *--stack = (uint32_t) (uintptr_t) &usermode_start;
 
-    // A shell that another shell started has the same selectors as that
-    // one, so they get its memory back; the segment registers load them
-    // again on the way back to ring 3
-    if (current_program != NULL)
+    for (uint32_t i = 0; i < 4; i++)
     {
-        gdt_set_user_segments(current_program->code_selector, current_program->data_selector,
-                              current_program->base, current_program->size);
+        *--stack = 0;
     }
 
-    return code;
-}
-
-struct user_program * usermode_current(void)
-{
-    return current_program;
-}
-
-void usermode_exit(uint32_t code)
-{
-    usermode_leave(current_program->kernel_esp, code);
+    return (uint32_t) (uintptr_t) stack;
 }
 
 void usermode_exception(registers_struct_type * registers, const char * exception_name)
 {
+    struct process * process = process_current();
     char number[12] = "";
 
-    print((char *) current_program->name, ERROR_COLOR);
+    print((char *) process->program.name, ERROR_COLOR);
     print(" was stopped: ", ERROR_COLOR);
     print((char *) exception_name, ERROR_COLOR);
     print(" at ", ERROR_COLOR);
@@ -115,8 +108,7 @@ void usermode_exception(registers_struct_type * registers, const char * exceptio
     }
 
     println("", ERROR_COLOR);
-    current_program->stopped = 1;
-    usermode_exit(0);
+    process_exit(0, 1);
 }
 
 uint8_t usermode_check(struct user_program * program, uint32_t offset, uint32_t size)

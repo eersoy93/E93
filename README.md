@@ -51,6 +51,8 @@ Both images boot with GRUB 2 and use the same menu (`src/grub.cfg`).
 
 The applications are in `/apps` on both images: `RUN \APPS\E93HELLO` prints Hello, World!, and `RUN \APPS\E93DEMO` shows the graphics library in the current video mode (or in the default graphics mode from a text mode).
 
+The shells and the applications run in user mode as processes, at the same time (preemptive multitasking: the timer switches between them), each in an address space of its own (paging). `RUN /B <file>` runs an application in the background: the shell goes on at once, and the application gets no keys and cannot draw graphics. `TASKLIST` lists the processes, and `TASKKILL` or `KILL` ends one with the ones that it started.
+
 `A:` and `B:` are the floppy drives, hard disk volumes start at `C:`, and the CD-ROM gets the next letter (at least `D:`). The CD-ROM is the current drive at startup.
 
 ## Contributing

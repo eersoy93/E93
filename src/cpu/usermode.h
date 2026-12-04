@@ -11,48 +11,44 @@
 
 #include "registers.h"
 
-// Programs in user mode (ring 3): the shells, and the application that
-// one of them runs. Each has its own memory, and code and data segments that cover
-// only that memory (cpu/gdt.h), so the addresses of a program are offsets
-// in its memory. Without paging, the segments are what keeps a program
-// out of the kernel's memory. The I/O ports are closed to ring 3 (IOPL 0
-// and no I/O permission bitmap in the TSS), and the program calls the
-// kernel with INT 80h (kernel/syscall.c).
-//
-// usermode_run() starts a program and returns when it has ended: when it
-// makes the exit call, or when an exception stops it. The kernel stack is
-// the one that usermode_run() was called on: the shell runs from the
-// kernel's own stack, and the application from the system call of the
-// shell that started it, below that call.
+// Programs in user mode (ring 3): the shells and the applications. Each
+// runs as a process (kernel/process.h) in an address space of its own
+// (cpu/paging.h), whose pages are at USER_BASE, and has code and data
+// segments (cpu/gdt.h) from USER_BASE that cover only its memory, so the
+// addresses of a program are offsets in its memory. The kernel's pages
+// are for ring 0 only. The I/O ports are closed to ring 3 (IOPL 0 and no
+// I/O permission bitmap in the TSS), and the program calls the kernel with
+// INT 80h (kernel/syscall.c).
 
 struct user_program
 {
     const char * name;          // For the messages: "The shell", "E93HELLO.elf"
-    uint32_t base;              // The address of its memory
+    uint32_t base;              // Where its memory starts: USER_BASE
     uint32_t size;              // The bytes of memory, which its segments cover
     uint16_t code_selector;     // USER_..._SELECTOR of cpu/gdt.h
     uint16_t data_selector;
     uint32_t entry;             // Where it starts, and its stack (offsets)
     uint32_t stack;
-    uint8_t stopped;            // Set by usermode_run(): 1 if an exception stopped it
-    // For usermode_run()
-    uint32_t kernel_esp;
-    struct user_program * caller;
 };
 
 // Sets up the TSS; after the GDT and before the first program
 void usermode_init(void);
 
-// Runs the program, whose memory has been loaded, until it ends, and
-// returns its exit code; program->stopped tells whether an exception
-// stopped it instead (the exit code is 0 then)
-uint32_t usermode_run(struct user_program * program);
+// Before the program goes on (or starts) in ring 3: sets its segments
+// and the kernel stack that its interrupts and system calls use
+void usermode_prepare(struct user_program * program, uint32_t kernel_stack_top);
 
-// The program that is running, or NULL in the kernel's own code
-struct user_program * usermode_current(void);
+// Fills in the frame of IRET to ring 3 at the top of a kernel stack, and
+// what usermode_task_switch() takes from below it: switching to the
+// returned stack pointer starts the program. Its segments must be set
+// (usermode_prepare()) first.
+uint32_t usermode_initial_stack(struct user_program * program, uint32_t kernel_stack_top);
 
-// Ends the running program: from its exit call, with its exit code
-void usermode_exit(uint32_t code) __attribute__((noreturn));
+// In usermode_switch.asm: saves the registers that the C calling
+// convention keeps on this stack and the stack pointer in *old_esp, loads
+// CR3 with the directory if it is another one, and goes on with the
+// stack at new_esp. Called with the interrupts off.
+void usermode_task_switch(uint32_t * old_esp, uint32_t new_esp, uint32_t directory);
 
 // An exception in user mode: prints which one and where, and stops the
 // running program

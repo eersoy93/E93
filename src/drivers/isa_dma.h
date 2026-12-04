@@ -16,7 +16,7 @@
 // controller (channel 2), and the 16-bit channels 5-7 of the second one,
 // such as the 16-bit channel of a Sound Blaster 16. Channel 4 links the
 // two controllers and cannot be used. The buffer is a physical address
-// (E93 has no paging); see isa_dma_buffer_ok() and isa_dma16_buffer_ok()
+// (the kernel's addresses are the physical ones, cpu/paging.h); see isa_dma_buffer_ok() and isa_dma16_buffer_ok()
 // in isa_decode.h for what it must be.
 
 // Sets up the channel for one transfer of size bytes (1 to 65536 on

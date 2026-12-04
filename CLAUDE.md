@@ -13,13 +13,25 @@ image (`E93.img`).
   the applications (`apps/`, a directory each) and their library (`user/`).
 - The kernel starts at `src/kernel/kernel_entry.asm` and `kernel_main.c`,
   sets up the devices and then runs the shell in user mode (ring 3,
-  `src/cpu/usermode.c`). The shell and an application each have code,
-  data and stack segments of their own memory (selectors in
-  `src/cpu/gdt.h`; without paging, the segment limits keep them out of
-  the kernel), IOPL 0 and no I/O bitmap in the TSS. They call the kernel
+  `src/cpu/usermode.c`). The shells and the applications each have code,
+  data and stack segments from `USER_BASE` (0x40000000) that cover only
+  their memory (selectors in `src/cpu/gdt.h`, one pair for the shells and
+  one for the applications, whose limits are set for each program when it
+  goes on), IOPL 0 and no I/O bitmap in the TSS. They call the kernel
   with `INT 80h` (`src/user/syscalls.h`, `src/kernel/syscall.c`), which
   checks every address against the program's memory. An exception in
-  ring 3 stops the program (the shell is started again).
+  ring 3 stops the program (the first shell is started again).
+- Paging (`src/cpu/paging.c`, 4 KB pages only, no INVLPG, as on the 386):
+  the kernel's memory is mapped at its physical addresses for ring 0 (the
+  RAM up to the heap's end when paging starts, in `app_loader_start_shell()`,
+  and any other 4 MB when the kernel first touches it: the page fault
+  handler of `isr.c` calls `paging_kernel_fault()`, so frame buffers and
+  ACPI tables need no mapping of their own), and the heap ends below
+  `USER_BASE`. Each process has a page directory with the kernel's tables
+  and one page table of its own for `USER_BASE`, with as many pages as its
+  program needs; the frames come from the heap and are given back to a
+  free list when the process ends. `realmode_call.asm` turns paging off
+  for the BIOS calls and on again.
 - User-mode programs are ELF files linked at address 0 (`src/user/user.ld`,
   `start.asm`, `e93.h`), loaded by `src/kernel/app_loader.c` with the pure
   `app_elf.c`. The shell is not in `E93.elf`: its ELF file, `E93SHELL.elf`,
@@ -30,21 +42,20 @@ image (`E93.img`).
   module by its name at startup and keeps the heap from giving its memory
   (`memory_reserve_until()`: the heap starts after it, and MEM and MEMMAP
   show it as the boot modules); without it E93 stops. Every shell is loaded
-  from the module (its processes are named `E93SHELL.elf`); the first
-  one's memory is 64 KB in the BSS. `RUN` loads one application at a time
-  into 256 KB that the heap gives at the first `RUN`; `RUN` adds
-  `.ELF` to a name without an extension. `SHELL` starts another shell from
-  the running one (at most `SHELL_LEVELS_MAX`, 4, run; the ones after the
-  first get 64 KB each from the heap at their first start), which `END` or
-  `EXIT` ends; the shell that started it goes on. The Hello, World! application is
+  from the module (its processes are named `E93SHELL.elf`), into at most
+  64 KB of pages; an application into at most 256 KB. `RUN` adds `.ELF` to
+  a name without an extension, and `RUN /B` runs the application in the
+  background. `SHELL` starts another shell from the running one (at most
+  `SHELL_LEVELS_MAX`, 4, run), which `END` or `EXIT` ends; the shell that
+  started it goes on. The Hello, World! application is
   `src/apps/E93HELLO` (`E93HELLO.elf`). The C files of `src/user` are
   linked as an archive (`build/user/libe93.a`), so that a program gets
   only the parts that it uses.
 - Applications draw with the graphics library `src/user/gfx.h` (points,
   lines, rectangles, circles, ellipses, arcs and text in the 16 console
   colors), on the system calls `E93_SYS_GFX_INFO`, `_SET_MODE`,
-  `_FILL_RECT` and `_TEXT` (`src/user/syscalls.h`; the shells may not make
-  them). The kernel side is `src/drivers/graphics.c`, which clips
+  `_FILL_RECT` and `_TEXT` (`src/user/syscalls.h`; the shells and the
+  applications in the background may not make them). The kernel side is `src/drivers/graphics.c`, which clips
   (`video_clip_rect()`) and calls `display_fill_rect()`: each device fills
   rectangles itself (`framebuffer_fill_rect()`, `vga_fill_rect()` with
   write mode 2 in planar modes, `ibm8514_fill_rect()`, `pgc_fill_rect()`
@@ -56,14 +67,30 @@ image (`E93.img`).
   `src/apps/E93DEMO` (`E93DEMO.elf`) shows the library in the current
   mode, or in the default graphics mode from a text mode.
 - Each program that runs in user mode is a process (`src/kernel/process.c`,
-  started and ended by `app_loader.c`): it has a PID of its own (from 1,
-  not used again) and its parent's PID (0 for the first shell). The
-  processes form a chain, as a process waits for the one that it started;
-  the last one runs. `TASKLIST` lists them and `TASKKILL` or `KILL` ends one
-  and the ones that it started (`src/libc/process_libc.c`): they are marked,
-  and each one ends when its system call returns (`kernel/syscall.c`). The
-  first shell is not ended. `E93_SYS_PROCESS_ID` and `E93_SYS_PARENT_ID`
-  give a program its PID and its parent's.
+  started by `app_loader.c`; at most `PROCESS_MAX`, 16): it has a PID of
+  its own (from 1, not used again), its parent's PID (0 for the first
+  shell), an address space and a 16 KB kernel stack (kept for the next
+  process of its table entry). The processes run at the same time: the
+  timer interrupt (50 Hz) in ring 3 calls `process_preempt()`, which
+  switches to the next one in turn (`usermode_task_switch()` of
+  `usermode_switch.asm` switches the kernel stacks and CR3; the FPU's
+  state is kept with FNSAVE and FRSTOR). The kernel's code is not
+  interrupted for another process: it goes on to the next one only in
+  `process_wait()`, in loops that wait for a key (`read_char()` and
+  `E93_SYS_READ_CHAR`) or for a process; when every task waits, the CPU
+  halts until the next interrupt. The kernel's own code after startup is
+  a task too, which waits for the first shell and starts it again.
+  `SHELL` and `RUN` start a process in the foreground: the shell waits for
+  it (Waiting in TASKLIST), and the last process of that chain gets the
+  keys. `RUN /B` starts one in the background: nobody waits for it, it
+  gets no keys (`E93_SYS_READ_CHAR` waits until it is ended) and no
+  graphics, and the kernel removes it when it ends. `TASKLIST` lists them
+  and `TASKKILL` or `KILL` ends one and the ones that it started, and
+  theirs (`src/libc/process_libc.c`): they are marked, and each one ends
+  when it goes on from a wait, from its system call (`kernel/syscall.c`)
+  or from the timer interrupt; a waiting shell ends after the process that
+  it waits for. The first shell is not ended. `E93_SYS_PROCESS_ID` and
+  `E93_SYS_PARENT_ID` give a program its PID and its parent's.
 - GRUB 2 for BIOS PCs is taken from the host (`/usr/lib/grub/i386-pc`,
   `grub-pc-bin`) by `src/Makefile`; it is not in the repository. Both
   images use the menu `src/grub.cfg` (`/boot/grub/grub.cfg`), whose paths
@@ -219,8 +246,10 @@ image (`E93.img`).
   problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
   E93.iso E93.img`), which also boots with ISA
   devices, hard disks, floppy disks, a UDF disc, test applications in user
-  mode, nested shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL
-  and KILL), REBOOT and SHUTDOWN (which must end QEMU) and a
+  mode (also a page fault after the end of a program's memory), nested
+  shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL and KILL),
+  applications in the background (RUN /B, whose address spaces the boot
+  test sees in CR3 while they take turns), REBOOT and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
   checked), and boots `E93.img` as a hard disk, also with its RAM disk
   entry (`Z:` is empty, is written and runs an application copied to it).

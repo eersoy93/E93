@@ -120,8 +120,8 @@ static struct command commands[] = {
         .description = "Ends a process (same as TASKKILL).",
         .usage = "KILL <PID>",
         .arguments_help = "PID: The number of the process, as TASKLIST shows it. The processes that it\n"
-                          "started end too, and the shell before them goes on. The first shell (PID 1\n"
-                          "after startup) cannot be ended."
+                          "started end too, in the foreground and in the background, and the shell\n"
+                          "before them goes on. The first shell (PID 1 after startup) cannot be ended."
     },
     {
         .name = "MD",
@@ -198,8 +198,10 @@ static struct command commands[] = {
     {
         .name = "RUN",
         .description = "Runs an application in user mode.",
-        .usage = "RUN <file>",
-        .arguments_help = "file: The application, such as \\APPS\\E93HELLO.elf. Without an extension,\n"
+        .usage = "RUN [/B] <file>",
+        .arguments_help = "/B: Runs it in the background: the shell goes on at once, and the application\n"
+                          "gets no keys. TASKLIST shows it, and TASKKILL ends it.\n"
+                          "file: The application, such as \\APPS\\E93HELLO.elf. Without an extension,\n"
                           "RUN also tries the name with .ELF. E93's applications are in \\APPS.",
         .function = &run_command
     },
@@ -227,16 +229,17 @@ static struct command commands[] = {
         .description = "Ends a process and the processes that it started.",
         .usage = "TASKKILL <PID>",
         .arguments_help = "PID: The number of the process, as TASKLIST shows it. The processes that it\n"
-                          "started end too, and the shell before them goes on. The first shell (PID 1\n"
-                          "after startup) cannot be ended."
+                          "started end too, in the foreground and in the background, and the shell\n"
+                          "before them goes on. The first shell (PID 1 after startup) cannot be ended."
     },
     {
         .name = "TASKLIST",
         .description = "Lists the processes.",
         .usage = "TASKLIST",
         .arguments_help = "PID is the number of a process, PPID that of the process that started it\n"
-                          "(0: the kernel). The shell that runs TASKLIST is Running; the processes\n"
-                          "before it are Waiting for the one that each of them started."
+                          "(0: the kernel). The processes run at the same time and are Running, but\n"
+                          "a shell is Waiting while the application or the shell that it started\n"
+                          "runs in the foreground (RUN without /B, or SHELL)."
     },
     {
         .name = "TYPE",
@@ -432,13 +435,14 @@ static void shell_command(char * arguments)
 }
 
 // RUN: the kernel loads the application and runs it in user mode, and this
-// call returns when it has ended. The kernel prints why an application
-// could not be run, or which exception stopped it.
+// call returns when it has ended, or at once with /B, when it runs in the
+// background. The kernel prints why an application could not be run, or
+// which exception stopped it.
 static void run_command(char * arguments)
 {
     if (*arguments == '\0')
     {
-        println("Usage: RUN <file>", ERROR_COLOR);
+        println("Usage: RUN [/B] <file>", ERROR_COLOR);
         return;
     }
 

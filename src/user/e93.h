@@ -17,11 +17,12 @@
 // and its return value is its exit code.
 //
 // The programs are ELF files linked at address 0 (user/user.ld), which the
-// kernel loads into memory of their own: their code, data and stack
-// segments start there and end after their stack, so a program cannot
-// reach the kernel's memory or other programs'. They run in ring 3, where
-// the I/O ports and the privileged instructions cannot be used either; an
-// exception stops the program.
+// kernel loads into pages of their own, in an address space of their own:
+// their code, data and stack segments start there and end after their
+// stack, so a program cannot reach the kernel's memory or other programs'.
+// They run in ring 3, where the I/O ports and the privileged instructions
+// cannot be used either; an exception stops the program. The programs run
+// at the same time, each as a process.
 
 int main(void);
 
@@ -33,7 +34,8 @@ void e93_exit(int code) __attribute__((noreturn));
 void e93_write(const char * text, uint32_t length, uint8_t color);
 void e93_print(const char * text, uint8_t color);
 
-// Waits for a key and returns its character
+// Waits for a key and returns its character; in the background, until
+// TASKKILL ends the program
 char e93_read_char(void);
 
 // The cursor: moved by a number of cells (back if negative), shown from
@@ -49,7 +51,8 @@ void e93_screen_size(int * cols, int * rows);
 
 // For the shell: runs a command in the kernel (1, or 0 if the kernel does
 // not have it), and runs an application (E93_RUN_OK with its exit code in
-// *exit_code, or another E93_RUN_ result after the kernel printed why)
+// *exit_code, or another E93_RUN_ result after the kernel printed why;
+// "/B" before the path runs it in the background)
 int e93_command(const char * name, const char * arguments);
 int e93_run(const char * path, int * exit_code);
 

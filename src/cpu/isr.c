@@ -8,6 +8,7 @@
 
 #include "halt.h"
 #include "idt.h"
+#include "paging.h"
 #include "ports.h"
 #include "timer.h"
 #include "usermode.h"
@@ -15,6 +16,7 @@
 #include "../drivers/ide.h"
 #include "../drivers/keyboard.h"
 #include "../drivers/screen.h"
+#include "../kernel/process.h"
 #include "../kernel/syscall.h"
 #include "../user/syscalls.h"
 
@@ -139,6 +141,13 @@ void isr_handler(registers_struct_type * registers)
         return;
     }
 
+    // A page fault of the kernel outside the programs' memory: the kernel
+    // reached memory that it has not mapped yet, such as a frame buffer
+    if (interrupt_no == 14 && (registers->cs & 3) == 0 && paging_kernel_fault(paging_fault_address()))
+    {
+        return;
+    }
+
     // An exception in user mode stops the program, and E93 goes on
     if ((registers->cs & 3) == 3)
     {
@@ -201,6 +210,13 @@ void irq_handler(registers_struct_type * registers)
     {
         isr_t handler = interrupt_handlers[registers->interrupt_no];
         handler(registers);
+    }
+
+    // The timer gives the CPU to the next process, when it has interrupted
+    // a program; the kernel's code goes on until it waits
+    if (registers->interrupt_no == IRQ0 && (registers->cs & 3) == 3)
+    {
+        process_preempt();
     }
 }
 

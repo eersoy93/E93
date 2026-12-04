@@ -255,7 +255,7 @@ static void test_read_directory(void)
     CHECK(found);
     CHECK(list_directory("/APPS", "E93SHELL.ELF", 0, &found) == 3);
     CHECK(found);
-    CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 4);  // E93.ELF, GRUB, TEST.TXT, UNICODE.TXT
+    CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 5);  // E93.ELF, GRUB, RAMDISK.IMG, TEST.TXT, UNICODE.TXT
     CHECK(found);
     CHECK(list_directory("/DOCS", "GPLV3.TXT", 0, &found) == 4);  // BSD3.TXT, CC0.TXT, GPLV3.TXT, LICENSE.TXT
     CHECK(found);
