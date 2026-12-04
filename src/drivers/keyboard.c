@@ -9,6 +9,7 @@
 #include "../cpu/drvutils.h"
 #include "../cpu/isr.h"
 #include "../cpu/ports.h"
+#include "mouse.h"
 #include "screen.h"
 
 // US QWERTY layout, scancode set 1. 0 means "no character".
@@ -68,10 +69,12 @@ static const char keypad_keys[KEYPAD_LAST - KEYPAD_FIRST + 1] =
 #define LED_COMMAND        0xED
 
 // The keyboard controller: data at 0x60, status at 0x64 (bit 1: the
-// controller has not taken the last byte yet)
+// controller has not taken the last byte yet; bit 5: the byte at 0x60 is
+// the PS/2 mouse's)
 #define KEYBOARD_DATA      0x60
 #define KEYBOARD_STATUS    0x64
 #define STATUS_INPUT_FULL  0x02
+#define STATUS_AUX_DATA    0x20
 
 // Ring buffer filled by the IRQ handler and emptied by keyboard_get_char()
 static volatile char keyboard_buffer[KEYBOARD_BUFFER_SIZE];
@@ -163,6 +166,11 @@ void keyboard_put_char(char character)
     }
 
     keyboard_buffer_put(character);
+}
+
+uint8_t keyboard_has_char(void)
+{
+    return keyboard_buffer_tail != keyboard_buffer_head;
 }
 
 char keyboard_get_char(void)
@@ -302,9 +310,17 @@ void keyup_handler(uint8_t scancode)
 
 static void keyboard_callback(registers_struct_type * registers)
 {
-    uint8_t scancode = port_byte_in(0x60);
-
     UNUSED(registers);
+
+    // A byte of the mouse that came before IRQ 12 took it (on a
+    // controller without a mouse port, bit 5 is a time-out instead)
+    if (mouse_present() && (port_byte_in(KEYBOARD_STATUS) & STATUS_AUX_DATA))
+    {
+        mouse_take_byte(port_byte_in(KEYBOARD_DATA));
+        return;
+    }
+
+    uint8_t scancode = port_byte_in(KEYBOARD_DATA);
 
     if (led_answer(scancode))
     {

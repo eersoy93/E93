@@ -93,6 +93,9 @@ void keyboard_put_char(char character);
 // Returns the next buffered character, or 0 if the buffer is empty
 char keyboard_get_char(void);
 
+// Returns 1 if a character is buffered, without taking it
+uint8_t keyboard_has_char(void);
+
 // Whether a Ctrl key (left or right) is held down
 uint8_t keyboard_ctrl_pressed(void);
 

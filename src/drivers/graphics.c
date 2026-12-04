@@ -8,6 +8,7 @@
 
 #include "display.h"
 #include "font.h"
+#include "mouse.h"
 #include "screen.h"
 #include "../libc/utf8.h"
 
@@ -27,10 +28,20 @@ static const struct video_mode * graphics_mode(void)
     return (mode != NULL && mode->model != VIDEO_MODEL_TEXT) ? mode : NULL;
 }
 
+// The mouse's pointer moves on the screen of the current mode, and starts
+// at its center
+static void fit_mouse(void)
+{
+    const struct video_mode * mode = graphics_mode();
+
+    mouse_set_limits((mode != NULL) ? mode->width : 0, (mode != NULL) ? mode->height : 0);
+}
+
 void graphics_program_start(void)
 {
     program_mode = display_current_mode();
     used = FALSE;
+    fit_mouse();
 }
 
 void graphics_program_end(void)
@@ -41,6 +52,7 @@ void graphics_program_end(void)
     }
 
     used = FALSE;
+    fit_mouse();
 }
 
 void graphics_info(struct e93_gfx_info * info)
@@ -56,6 +68,11 @@ void graphics_info(struct e93_gfx_info * info)
     info->char_height = (mode != NULL) ? mode->char_height : 0;
 }
 
+boolean graphics_active(void)
+{
+    return graphics_mode() != NULL;
+}
+
 int32_t graphics_set_mode(uint32_t number)
 {
     int32_t wanted = (number == E93_GFX_DEFAULT_MODE) ? display_default_graphics_mode() : (int32_t) number;
@@ -66,7 +83,11 @@ int32_t graphics_set_mode(uint32_t number)
     }
 
     used = TRUE;
-    return screen_set_mode((uint16_t) wanted) ? wanted : -1;
+
+    int32_t result = screen_set_mode((uint16_t) wanted) ? wanted : -1;
+
+    fit_mouse();
+    return result;
 }
 
 boolean graphics_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint8_t color)

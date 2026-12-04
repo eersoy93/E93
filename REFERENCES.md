@@ -11,7 +11,8 @@ The sources that E93 was written with.
 - [ATA/ATAPI-6 Standard, T13/1410D (INCITS 361-2002)](https://www.t13.org/)
 - [BIOS Enhanced Disk Drive Specification, Version 3.0, T13/1572D](https://www.t13.org/)
 - [Brent's Cycle Detection Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Cycle_detection#Brent's_algorithm)
-- [Bresenham's Line Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Bresenham%27s_line_algorithm): the idea of the error term of `e93_gfx_line()` (`src/user/gfx.c`)
+- [Bresenham's Line Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Bresenham%27s_line_algorithm): the idea of the error term of `e93_gfx_line()` (`src/user/gfx.c`) and of `canvas_line()` of E93PAINT (`src/apps/E93PAINT/canvas.c`)
+- [BMP File Format (Wikipedia)](https://en.wikipedia.org/wiki/BMP_file_format): the file header, BITMAPINFOHEADER, the palette of 4-bit pictures and the rows from the bottom up, padded to 4 bytes (the files that E93PAINT saves)
 - [cfenollosa's OS Tutorial](https://github.com/cfenollosa/os-tutorial)
 - [Code Page 437 (Wikipedia)](https://en.wikipedia.org/wiki/Code_page_437)
 - [CompactFlash Specification (CompactFlash Association)](https://www.compactflash.org/)
@@ -81,6 +82,10 @@ The sources that E93 was written with.
 - [OSDev Wiki PCI IDE Controller Page](https://wiki.osdev.org/PCI_IDE_Controller)
 - [OSDev Wiki PCI Page](https://wiki.osdev.org/PCI)
 - [OSDev Wiki PS/2 Keyboard Page](https://wiki.osdev.org/PS/2_Keyboard)
+- [OSDev Wiki PS/2 Mouse Page](https://wiki.osdev.org/PS/2_Mouse) and [8042 PS/2 Controller Page](https://wiki.osdev.org/%228042%22_PS/2_Controller): facts only, for `src/drivers/mouse.c` and `mouse_decode.c`: the controller commands 20h, 60h, A7h, A8h, ADh, AEh and D4h, the configuration bits of IRQ 12 and of the second port's clock, bit 5 of the status register for the mouse's bytes, the mouse commands F6h and F4h with their ACK FAh, and the 3-byte packet (the buttons, the always-set bit 3, the sign and overflow bits)
+- Microsoft Mouse Programmer's Reference (Microsoft Press), the serial mouse protocol: facts only, the 3-byte packets of 7-bit bytes, the first of which has bit 6 set, the buttons in bits 5-4 and the top bits of the movements (`mouse_serial_byte()` of `src/drivers/mouse_decode.c`)
+- [Midpoint Circle Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Midpoint_circle_algorithm): the idea of `canvas_circle()` of E93PAINT
+- [Flood Fill, Span Filling (Wikipedia)](https://en.wikipedia.org/wiki/Flood_fill#Span_filling): the idea of filling a row from end to end and starting the runs above and below it (`canvas_flood_fill()` of E93PAINT)
 - [OSDev Wiki Programmable Interval Timer Page](https://wiki.osdev.org/Programmable_Interval_Timer)
 - [OSDev Wiki Reboot Page](https://wiki.osdev.org/Reboot): the idea of restarting through the keyboard controller and a triple fault
 - [OSDev Wiki Serial Ports Page](https://wiki.osdev.org/Serial_Ports): the registers of the UARTs, the divisor latch, the loopback test of the modem control register and the IRQs of COM1-COM4 (`src/drivers/serial.c`)

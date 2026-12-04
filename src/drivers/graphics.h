@@ -24,6 +24,9 @@ void graphics_program_end(void);
 
 void graphics_info(struct e93_gfx_info * info);
 
+// Whether the current mode is a graphics mode
+boolean graphics_active(void);
+
 // Sets a mode (E93_GFX_DEFAULT_MODE: the default graphics mode); returns
 // its number, or -1
 int32_t graphics_set_mode(uint32_t number);

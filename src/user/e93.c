@@ -139,3 +139,10 @@ int e93_check_break(void)
 {
     return (int) system_call(E93_SYS_CHECK_BREAK, 0, 0, 0);
 }
+
+int e93_mouse(struct e93_mouse * mouse, int wait)
+{
+    uint32_t result = system_call(E93_SYS_MOUSE, (uint32_t) mouse, wait ? E93_MOUSE_WAIT : 0, 0);
+
+    return (result == E93_SYS_ERROR) ? -1 : (int) result;
+}

@@ -249,16 +249,18 @@ static void test_read_directory(void)
 
     CHECK(list_directory("/", "DOCS", 1, &found) == 5);  // apps, boot, boot.catalog (made by xorriso), docs, etc
     CHECK(found);
-    // E93DEMO.ELF, E93EDIT.ELF, E93FILES.ELF, E93HELLO.ELF, E93SHELL.ELF
-    CHECK(list_directory("/APPS", "E93HELLO.ELF", 0, &found) == 5);
+    // E93DEMO.ELF, E93EDIT.ELF, E93FILES.ELF, E93HELLO.ELF, E93PAINT.ELF, E93SHELL.ELF
+    CHECK(list_directory("/APPS", "E93HELLO.ELF", 0, &found) == 6);
     CHECK(found);
-    CHECK(list_directory("/APPS", "E93DEMO.ELF", 0, &found) == 5);
+    CHECK(list_directory("/APPS", "E93DEMO.ELF", 0, &found) == 6);
     CHECK(found);
-    CHECK(list_directory("/APPS", "E93EDIT.ELF", 0, &found) == 5);
+    CHECK(list_directory("/APPS", "E93EDIT.ELF", 0, &found) == 6);
     CHECK(found);
-    CHECK(list_directory("/APPS", "E93FILES.ELF", 0, &found) == 5);
+    CHECK(list_directory("/APPS", "E93FILES.ELF", 0, &found) == 6);
     CHECK(found);
-    CHECK(list_directory("/APPS", "E93SHELL.ELF", 0, &found) == 5);
+    CHECK(list_directory("/APPS", "E93PAINT.ELF", 0, &found) == 6);
+    CHECK(found);
+    CHECK(list_directory("/APPS", "E93SHELL.ELF", 0, &found) == 6);
     CHECK(found);
     CHECK(list_directory("/BOOT", "GRUB", 1, &found) == 5);  // E93.ELF, GRUB, RAMDISK.IMG, TEST.TXT, UNICODE.TXT
     CHECK(found);

@@ -84,6 +84,16 @@ uint32_t e93_parent_id(void);
 // in the background
 int e93_check_break(void);
 
+// The mouse, for applications in the foreground in a graphics mode
+// (E93_SYS_MOUSE of syscalls.h): writes the pointer's position, the
+// buttons held and the counter of the changes to *mouse, and returns the
+// E93_MOUSE_EVENT_ bits (MOUSE: the counter differs from the sequence that
+// *mouse had; KEY: a key waits for e93_read_char()). With wait, it first
+// waits for one of them. Returns -1 without a mouse or in a text mode; with
+// wait, it then waits for a key and returns E93_MOUSE_EVENT_KEY without
+// writing *mouse.
+int e93_mouse(struct e93_mouse * mouse, int wait);
+
 // The files (user/file.c; E93_SYS_FILE_ of syscalls.h). The results are a
 // handle, a count or a position, or an error that e93_is_error() tells:
 // E93_SYS_ERROR for an address outside the program's memory, or one of

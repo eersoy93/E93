@@ -3139,6 +3139,90 @@ def run_serial_boot(iso_path, temp_dir):
         stop_qemu(qemu, monitor)
 
 
+# E93PAINT draws in the default graphics mode, VGA's 640x480 in QEMU
+PAINT_SIZE = (640, 480)
+
+
+def mouse(monitor, command):
+    """Sends a mouse event of the QEMU monitor (to the PS/2 mouse) and
+    gives E93PAINT the time to draw it."""
+    monitor.command(command)
+    time.sleep(0.4)
+
+
+def mouse_click(monitor):
+    mouse(monitor, "mouse_button 1")
+    mouse(monitor, "mouse_button 0")
+
+
+def picture_pixel(pixels, width, x, y):
+    offset = (y * width + x) * 3
+    return tuple(pixels[offset:offset + 3])
+
+
+def is_red(pixel):
+    return pixel[0] > 0x80 and pixel[1] < 0x40 and pixel[2] < 0x40
+
+
+def check_paint(monitor, dump_path, temp_dir):
+    """E93PAINT on the RAM disk with QEMU's PS/2 mouse: the pen draws a
+    line while the button is held, a rectangle is drawn with two clicks and
+    filled in red inside only, S saves the picture to the file of its
+    argument and Esc ends it. The pointer starts at the center of the
+    screen; the coordinates are checked loosely."""
+    picture_path = os.path.join(temp_dir, "screen_paint.ppm")
+    type_text(monitor, "cls\n")
+    type_text(monitor, "run c:\\apps\\e93paint z:\\pic.bmp\n")
+    wait_for_picture(monitor, picture_path, PAINT_SIZE, COMMAND_TIMEOUT, stable_count=2)
+    width = PAINT_SIZE[0]
+
+    # The pen and black are chosen: press, move 40 to the right, let go
+    mouse(monitor, "mouse_move -100 -60")
+    mouse(monitor, "mouse_button 1")
+    mouse(monitor, "mouse_move 40 0")
+    mouse(monitor, "mouse_button 0")
+    # The pointer is moved away from the line
+    mouse(monitor, "mouse_move 0 60")
+    _, pixels = read_picture(monitor, picture_path)
+    longest = 0
+    for y in range(120, 240):
+        run = 0
+        for x in range(100, 400):
+            run = run + 1 if picture_pixel(pixels, width, x, y) == (0, 0, 0) else 0
+            longest = max(longest, run)
+    assert longest >= 30, "The pen drew no line (longest black run: %d)" % longest
+
+    # A rectangle from the pointer (about 260, 240) to 80, 60 further,
+    # then the fill in red (4) inside it
+    press(monitor, "r")
+    mouse_click(monitor)
+    mouse(monitor, "mouse_move 80 60")
+    mouse_click(monitor)
+    press(monitor, "f")
+    press(monitor, "4")
+    mouse(monitor, "mouse_move -40 -30")
+    mouse_click(monitor)
+    # The pointer is moved out of the rectangle
+    mouse(monitor, "mouse_move 0 -120")
+    _, pixels = read_picture(monitor, picture_path)
+    inside = [picture_pixel(pixels, width, x, y) for y in range(250, 290) for x in range(270, 330)]
+    red = len([pixel for pixel in inside if is_red(pixel)])
+    assert red >= len(inside) * 3 // 4, "The rectangle was not filled: %d of %d pixels red" % (red, len(inside))
+    for x, y in ((150, 400), (500, 100), (500, 400)):
+        assert not is_red(picture_pixel(pixels, width, x, y)), "The fill went out of the rectangle at %d, %d" % (x, y)
+
+    # S saves, Esc ends E93PAINT and the shell's text mode comes back
+    press(monitor, "s")
+    time.sleep(1)
+    press(monitor, "esc")
+    wait_for_text(monitor, dump_path, ">run c:\\apps\\e93paint z:\\pic.bmp\n>", COMMAND_TIMEOUT)
+    # A 4-bit BMP file of the picture between the tool bar and the palette
+    type_text(monitor, "cls\n")
+    type_text(monitor, "dir z:\\\n")
+    screen = wait_for_text(monitor, dump_path, " entries\n", COMMAND_TIMEOUT)
+    assert "pic.bmp" in screen.lower(), screen
+
+
 def run_ramdisk_boot(img_path, temp_dir):
     """Boots E93.img with the RAM disk entry of GRUB 2's menu: the RAM disk
     is Z:, is empty and can be written."""
@@ -3186,6 +3270,8 @@ def run_ramdisk_boot(img_path, temp_dir):
         wait_for_text(monitor, dump_path, "(the shell and the RAM disk)", COMMAND_TIMEOUT)
         print("Checking E93EDIT...")
         check_editor(monitor, dump_path)
+        print("Checking E93PAINT and the PS/2 mouse...")
+        check_paint(monitor, dump_path, temp_dir)
     finally:
         stop_qemu(qemu, monitor)
 

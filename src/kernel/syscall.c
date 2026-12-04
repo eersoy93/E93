@@ -15,6 +15,7 @@
 #include "../cpu/usermode.h"
 #include "../drivers/graphics.h"
 #include "../drivers/keyboard.h"
+#include "../drivers/mouse.h"
 #include "../drivers/screen.h"
 #include "../libc/boolean.h"
 #include "../libc/io.h"
@@ -326,6 +327,76 @@ static uint32_t read_key(struct process * process)
     return 0;
 }
 
+// The events of E93_SYS_MOUSE: the mouse's counter differs from the one
+// that the program saw, or a key waits for it
+static uint32_t mouse_events(struct process * process, boolean use_mouse, uint32_t seen)
+{
+    struct mouse_state state;
+    uint32_t events = 0;
+
+    if (use_mouse)
+    {
+        mouse_get_state(&state);
+        events |= (state.sequence != seen) ? E93_MOUSE_EVENT_MOUSE : 0;
+    }
+
+    if (process_has_keyboard(process) && keyboard_has_char())
+    {
+        events |= E93_MOUSE_EVENT_KEY;
+    }
+
+    return events;
+}
+
+// E93_SYS_MOUSE, for the applications in the foreground (as graphics_call())
+static uint32_t mouse_call(struct process * process, registers_struct_type * registers)
+{
+    struct user_program * program = &process->program;
+    boolean wait = (registers->ecx & E93_MOUSE_WAIT) != 0;
+
+    // Only the process that gets the keys waits
+    if (process->shell_level != 0 || process->background || (wait && !process_has_keyboard(process)) ||
+        !usermode_check(program, registers->ebx, sizeof(struct e93_mouse)))
+    {
+        return E93_SYS_ERROR;
+    }
+
+    boolean use_mouse = mouse_present() && graphics_active();
+
+    if (!use_mouse && !wait)
+    {
+        return E93_SYS_ERROR;
+    }
+
+    uint32_t seen = ((struct e93_mouse *) (uintptr_t) (program->base + registers->ebx))->sequence;
+    uint32_t events = mouse_events(process, use_mouse, seen);
+
+    // The other processes go on meanwhile; the program's pages are mapped
+    // again when process_wait() comes back
+    while (wait && events == 0 && !process->ended)
+    {
+        process_wait();
+        events = mouse_events(process, use_mouse, seen);
+    }
+
+    if (!use_mouse)
+    {
+        return events;
+    }
+
+    struct mouse_state state;
+    struct e93_mouse * mouse = (struct e93_mouse *) (uintptr_t) (program->base + registers->ebx);
+
+    mouse_get_state(&state);
+    mouse->x = (int16_t) state.x;
+    mouse->y = (int16_t) state.y;
+    mouse->buttons = state.buttons;
+    mouse->reserved = 0;
+    mouse->reserved2 = 0;
+    mouse->sequence = state.sequence;
+    return events;
+}
+
 void syscall_handler(registers_struct_type * registers)
 {
     struct process * process = process_current();
@@ -440,6 +511,10 @@ void syscall_handler(registers_struct_type * registers)
         case E93_SYS_GFX_FILL_RECT:
         case E93_SYS_GFX_TEXT:
             result = graphics_call(process, registers);
+            break;
+
+        case E93_SYS_MOUSE:
+            result = mouse_call(process, registers);
             break;
 
         case E93_SYS_FILE_OPEN:

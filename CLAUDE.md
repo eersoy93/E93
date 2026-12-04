@@ -66,6 +66,34 @@ image (`E93.img`).
   (`graphics_program_end()`), which also shows the console's text again.
   `src/apps/E93DEMO` (`E93DEMO.elf`) shows the library in the current
   mode, or in the default graphics mode from a text mode.
+- The PS/2 mouse (`src/drivers/mouse.c`): `mouse_init()` is called by
+  `irq_install()` with the interrupts off, before `init_keyboard()`, and
+  starts the mouse only if bit 2 of the BIOS equipment word reports one
+  (polled with bounded loops: ADh, A7h, the configuration byte with IRQ 12
+  on and the second port's clock on, A8h, then F6h and F4h through D4h,
+  each answered by FAh, and AEh; no FFh reset). IRQ 12 reads a byte when
+  bit 5 of the controller's status (64h) is set, and the keyboard's IRQ 1
+  hands such a byte to the mouse too (`mouse_take_byte()`). The packets
+  are decoded by the pure `mouse_decode.c`, which also has the decoder of
+  the Microsoft serial mouse (no driver: the serial ports are the serial
+  console's). The pointer stays in the current graphics mode:
+  `graphics.c` calls `mouse_set_limits()` (which centers it) when an
+  application starts and ends and when it sets a mode. System call 32,
+  `E93_SYS_MOUSE` (`e93_mouse()`), gives the position, the buttons and a
+  counter of the changes to applications in the foreground in a graphics
+  mode (not the shells or those in the background), and with
+  `E93_MOUSE_WAIT` waits in `process_wait()` until the counter differs
+  from the one that the program passed or a key waits
+  (`keyboard_has_char()`, which does not take it); without a mouse or in a
+  text mode it returns `E93_SYS_ERROR`, but a waiting call still waits
+  for a key. `src/apps/E93PAINT` (`E93PAINT.elf`, `paint.c` and the pure
+  `canvas.c`) is a paint program on it: as E93 cannot read the screen, it
+  draws into a 4-bit canvas of at most 640x480 (150 KB of BSS; with its
+  fill stack and the 16 KB stack it stays under the 256 KB of an
+  application) and puts the changed runs on the screen with
+  `_FILL_RECT`; the pointer is drawn on the screen only and put back from
+  the canvas, and the texts of the tool bar are drawn again over what was
+  put back. It saves 4-bit BMP files with the file calls.
 - Programs use files with the system calls 17-27 (`E93_SYS_FILE_OPEN`,
   `_READ`, `_WRITE`, `_CLOSE`, `_SEEK`, `_READ_DIR`, `_STAT`, `_DELETE`,
   `_MKDIR`, `_RMDIR`, `_RENAME` of `src/user/syscalls.h`; `e93_open()`,
@@ -320,10 +348,10 @@ image (`E93.img`).
   RAM disk.
 - The decoding code that has no hardware access (`cpu_decode.c`,
   `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `uart_decode.c`, `video_decode.c`,
-  `acpi_decode.c`,
+  `acpi_decode.c`, `mouse_decode.c`,
   `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`,
-  `kernel/file_handle.c`, `src/fs/`, `apps/E93EDIT/edit_buffer.c` and
-  `edit_view.c`) is tested on
+  `kernel/file_handle.c`, `src/fs/`, `apps/E93EDIT/edit_buffer.c`,
+  `edit_view.c` and `apps/E93PAINT/canvas.c`) is tested on
   the host; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
   which must stay below 16 MB. E93 must still boot with 4 MB of RAM
@@ -332,7 +360,7 @@ image (`E93.img`).
 - Some source files have CRLF line endings; keep the line endings of the
   file being edited.
 - `tests/` holds the host-side unit tests (`test_libc.c` for the C library
-  and the decoding code, `test_edit.c` for the buffer and the view of
+  and the decoding code (also the mouse packets and E93PAINT's canvas), `test_edit.c` for the buffer and the view of
   E93EDIT, `test_font.c` for the font data, `test_iso9660.c`
   for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
   `test_commands.py` for the command tables, `test_fs.py` with `fs_tool.c` for the partition and file system code on
@@ -357,7 +385,9 @@ image (`E93.img`).
   small ANSI terminal must show what the screen shows; SERDEVS and the
   keys come from it), and boots `E93.img` as a hard disk, also with its RAM disk
   entry (`Z:` is empty, is written and runs an application copied to it,
-  and E93EDIT makes, edits and saves a file there; on the CD of the user
+  E93EDIT makes, edits and saves a file there, and E93PAINT draws with
+  QEMU's PS/2 mouse (`mouse_move` and `mouse_button` of the monitor: a pen
+  line, a rectangle filled inside) and saves a BMP file there; on the CD of the user
   mode boot E93EDIT cannot save, and \etc\pci.ids is too large for it).
   The other CPUs, memory sizes, video devices, older Sound Blasters and
   boots of the images as other disks were left out to keep the test short, and so were the HELP

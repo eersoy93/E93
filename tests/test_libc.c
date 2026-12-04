@@ -16,10 +16,12 @@
 #include "../src/drivers/isa_decode.h"
 #include "../src/drivers/isapnp.h"
 #include "../src/drivers/keyboard.h"
+#include "../src/drivers/mouse_decode.h"
 #include "../src/drivers/pci_decode.h"
 #include "../src/drivers/sb16_decode.h"
 #include "../src/drivers/uart_decode.h"
 #include "../src/drivers/video_decode.h"
+#include "../src/apps/E93PAINT/canvas.h"
 #include "../src/fs/path.h"
 #include "../src/fs/vfs.h"
 #include "../src/fs/vfs_file.h"
@@ -5459,6 +5461,275 @@ static void test_batch_if(void)
     CHECK(batch_if("NOT", 0, &command) == BATCH_IF_ERROR);
 }
 
+// Feeds the bytes to a PS/2 or serial decoder; returns the number of
+// packets, the last of which is in packet
+static int mouse_bytes(struct mouse_decoder * decoder, int serial, const uint8_t * bytes, int count,
+                       struct mouse_packet * packet)
+{
+    int packets = 0;
+
+    for (int i = 0; i < count; i++)
+    {
+        packets += serial ? mouse_serial_byte(decoder, bytes[i], packet) : mouse_ps2_byte(decoder, bytes[i], packet);
+    }
+
+    return packets;
+}
+
+static void test_mouse_ps2(void)
+{
+    struct mouse_decoder decoder;
+    struct mouse_packet packet;
+
+    CHECK(MOUSE_BUTTON_LEFT == E93_MOUSE_LEFT && MOUSE_BUTTON_RIGHT == E93_MOUSE_RIGHT &&
+          MOUSE_BUTTON_MIDDLE == E93_MOUSE_MIDDLE);
+
+    mouse_decoder_reset(&decoder);
+    // Right 5, up 3 (the mouse counts Y upward), the left button
+    const uint8_t right_up[] = {0x09, 5, 3};
+    CHECK(mouse_bytes(&decoder, 0, right_up, 3, &packet) == 1);
+    CHECK(packet.dx == 5 && packet.dy == -3 && packet.buttons == MOUSE_BUTTON_LEFT);
+    // Left 2 and down 256 with the sign bits, the right and middle buttons
+    const uint8_t left_down[] = {0x3E, 0xFE, 0x00};
+    CHECK(mouse_bytes(&decoder, 0, left_down, 3, &packet) == 1);
+    CHECK(packet.dx == -2 && packet.dy == 256 && packet.buttons == (MOUSE_BUTTON_RIGHT | MOUSE_BUTTON_MIDDLE));
+    // -255 to the left
+    const uint8_t far_left[] = {0x18, 0x01, 0x00};
+    CHECK(mouse_bytes(&decoder, 0, far_left, 3, &packet) == 1 && packet.dx == -255 && packet.dy == 0);
+    // An overflow keeps the buttons and drops the movement
+    const uint8_t overflow[] = {0x49, 0x7F, 0x10};
+    CHECK(mouse_bytes(&decoder, 0, overflow, 3, &packet) == 1);
+    CHECK(packet.dx == 0 && packet.dy == 0 && packet.buttons == MOUSE_BUTTON_LEFT);
+    // A first byte without bit 3 is dropped until a packet starts again
+    const uint8_t lost[] = {0x05, 0x00, 0x08, 1, 1};
+    CHECK(mouse_bytes(&decoder, 0, lost, 5, &packet) == 1 && packet.dx == 1 && packet.dy == -1);
+    // Two packets one after another
+    const uint8_t two[] = {0x08, 1, 0, 0x08, 0, 2};
+    CHECK(mouse_bytes(&decoder, 0, two, 6, &packet) == 2 && packet.dx == 0 && packet.dy == -2);
+    // Not complete
+    const uint8_t part[] = {0x08, 7};
+    CHECK(mouse_bytes(&decoder, 0, part, 2, &packet) == 0);
+    mouse_decoder_reset(&decoder);
+    CHECK(mouse_bytes(&decoder, 0, right_up, 3, &packet) == 1 && packet.dx == 5);
+}
+
+static void test_mouse_serial(void)
+{
+    struct mouse_decoder decoder;
+    struct mouse_packet packet;
+
+    mouse_decoder_reset(&decoder);
+    // Right 3, down 2, the left button
+    const uint8_t right_down[] = {0x60, 0x03, 0x02};
+    CHECK(mouse_bytes(&decoder, 1, right_down, 3, &packet) == 1);
+    CHECK(packet.dx == 3 && packet.dy == 2 && packet.buttons == MOUSE_BUTTON_LEFT);
+    // -1 and -128 from the top bits in the first byte, the right button
+    const uint8_t left_up[] = {0x5B, 0x3F, 0x00};
+    CHECK(mouse_bytes(&decoder, 1, left_up, 3, &packet) == 1);
+    CHECK(packet.dx == -1 && packet.dy == -128 && packet.buttons == MOUSE_BUTTON_RIGHT);
+    // Bytes before a first one are dropped, and a first byte starts again
+    const uint8_t resync[] = {0x01, 0x02, 0x40, 0x05, 0x40, 0x01, 0x01};
+    CHECK(mouse_bytes(&decoder, 1, resync, 7, &packet) == 1);
+    CHECK(packet.dx == 1 && packet.dy == 1 && packet.buttons == 0);
+}
+
+static void test_mouse_apply(void)
+{
+    struct mouse_position position = {10, 10, 0};
+    struct mouse_packet packet = {5, -3, MOUSE_BUTTON_LEFT};
+
+    CHECK(mouse_apply(&position, &packet, 640, 480) == 1);
+    CHECK(position.x == 15 && position.y == 7 && position.buttons == MOUSE_BUTTON_LEFT);
+    // No change
+    packet.dx = 0;
+    packet.dy = 0;
+    CHECK(mouse_apply(&position, &packet, 640, 480) == 0);
+    // Kept on the screen
+    packet.dx = -100;
+    packet.dy = 1000;
+    CHECK(mouse_apply(&position, &packet, 640, 480) == 1 && position.x == 0 && position.y == 479);
+    packet.dx = 2000;
+    CHECK(mouse_apply(&position, &packet, 640, 480) == 1 && position.x == 639 && position.y == 479);
+    // Without an area, at 0, 0
+    CHECK(mouse_apply(&position, &packet, 0, 0) == 1 && position.x == 0 && position.y == 0);
+}
+
+static uint8_t canvas_pixels[CANVAS_BYTES];
+
+// The number of pixels of the color in the rectangle
+static int canvas_count(const struct canvas * canvas, int x, int y, int width, int height, uint8_t color)
+{
+    int count = 0;
+
+    for (int row = y; row < y + height; row++)
+    {
+        for (int column = x; column < x + width; column++)
+        {
+            count += canvas_get(canvas, column, row) == color;
+        }
+    }
+
+    return count;
+}
+
+static void test_canvas_drawing(void)
+{
+    struct canvas canvas;
+    struct canvas_rect rect;
+
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    CHECK(canvas.width == 100 && canvas.height == 50 && canvas.stride == 50);
+    CHECK(canvas_take_changes(&canvas, &rect) && rect.x == 0 && rect.y == 0 && rect.width == 100 && rect.height == 50);
+    CHECK(!canvas_take_changes(&canvas, &rect));
+
+    // Two pixels a byte, the left one high
+    canvas_point(&canvas, 2, 0, 0x0C);
+    canvas_point(&canvas, 3, 0, 0x05);
+    CHECK(canvas_pixels[1] == 0xC5 && canvas_get(&canvas, 2, 0) == 0x0C && canvas_get(&canvas, 3, 0) == 0x05);
+    CHECK(canvas_get(&canvas, -1, 0) == 0 && canvas_get(&canvas, 100, 0) == 0);
+    CHECK(canvas_take_changes(&canvas, &rect) && rect.x == 2 && rect.y == 0 && rect.width == 2 && rect.height == 1);
+
+    // A line has both of its ends, and one pixel a column when flat
+    canvas_line(&canvas, 10, 10, 30, 15, 9);
+    CHECK(canvas_get(&canvas, 10, 10) == 9 && canvas_get(&canvas, 30, 15) == 9);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 9) == 21);
+    CHECK(canvas_take_changes(&canvas, &rect) && rect.x == 10 && rect.y == 10 && rect.width == 21 &&
+          rect.height == 6);
+    // Backward and steep
+    canvas_line(&canvas, 40, 30, 38, 20, 3);
+    CHECK(canvas_get(&canvas, 40, 30) == 3 && canvas_get(&canvas, 38, 20) == 3);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 3) == 11);
+    // A point
+    canvas_line(&canvas, 50, 5, 50, 5, 4);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 4) == 1);
+
+    // The clip
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    canvas_set_clip(&canvas, 10, 10, 20, 20);
+    canvas_line(&canvas, 0, 15, 99, 15, 2);
+    CHECK(canvas_count(&canvas, 0, 15, 100, 1, 2) == 20 && canvas_get(&canvas, 10, 15) == 2 &&
+          canvas_get(&canvas, 29, 15) == 2 && canvas_get(&canvas, 30, 15) == 0);
+    canvas_set_clip(&canvas, -5, -5, 500, 500);
+    CHECK(canvas.clip.x == 0 && canvas.clip.y == 0 && canvas.clip.width == 100 && canvas.clip.height == 50);
+
+    // A rectangle outline from any two corners
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    canvas_rect(&canvas, 30, 20, 10, 5, 7);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 7) == 2 * 21 + 2 * 14);
+    CHECK(canvas_get(&canvas, 10, 5) == 7 && canvas_get(&canvas, 30, 20) == 7 && canvas_get(&canvas, 20, 12) == 0);
+
+    // A circle: its four extreme points, symmetric, nothing at the center
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    canvas_circle(&canvas, 50, 25, 10, 1);
+    CHECK(canvas_get(&canvas, 60, 25) == 1 && canvas_get(&canvas, 40, 25) == 1 && canvas_get(&canvas, 50, 15) == 1 &&
+          canvas_get(&canvas, 50, 35) == 1 && canvas_get(&canvas, 50, 25) == 0);
+    int symmetric = 1;
+    for (int y = 14; y <= 36; y++)
+    {
+        for (int x = 39; x <= 61; x++)
+        {
+            symmetric &= canvas_get(&canvas, x, y) == canvas_get(&canvas, 100 - x, y) &&
+                         canvas_get(&canvas, x, y) == canvas_get(&canvas, x, 50 - y);
+        }
+    }
+    CHECK(symmetric);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 1) > 50 && canvas_count(&canvas, 0, 0, 100, 50, 1) < 70);
+
+    CHECK(canvas_distance(0, 0, 3, 4) == 5 && canvas_distance(5, 5, 5, 5) == 0 && canvas_distance(0, 0, 1, 1) == 1 &&
+          canvas_distance(639, 479, 0, 0) == 798);
+
+    // A larger canvas is cut to 640x480
+    canvas_init(&canvas, canvas_pixels, 800, 600);
+    CHECK(canvas.width == CANVAS_MAX_WIDTH && canvas.height == CANVAS_MAX_HEIGHT && canvas.stride == 320);
+}
+
+static void test_canvas_fill(void)
+{
+    struct canvas canvas;
+    struct canvas_point stack[64];
+
+    // Inside a rectangle only
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    canvas_rect(&canvas, 10, 10, 40, 30, 15);
+    CHECK(canvas_flood_fill(&canvas, 20, 20, 4, stack, 64) == 1);
+    CHECK(canvas_count(&canvas, 11, 11, 29, 19, 4) == 29 * 19);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 4) == 29 * 19);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 15) == 2 * 31 + 2 * 19);
+    // The same color again changes nothing
+    CHECK(canvas_flood_fill(&canvas, 20, 20, 4, stack, 64) == 1);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 4) == 29 * 19);
+
+    // Outside it, up to the edges of the canvas, around a U shape
+    canvas_line(&canvas, 60, 5, 60, 45, 2);
+    canvas_line(&canvas, 60, 45, 80, 45, 2);
+    canvas_line(&canvas, 80, 45, 80, 5, 2);
+    CHECK(canvas_flood_fill(&canvas, 0, 0, 1, stack, 64) == 1);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 0) == 0);
+    CHECK(canvas_get(&canvas, 99, 49) == 1 && canvas_get(&canvas, 70, 10) == 1 && canvas_get(&canvas, 70, 46) == 1);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 4) == 29 * 19);
+
+    // Not past the clip
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    canvas_set_clip(&canvas, 0, 10, 100, 30);
+    CHECK(canvas_flood_fill(&canvas, 50, 20, 6, stack, 64) == 1);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 6) == 100 * 30 && canvas_get(&canvas, 50, 9) == 0 &&
+          canvas_get(&canvas, 50, 40) == 0);
+    // A point outside the clip fills nothing
+    CHECK(canvas_flood_fill(&canvas, 50, 5, 3, stack, 64) == 1 && canvas_count(&canvas, 0, 0, 100, 50, 3) == 0);
+
+    // A comb has more teeth than the stack has room for: 0 is returned,
+    // and only the old color is changed
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    for (int x = 1; x < 100; x += 2)
+    {
+        canvas_line(&canvas, x, 1, x, 49, 5);
+    }
+    CHECK(canvas_flood_fill(&canvas, 0, 0, 8, stack, 4) == 0);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 5) == 50 * 49);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 0) > 0);
+    // With room for the teeth, all of it
+    canvas_init(&canvas, canvas_pixels, 100, 50);
+    for (int x = 1; x < 100; x += 2)
+    {
+        canvas_line(&canvas, x, 1, x, 49, 5);
+    }
+    CHECK(canvas_flood_fill(&canvas, 0, 0, 8, stack, 64) == 1);
+    CHECK(canvas_count(&canvas, 0, 0, 100, 50, 0) == 0 && canvas_count(&canvas, 0, 0, 100, 50, 8) == 100 * 50 - 50 * 49);
+}
+
+static void test_canvas_bmp(void)
+{
+    struct canvas canvas;
+    uint8_t header[CANVAS_BMP_HEADER_SIZE];
+    uint8_t row[8];
+
+    CHECK(canvas_bmp_row_size(1) == 4 && canvas_bmp_row_size(8) == 4 && canvas_bmp_row_size(9) == 8 &&
+          canvas_bmp_row_size(640) == 320);
+
+    CHECK(canvas_bmp_header(header, 9, 3) == 118 + 24);
+    CHECK(header[0] == 'B' && header[1] == 'M' && header[2] == 142 && header[3] == 0);
+    CHECK(header[10] == 118 && header[14] == 40 && header[18] == 9 && header[22] == 3 && header[26] == 1 &&
+          header[28] == 4 && header[30] == 0 && header[34] == 24 && header[46] == 16);
+    // The palette: blue, green, red, 0
+    CHECK(header[54] == 0 && header[55] == 0 && header[56] == 0 && header[57] == 0);
+    CHECK(header[54 + 4 * 1] == 0xAA && header[54 + 4 * 1 + 1] == 0 && header[54 + 4 * 1 + 2] == 0);
+    CHECK(header[54 + 4 * 6] == 0 && header[54 + 4 * 6 + 1] == 0x55 && header[54 + 4 * 6 + 2] == 0xAA);
+    CHECK(header[54 + 4 * 12] == 0x55 && header[54 + 4 * 12 + 1] == 0x55 && header[54 + 4 * 12 + 2] == 0xFF);
+    CHECK(header[54 + 4 * 15] == 0xFF && header[54 + 4 * 15 + 1] == 0xFF && header[54 + 4 * 15 + 2] == 0xFF);
+
+    // The rows from the bottom up, the left pixel high, padded with zeros
+    canvas_init(&canvas, canvas_pixels, 20, 10);
+    struct canvas_rect area = {1, 2, 9, 3};
+    canvas_point(&canvas, 1, 4, 0x0A);
+    canvas_point(&canvas, 2, 4, 0x0B);
+    canvas_point(&canvas, 9, 4, 0x0C);
+    canvas_point(&canvas, 1, 2, 0x0F);
+    canvas_bmp_row(&canvas, &area, 0, row);
+    CHECK(row[0] == 0xAB && row[1] == 0 && row[4] == 0xC0 && row[5] == 0 && row[6] == 0 && row[7] == 0);
+    canvas_bmp_row(&canvas, &area, 2, row);
+    CHECK(row[0] == 0xF0 && row[4] == 0);
+}
+
 int main(void)
 {
     test_app_elf();
@@ -5559,6 +5830,12 @@ int main(void)
     test_uart_console_parameter();
     test_uart_line_and_ansi();
     test_uart_input();
+    test_mouse_ps2();
+    test_mouse_serial();
+    test_mouse_apply();
+    test_canvas_drawing();
+    test_canvas_fill();
+    test_canvas_bmp();
 
     printf("%d checks, %d failures\n", checks, failures);
 

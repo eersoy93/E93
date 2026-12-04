@@ -15,6 +15,7 @@
 #include "drvutils.h"
 #include "../drivers/ide.h"
 #include "../drivers/keyboard.h"
+#include "../drivers/mouse.h"
 #include "../drivers/screen.h"
 #include "../kernel/process.h"
 #include "../kernel/syscall.h"
@@ -223,6 +224,8 @@ void irq_handler(registers_struct_type * registers)
 void irq_install(void)
 {
     init_timer(TIMER_FREQUENCY);
+    // The mouse is set up first: the keyboard's LED command needs IRQ 1
+    mouse_init();
     init_keyboard();
 
     // Enable interrupts after the handlers have been registered

@@ -298,6 +298,38 @@ struct e93_dir_entry
 // Ctrl+C also gives the key KEY_CHAR_BREAK (03h) to E93_SYS_READ_CHAR.
 #define E93_SYS_CHECK_BREAK 31
 
+// The mouse, for applications in the foreground in a graphics mode (as
+// the graphics calls): writes the pointer's position on the screen (from
+// 0, 0 to the width and the height less one; it starts at the center of
+// each mode that the application sets), the buttons held and the counter
+// of the changes to the struct e93_mouse at EBX, and returns the
+// E93_MOUSE_EVENT_ bits: MOUSE if the counter differs from the sequence
+// that the struct had before the call, KEY if a key waits for
+// E93_SYS_READ_CHAR. With E93_MOUSE_WAIT in ECX, the call first waits
+// until one of them is so, while the other processes go on.
+// Returns E93_SYS_ERROR without a mouse (E93 has a PS/2 mouse driver) and
+// in a text mode; a call with E93_MOUSE_WAIT waits for a key then, and
+// returns E93_MOUSE_EVENT_KEY without writing the struct.
+#define E93_SYS_MOUSE 32
+#define E93_MOUSE_WAIT 0x01
+
+#define E93_MOUSE_EVENT_MOUSE 0x01
+#define E93_MOUSE_EVENT_KEY   0x02
+
+#define E93_MOUSE_LEFT   0x01
+#define E93_MOUSE_RIGHT  0x02
+#define E93_MOUSE_MIDDLE 0x04
+
+struct e93_mouse
+{
+    int16_t x;
+    int16_t y;
+    uint8_t buttons;         // E93_MOUSE_LEFT, _RIGHT and _MIDDLE
+    uint8_t reserved;
+    uint16_t reserved2;
+    uint32_t sequence;       // Grows at each change of the position or the buttons
+};
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception
