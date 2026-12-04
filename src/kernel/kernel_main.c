@@ -117,11 +117,12 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
     if (video_device != VIDEO_DEVICE_COUNT)
     {
         display_init(video_device, video_type == VIDEO_TYPE_VGA_MONO || video_type == VIDEO_TYPE_EGA_MONO ||
-                                       video_type == VIDEO_TYPE_MCGA_MONO || video_type == VIDEO_TYPE_MDA);
+                                       video_type == VIDEO_TYPE_MCGA_MONO || video_type == VIDEO_TYPE_MDA ||
+                                       video_type == VIDEO_TYPE_HERCULES);
 
         // The 80x25 text entry of the GRUB menu starts in the default mode:
         // monochrome text on a monochrome display (other modes are shown
-        // in grays), and the 80x25 text mode of an MCGA, EGA, CGA or MDA
+        // in grays), and the 80x25 text mode of the cards without a VGA
         if (video_mode == VGA_MODE_DEFAULT)
         {
             video_mode = display_default_mode();

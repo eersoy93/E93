@@ -120,13 +120,21 @@ image (`E93.img`).
   `framebuffer.c` at A0000h, and mode 13h gets the console colors in the
   first 16 entries of its DAC;
   EGA graphics modes are drawn by `vga.c` (`vga_use_ega_surface()`), CGA
-  ones by `framebuffer.c` (the odd scan lines 8 KB after the even ones).
+  ones by `framebuffer.c` (the scan lines in two banks 8 KB apart).
   A Plantronics ColorPlus (a CGA whose memory at BC000h is its own in its
   modes) adds 320x200x16 and 640x200x4 through port 3DDh, drawn into its
   two planes. An IBM PGC (`pgc.c`, found by a warm restart of its shared
   memory at C6000h) is drawn with hexadecimal commands (IMAGEW, CLEARS,
   LUT) through its FIFO, and DISPLA switches between it and the CGA
-  emulation. Their pure parts are in `video_decode.c`. The VIDMODE command is in
+  emulation. An MDA is checked for a Hercules card (`hercules.c`: bit 7 of
+  3BAh changes, bits 4-6 tell the Graphics Card, the Plus and the InColor),
+  whose 720x348 mode E93 sets itself (3BFh, 3B8h and the 6845): four banks
+  of scan lines at B0000h, drawn by `framebuffer.c`; on the InColor the
+  console writes one bit a pixel in write mode 0 and sets the colors in
+  its read/write color register (6845 register 1Ah). A CGA whose status
+  register (3DAh) has 10b in bits 4-5 is an Olivetti card (M24, AT&T 6300,
+  OGC): its mode 40h (640x400, four banks at B8000h) is BIOS mode 06h with
+  bit 0 of 3DEh set. Their pure parts are in `video_decode.c`. The VIDMODE command is in
   `src/libc/vidmode_libc.c`; the GRUB parameters are `video_mode=N`,
   `vga_mode=N` (the older name) and `mono=1`. The console is at most 160x64
   cells.

@@ -8,6 +8,7 @@
 
 #include "boolean.h"
 #include "../cpu/ports.h"
+#include "../drivers/hercules.h"
 #include "../drivers/legacy_video.h"
 #include "../drivers/screen.h"
 
@@ -60,11 +61,20 @@ enum video_types get_video_type(void)
     }
     else if (video_type_bits == 0x30 && legacy_crtc_present(LEGACY_CRTC_MONO))
     {
-        video_type = VIDEO_TYPE_MDA;
+        uint8_t hercules = hercules_detect();
+
+        if (hercules == HERCULES_NONE)
+        {
+            video_type = VIDEO_TYPE_MDA;
+        }
+        else
+        {
+            video_type = (hercules == HERCULES_INCOLOR) ? VIDEO_TYPE_HERCULES_INCOLOR : VIDEO_TYPE_HERCULES;
+        }
     }
     else if (video_type_bits != 0x30 && legacy_crtc_present(LEGACY_CRTC_COLOR))
     {
-        video_type = VIDEO_TYPE_CGA;
+        video_type = olivetti_detect() ? VIDEO_TYPE_OLIVETTI : VIDEO_TYPE_CGA;
     }
     else
     {
@@ -91,6 +101,11 @@ uint8_t video_type_device(enum video_types type)
             return VIDEO_DEVICE_CGA;
         case VIDEO_TYPE_MDA:
             return VIDEO_DEVICE_MDA;
+        case VIDEO_TYPE_HERCULES:
+        case VIDEO_TYPE_HERCULES_INCOLOR:
+            return VIDEO_DEVICE_HERCULES;
+        case VIDEO_TYPE_OLIVETTI:
+            return VIDEO_DEVICE_OLIVETTI;
         default:
             return VIDEO_DEVICE_COUNT;
     }

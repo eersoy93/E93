@@ -2740,7 +2740,8 @@ def run(iso_path, img_path=None):
                           "VIDMODE: Lists or sets the video modes.\n"
                           "Usage: VIDMODE [number | device]\n"
                           "  number: The video mode to set. Without arguments, VIDMODE lists all modes.\n"
-                          "  device: One device to list: VGA, SVGA, 8514, XGA, MCGA, EGA, CGA, MDA or PGC.\n"
+                          "  device: One device to list: VGA, SVGA, 8514, XGA, MCGA, EGA, CGA, MDA, PGC,\n"
+                          "  HERCULES or OLIVETTI.\n"
                           ">", COMMAND_TIMEOUT)
             # A command without arguments has only the usage line
             type_text(monitor, "cls\n")

@@ -384,6 +384,7 @@ static void reserve_video(void)
             reserve(0x3B0, 0x3CF);
             break;
         case VIDEO_TYPE_CGA:
+        case VIDEO_TYPE_OLIVETTI:
             reserve(0x3D0, 0x3DF);
             break;
         case VIDEO_TYPE_MCGA:
@@ -392,6 +393,8 @@ static void reserve_video(void)
             reserve(0x3D0, 0x3DF);
             break;
         case VIDEO_TYPE_MDA:
+        case VIDEO_TYPE_HERCULES:
+        case VIDEO_TYPE_HERCULES_INCOLOR:
             reserve(0x3B0, 0x3BF);
             break;
         default:
