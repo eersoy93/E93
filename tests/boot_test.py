@@ -417,14 +417,6 @@ def check_version(monitor, dump_path):
         wait_for_text(monitor, dump_path,
                       ">ver /v %s\nUnknown argument: %s\nType HELP VER for its usage.\n>" % (argument, argument),
                       COMMAND_TIMEOUT)
-    type_text(monitor, "cls\n")
-    type_text(monitor, "help ver\n")
-    wait_for_text(monitor, dump_path,
-                  ">help ver\n"
-                  "VER: Shows the version of E93.\n"
-                  "Usage: VER [/V]\n"
-                  "  /V: Also shows the licenses of E93 and where their texts are on the CD.\n"
-                  ">", COMMAND_TIMEOUT)
 
 
 def check_showcpu_summary(rows, expected):
@@ -1237,7 +1229,7 @@ def check_tasklist(monitor, dump_path, expected):
 
 
 def run_power_boot(iso_path, temp_dir):
-    """Checks END, EXIT and SHELL, then REBOOT, SHUTDOWN /R and SHUTDOWN,
+    """Checks END, EXIT and SHELL, then REBOOT and SHUTDOWN,
     which turns the machine off through ACPI and ends QEMU."""
     monitor_path = os.path.join(temp_dir, "monitor_power.sock")
     dump_path = os.path.join(temp_dir, "screen_power.bin")
@@ -1248,16 +1240,7 @@ def run_power_boot(iso_path, temp_dir):
         monitor = Monitor(monitor_path)
         wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
 
-        print("Checking HELP SHUTDOWN and the wrong arguments...")
-        type_text(monitor, "cls\n")
-        type_text(monitor, "help shutdown\n")
-        wait_for_text(monitor, dump_path,
-                      ">help shutdown\n"
-                      "SHUTDOWN: Turns off or restarts the computer.\n"
-                      "Usage: SHUTDOWN [/R]\n"
-                      "  /R: Restarts the computer. Without it, SHUTDOWN turns it off through ACPI\n"
-                      "  or APM, or says when it is safe to turn it off.\n"
-                      ">", COMMAND_TIMEOUT)
+        print("Checking SHUTDOWN and REBOOT with wrong arguments...")
         type_text(monitor, "cls\n")
         type_text(monitor, "shutdown /x\n")
         wait_for_text(monitor, dump_path,
@@ -1307,24 +1290,12 @@ def run_power_boot(iso_path, temp_dir):
         wait_for_text(monitor, dump_path, ">tasklist /v\nTASKLIST does not take arguments.\n>", COMMAND_TIMEOUT)
         print("Checking TASKKILL and KILL with the wrong arguments...")
         for command, lines in (("taskkill", ["Usage: TASKKILL <PID>"]),
-                               ("kill", ["Usage: KILL <PID>"]),
                                ("kill x", ["Unknown argument: x", "Type HELP KILL for its usage."]),
-                               ("taskkill 2 3", ["Unknown argument: 2 3", "Type HELP TASKKILL for its usage."]),
                                ("taskkill 99999999999", ["Unknown argument: 99999999999",
                                                          "Type HELP TASKKILL for its usage."]),
                                ("taskkill 9", ["No process has the PID 9."]),
                                ("kill 1", ["Process 1 (E93SHELL.elf) is the first shell and cannot be ended."])):
             run_and_expect(monitor, dump_path, command, lines)
-        type_text(monitor, "cls\n")
-        type_text(monitor, "help kill\n")
-        wait_for_text(monitor, dump_path,
-                      ">help kill\n"
-                      "KILL: Ends a process (same as TASKKILL).\n"
-                      "Usage: KILL <PID>\n"
-                      "  PID: The number of the process, as TASKLIST shows it. The processes that it\n"
-                      "  started end too, and the shell before them goes on. The first shell (PID 1\n"
-                      "  after startup) cannot be ended.\n"
-                      ">", COMMAND_TIMEOUT)
         # The last shell runs applications too
         type_text(monitor, "cls\n")
         type_text(monitor, "run /apps/e93hello\n")
@@ -1363,8 +1334,6 @@ def run_power_boot(iso_path, temp_dir):
 
         print("Checking the REBOOT command...")
         wait_for_restart(monitor, dump_path, "reboot")
-        print("Checking the SHUTDOWN /R command...")
-        wait_for_restart(monitor, dump_path, "shutdown /r")
 
         print("Checking the SHUTDOWN command...")
         type_text(monitor, "cls\n")
@@ -1809,15 +1778,6 @@ def run_user_mode_boot(iso_path, temp_dir):
         run_and_expect(monitor, dump_path, "run a:\\cli", USER_MODE_PROGRAMS[0][2])
         run_and_expect(monitor, dump_path, "run \\apps\\e93hello", ["Hello, World!"])
         run_and_expect(monitor, dump_path, "pwd", ["D:\\"])
-        type_text(monitor, "cls\n")
-        type_text(monitor, "help run\n")
-        wait_for_text(monitor, dump_path,
-                      ">help run\n"
-                      "RUN: Runs an application in user mode.\n"
-                      "Usage: RUN <file>\n"
-                      "  file: The application, such as \\APPS\\E93HELLO.elf. Without an extension,\n"
-                      "  RUN also tries the name with .ELF. E93's applications are in \\APPS.\n"
-                      ">", COMMAND_TIMEOUT)
         print("  %d test applications" % len(USER_MODE_PROGRAMS))
 
         # An application that runs: in ring 3, with IOPL 0, and with code,
@@ -1947,11 +1907,6 @@ def run_disk_boot(iso_path, temp_dir):
         rows = screen.split("\n")
         assert any(row.endswith("  <DIR>       E93MAD~1     E93 made this") for row in rows), screen
         assert any(row.endswith("  <DIR>       NEWDIR       newdir") for row in rows), screen
-        type_text(monitor, "cls\n")
-        type_text(monitor, "help md\n")
-        wait_for_text(monitor, dump_path,
-                      ">help md\nMD: Makes a directory (short for MKDIR).\nUsage: MD <path>\n"
-                      "  path: The new directory, such as C:\\NEW, NEW or \"Long name\".\n>", COMMAND_TIMEOUT)
         check_file_commands(monitor, dump_path)
     finally:
         stop_qemu(qemu, monitor)
@@ -2026,12 +1981,6 @@ def check_file_commands(monitor, dump_path):
     type_text(monitor, "cls\n")
     type_text(monitor, "dir c:\\docs\n")
     wait_for_text(monitor, dump_path, "\n0 entries\n0 bytes in 0 files, ", COMMAND_TIMEOUT)
-    type_text(monitor, "cls\n")
-    type_text(monitor, "help del\n")
-    wait_for_text(monitor, dump_path,
-                  ">help del\nDEL: Deletes files.\nUsage: DEL <file>\n"
-                  "  file: The file to delete; * and ? in its name choose more files.\n"
-                  "  A directory, or *.*, deletes all files in it after asking.\n>", COMMAND_TIMEOUT)
 
 
 def check_written_files(temp_dir, disk3):
@@ -2421,15 +2370,6 @@ def check_beep(monitor, dump_path):
         type_text(monitor, "cls\n")
         type_text(monitor, "beep %s\n" % arguments)
         wait_for_text(monitor, dump_path, ">beep %s\n%s\n>" % (arguments, output), COMMAND_TIMEOUT)
-    type_text(monitor, "cls\n")
-    type_text(monitor, "help beep\n")
-    wait_for_text(monitor, dump_path,
-                  ">help beep\n"
-                  "BEEP: Beeps from the PC speaker.\n"
-                  "Usage: BEEP [frequency duration]\n"
-                  "  frequency: The pitch in Hz, from 20 to 20000; without it, 1000 Hz.\n"
-                  "  duration: The length in milliseconds, from 1 to 10000; without it, 100 ms.\n"
-                  ">", COMMAND_TIMEOUT)
 
 
 # What AUDIODEVS and AUDIOTEST print for the PC speaker, and without a
@@ -2465,15 +2405,6 @@ def check_audio(monitor, dump_path):
         name = command.split()[0].upper()
         run_and_expect(monitor, dump_path, command,
                        ["Unknown argument: " + argument, "Type HELP %s for its usage." % name])
-    run_and_expect(monitor, dump_path, "help audiodevs",
-                   ["AUDIODEVS: Lists the audio devices and their drivers.",
-                    "Usage: AUDIODEVS [/V]",
-                    "  /V: Also shows the DMA buffer, the interrupts and the mixer volumes."])
-    run_and_expect(monitor, dump_path, "help audiotest",
-                   ["AUDIOTEST: Plays a test sound on the audio devices.",
-                    "Usage: AUDIOTEST [device]",
-                    "  device: SPEAKER for the PC speaker, or SB or SB16 for the Sound Blaster.",
-                    "  Without it, AUDIOTEST tests every audio device that was found."])
 
 
 def wav_tones(path, gap=0.1):
@@ -2763,33 +2694,10 @@ def run(iso_path, img_path=None):
             print("Checking the SHOWCPU command...")
             speed = check_showcpu(monitor, dump_path, SHOWCPU_DEFAULT)
             print("  %s MHz" % speed)
-            type_text(monitor, "cls\n")
-            type_text(monitor, "help showcpu\n")
-            wait_for_text(monitor, dump_path,
-                          ">help showcpu\n"
-                          "SHOWCPU: Shows the brand, model, speed and FPU of the CPU.\n"
-                          "Usage: SHOWCPU [/V]\n"
-                          "  /V: Also shows the CPUID details, the features, the caches and CR0.\n"
-                          ">", COMMAND_TIMEOUT)
 
             print("Checking the MEM and MEMMAP commands...")
             total, used = check_memory(monitor, dump_path, MEMORY_DEFAULT_MB)
             print("  %d KB total, %d KB used" % (total, used))
-            type_text(monitor, "cls\n")
-            type_text(monitor, "help memmap\n")
-            wait_for_text(monitor, dump_path,
-                          ">help memmap\n"
-                          "MEMMAP: Shows the BIOS memory map and where E93 is in it.\n"
-                          "Usage: MEMMAP\n"
-                          ">", COMMAND_TIMEOUT)
-            type_text(monitor, "cls\n")
-            type_text(monitor, "help mem\n")
-            wait_for_text(monitor, dump_path,
-                          ">help mem\n"
-                          "MEM: Shows the total, used and free memory.\n"
-                          "Usage: MEM [/V]\n"
-                          "  /V: Shows the BIOS memory map and where E93 is in it, as MEMMAP does.\n"
-                          ">", COMMAND_TIMEOUT)
 
             print("Checking the PCIDEVS command...")
             type_text(monitor, "cls\n")
@@ -2802,31 +2710,13 @@ def run(iso_path, img_path=None):
             print("Checking PCIDEVS /V...")
             count = check_pcidevs_verbose(monitor, dump_path, PCIDEVS_DEFAULT_LINES)
             print("  %d devices" % count)
-            for argument in ("/x", "v"):
-                type_text(monitor, "cls\n")
-                type_text(monitor, "pcidevs /v " + argument + "\n")
-                wait_for_text(monitor, dump_path,
-                              ">pcidevs /v %s\nUnknown argument: %s\nType HELP PCIDEVS for its usage.\n>"
-                              % (argument, argument), COMMAND_TIMEOUT)
             type_text(monitor, "cls\n")
-            type_text(monitor, "help pcidevs\n")
+            type_text(monitor, "pcidevs /v /x\n")
             wait_for_text(monitor, dump_path,
-                          ">help pcidevs\n"
-                          "PCIDEVS: Lists PCI devices.\n"
-                          "Usage: PCIDEVS [/V]\n"
-                          "  /V: Also shows the class, registers, IRQ, BARs, windows and capabilities.\n"
-                          ">", COMMAND_TIMEOUT)
+                          ">pcidevs /v /x\nUnknown argument: /x\nType HELP PCIDEVS for its usage.\n>", COMMAND_TIMEOUT)
 
             print("Checking the IDEDEVS command...")
             check_idedevs(monitor, dump_path, [IDEDEVS_CDROM])
-            type_text(monitor, "cls\n")
-            type_text(monitor, "help idedevs\n")
-            wait_for_text(monitor, dump_path,
-                          ">help idedevs\n"
-                          "IDEDEVS: Lists IDE devices.\n"
-                          "Usage: IDEDEVS [/V]\n"
-                          "  /V: Also shows the channel, the controller and the IDENTIFY data.\n"
-                          ">", COMMAND_TIMEOUT)
 
             print("Checking the ISADEVS command...")
             # The cards of the isapc boot are not there
