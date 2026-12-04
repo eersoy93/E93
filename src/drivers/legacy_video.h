@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 EGA, CGA and MDA Driver Header File
+/* DESCRIPTION: E93 EGA, CGA, MDA and MCGA Driver Header File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -12,7 +12,7 @@
 
 #include <stdint.h>
 
-// The video cards before the VGA. Their registers cannot be read, so their
+// The video cards before the VGA, and the MCGA. Their registers cannot be read, so their
 // modes are set by the video BIOS; the console draws into their memory
 // (display.c). The BIOS is called through realmode.c, so the Multiboot
 // information must have been read before.
@@ -22,6 +22,11 @@
 
 // Asks the EGA BIOS for its configuration; FALSE without an EGA
 boolean ega_detect(struct ega_info * info);
+
+// Asks the BIOS for the display combination (INT 10h, AX = 1A00h); FALSE
+// unless the card is an MCGA. mono tells whether its display is
+// monochrome.
+boolean mcga_detect(boolean * mono);
 
 // Whether a 6845 (or the CRT controller of an EGA) answers at the index
 // port: its cursor address register keeps a value written to it

@@ -33,7 +33,7 @@ The sources that E93 was written with.
 - IBM Enhanced Graphics Adapter Technical Reference (INT 10h AH=12h BL=10h and the configuration switches, the BIOS modes 0Dh, 0Eh and 10h)
 - [IBM Professional Graphics Controller (John Elliott, seasip.info)](https://www.seasip.info/VintagePC/pgc.html)
 - [IBM Professional Graphics Controller Technical Reference, 6138161 (minuszerodegrees.net)](http://www.minuszerodegrees.net/oa/OA%20-%20IBM%20Professional%20Graphics%20Controller.pdf): the communication area at C6000h, the FIFO pointers and the hexadecimal commands CX, DISPLA, CLEARS, LUT and IMAGEW
-- [IBM PS/2 Hardware Interface Technical Reference, Video Subsystems (bitsavers)](https://bitsavers.org/pdf/ibm/pc/ps2/42G2193_PS2_Hardware_Interface_Technical_Reference_Video_Subsystems_Sep92.pdf)
+- [IBM PS/2 Hardware Interface Technical Reference, Video Subsystems (bitsavers)](https://bitsavers.org/pdf/ibm/pc/ps2/42G2193_PS2_Hardware_Interface_Technical_Reference_Video_Subsystems_Sep92.pdf): also the MCGA, its modes 11h and 13h at A0000h and its DAC
 - [IBM VGA XGA Technical Reference Manual (bitsavers)](https://bitsavers.org/pdf/ibm/pc/cards/IBM_VGA_XGA_Technical_Reference_Manual_May92.pdf)
 - [Intel 64 and IA-32 Architectures Software Developer's Manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
 - [Intel 8259A Programmable Interrupt Controller Datasheet](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8259A.pdf)
@@ -90,7 +90,7 @@ The sources that E93 was written with.
 - [PCI-to-PCI Bridge Architecture Specification, Revision 1.2 (PCI-SIG)](https://pcisig.com/specifications)
 - [Plantronics ColorPlus (John Elliott, seasip.info)](https://www.seasip.info/VintagePC/plantronics.html)
 - [Plug and Play ISA Specification Version 1.0a](http://www.osdever.net/documents/PNP-ISA-v1.0a.pdf)
-- [Ralf Brown's Interrupt List (INT 10h AX=4F00h-4F09h, INT 15h AH=C0h) and Port List](https://www.cs.cmu.edu/~ralf/files.html)
+- [Ralf Brown's Interrupt List (INT 10h AX=4F00h-4F09h and AX=1A00h with its display codes, INT 15h AH=C0h) and Port List](https://www.cs.cmu.edu/~ralf/files.html)
 - [RapidTables ASCII Table](https://www.rapidtables.com/code/text/ascii-table.html)
 - Rock Ridge Interchange Protocol, IEEE P1282
 - [Rufus FAQ (ISO and DD image modes)](https://github.com/pbatard/rufus/wiki/FAQ)

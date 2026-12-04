@@ -386,6 +386,11 @@ static void reserve_video(void)
         case VIDEO_TYPE_CGA:
             reserve(0x3D0, 0x3DF);
             break;
+        case VIDEO_TYPE_MCGA:
+        case VIDEO_TYPE_MCGA_MONO:
+            reserve(0x3C6, 0x3C9);  // The DAC
+            reserve(0x3D0, 0x3DF);
+            break;
         case VIDEO_TYPE_MDA:
             reserve(0x3B0, 0x3BF);
             break;

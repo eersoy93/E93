@@ -30,7 +30,7 @@ static struct framebuffer framebuffer;
 static struct framebuffer colorplus_planes[2];
 static boolean colorplus = FALSE;
 static boolean mono = FALSE;
-static uint8_t primary = VIDEO_DEVICE_COUNT;  // VGA, EGA, CGA or MDA
+static uint8_t primary = VIDEO_DEVICE_COUNT;  // VGA, MCGA, EGA, CGA or MDA
 static int32_t current = -1;
 
 
@@ -130,16 +130,29 @@ static void add_vga_modes(void)
     }
 }
 
-// The modes of an EGA, CGA or MDA, after those of the other devices
+// The most modes that one of the cards without a VGA has
+#define LEGACY_MODE_LIMIT MCGA_MODE_LIMIT
+
+_Static_assert(EGA_MODE_LIMIT <= LEGACY_MODE_LIMIT && CGA_MODE_LIMIT + COLORPLUS_MODE_LIMIT <= LEGACY_MODE_LIMIT,
+               "LEGACY_MODE_LIMIT is too small");
+
+// The modes of an MCGA, EGA, CGA or MDA, after those of the other devices
 static void add_legacy_modes(void)
 {
     struct display_device * device = &devices[primary];
-    struct video_mode found[CGA_MODE_LIMIT + COLORPLUS_MODE_LIMIT];
+    struct video_mode found[LEGACY_MODE_LIMIT];
     uint8_t count;
 
     device->found = TRUE;
 
-    if (primary == VIDEO_DEVICE_EGA)
+    if (primary == VIDEO_DEVICE_MCGA)
+    {
+        text_add(device->summary, sizeof(device->summary), "64 KB");
+        text_add(device->details, sizeof(device->details), "Display: ");
+        text_add(device->details, sizeof(device->details), mono ? "monochrome" : "color");
+        count = mcga_build_modes(found);
+    }
+    else if (primary == VIDEO_DEVICE_EGA)
     {
         struct ega_info ega;
 
@@ -202,7 +215,8 @@ void display_init(uint8_t primary_device, boolean mono_display)
     mono = mono_display;
     video_list_clear(&modes);
 
-    static char * names[VIDEO_DEVICE_COUNT] = {"VGA", "Super VGA", "8514/A", "XGA", "EGA", "CGA", "MDA", "PGC"};
+    static char * names[VIDEO_DEVICE_COUNT] = {"VGA", "Super VGA", "8514/A", "XGA", "EGA", "CGA", "MDA", "PGC",
+                                                "MCGA"};
 
     for (uint8_t i = 0; i < VIDEO_DEVICE_COUNT; i++)
     {
@@ -240,7 +254,8 @@ void display_init(uint8_t primary_device, boolean mono_display)
         }
     }
 
-    // The 8514/A and the XGA work with a VGA; an EGA, CGA or MDA is alone
+    // The 8514/A and the XGA work with a VGA; an MCGA, EGA, CGA or MDA is
+    // alone
     if (!vga_present)
     {
         if (primary < VIDEO_DEVICE_COUNT)
@@ -416,6 +431,7 @@ static boolean set_device_mode(const struct video_mode * mode, boolean bios_mode
 
             return TRUE;
 
+        case VIDEO_DEVICE_MCGA:
         case VIDEO_DEVICE_EGA:
         case VIDEO_DEVICE_CGA:
         case VIDEO_DEVICE_MDA:
@@ -423,6 +439,13 @@ static boolean set_device_mode(const struct video_mode * mode, boolean bios_mode
             if (!legacy_set_mode((uint8_t) mode->id))
             {
                 return FALSE;
+            }
+
+            // The DAC of the MCGA is that of the VGA: the first 16 entries
+            // get the console colors in mode 13h
+            if (mode->device == VIDEO_DEVICE_MCGA && mode->bpp == 8)
+            {
+                vga_load_palette(style);
             }
 
             // The BIOS does not know the ColorPlus register
@@ -533,7 +556,7 @@ boolean display_set_mode(uint16_t number)
 
     current = number;
 
-    // The BIOS has cleared the memory of an EGA, CGA or MDA mode too, but
+    // The BIOS has cleared the memory of an MCGA, EGA, CGA or MDA mode too, but
     // the console's background is drawn the same way on every device
     if (mode->device != VIDEO_DEVICE_VGA && mode->model != VIDEO_MODEL_TEXT && mode->model != VIDEO_MODEL_ENGINE)
     {

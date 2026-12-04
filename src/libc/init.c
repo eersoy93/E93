@@ -18,7 +18,7 @@
 
 void init(void)
 {
-    // E93 requires an MDA, CGA, EGA or VGA compatible video card
+    // E93 requires an MDA, CGA, EGA, MCGA or VGA compatible video card
     static const char * found[] = {
         [VIDEO_TYPE_VGA] = "Found a VGA compatible video card.",
         [VIDEO_TYPE_MDA] = "Found an MDA compatible video card.",
@@ -26,12 +26,14 @@ void init(void)
         [VIDEO_TYPE_EGA] = "Found an EGA compatible video card.",
         [VIDEO_TYPE_EGA_MONO] = "Found an EGA compatible video card with a monochrome display.",
         [VIDEO_TYPE_CGA] = "Found a CGA compatible video card.",
+        [VIDEO_TYPE_MCGA] = "Found an MCGA compatible video card.",
+        [VIDEO_TYPE_MCGA_MONO] = "Found an MCGA compatible video card with a monochrome display.",
     };
     enum video_types video_type = get_video_type();
 
     if (video_type == VIDEO_TYPE_UNKNOWN)
     {
-        println("E93 requires an MDA, CGA, EGA or VGA compatible video card!", ERROR_COLOR);
+        println("E93 requires an MDA, CGA, EGA, MCGA or VGA compatible video card!", ERROR_COLOR);
         println("Halting the CPU...", ERROR_COLOR);
         halt();
     }

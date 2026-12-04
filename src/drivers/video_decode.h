@@ -13,7 +13,7 @@
 
 // The pure part of the video drivers: the mode list, the VESA BIOS
 // Extensions (VBE) information blocks, the 8514/A and XGA status values,
-// the EGA information, the MDA, CGA, EGA and Plantronics ColorPlus modes,
+// the EGA information, the MDA, CGA, EGA, MCGA and Plantronics ColorPlus modes,
 // the commands of the IBM PGC and the console colors. Nothing here touches the hardware, so the host
 // unit tests can check it.
 
@@ -26,7 +26,8 @@
 #define VIDEO_DEVICE_CGA    5
 #define VIDEO_DEVICE_MDA    6
 #define VIDEO_DEVICE_PGC    7   // IBM Professional Graphics Controller, beside its CGA emulation
-#define VIDEO_DEVICE_COUNT  8
+#define VIDEO_DEVICE_MCGA   8   // IBM MCGA (without a VGA): the modes are set by the video BIOS
+#define VIDEO_DEVICE_COUNT  9
 
 // The largest text console: 1280x1024 with 8x16 characters. The screen
 // driver keeps two arrays of this many cells (4 bytes each).
@@ -81,7 +82,7 @@ struct video_mode
     uint8_t rows;
     uint8_t char_height;     // 8, 14 or 16
     uint16_t id;             // The VGA table index, the VBE mode number, the 8514/A or XGA table
-                             // index, or the BIOS mode number of an EGA, CGA or MDA
+                             // index, or the BIOS mode number of an EGA, CGA, MDA or MCGA
     uint32_t address;        // The framebuffer, window or text memory
     uint32_t pitch;          // Bytes per scan line, or per text row
     struct video_pixel_format format;
@@ -323,6 +324,27 @@ uint8_t cga_build_modes(struct video_mode * modes);
 
 // The mode of an MDA: 80x25 monochrome text (mode 07h). Returns 1.
 uint8_t mda_build_modes(struct video_mode * modes);
+
+
+// IBM MCGA (Multi-Color Graphics Array, the PS/2 Models 25 and 30): the
+// CGA modes with 400 lines, 640x480 with 2 colors (mode 11h) and 320x200
+// with 256 (13h), both with one plane at 0xA0000, and the DAC of the VGA.
+// Its other registers are not those of the VGA, so the video BIOS sets
+// its modes.
+
+#define MCGA_DISPLAY_MONO   0x0B  // Display codes of INT 10h, AX = 1A00h
+#define MCGA_DISPLAY_COLOR  0x0C
+
+// Reads what the BIOS gives back for INT 10h, AX = 1A00h: AL is 1Ah if it
+// has the function, and BL the code of the active display. Returns FALSE
+// unless it is an MCGA; mono tells whether its display is monochrome.
+boolean mcga_decode_display(uint16_t ax, uint16_t bx, boolean * mono);
+
+// The modes of an MCGA: 40x25 and 80x25 text with 8x16 characters (modes
+// 01h and 03h), 320x200 with 4 colors (04h), 640x200 and 640x480 with 2
+// (06h and 11h) and 320x200 with 256 (13h). Returns MCGA_MODE_LIMIT.
+#define MCGA_MODE_LIMIT 6
+uint8_t mcga_build_modes(struct video_mode * modes);
 
 
 // Plantronics ColorPlus: a CGA with 32 KB, whose two extra modes are BIOS
