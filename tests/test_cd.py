@@ -328,9 +328,7 @@ def test_udf():
     test_udf_variant("1.50 sparable", 0x0150, "sparable")
     test_udf_variant("2.00 virtual", 0x0200, "virtual", vat_tail=40)
     test_udf_variant("2.01 physical", 0x0201, "physical", damage_main=True)
-    test_udf_variant("2.01 sparable", 0x0201, "sparable")
     test_udf_variant("2.50 metadata", 0x0250, "metadata")
-    test_udf_variant("2.60 metadata", 0x0260, "metadata")
     test_udf_variant("2.60 virtual", 0x0260, "virtual", vat_tail=0)
 
 

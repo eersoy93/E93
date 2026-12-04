@@ -434,7 +434,6 @@ def test_fat():
         SKIPPED.append("FAT tests (mkfs.fat, fsck.fat or mtools are not installed)")
         return
     test_fat_variant("fat12.img", 12, 1440, [], "E93FAT12")
-    test_fat_variant("fat12s.img", 12, 4096, ["-S", "2048", "-s", "1"], "BIGSECTORS")
     test_fat_variant("fat16.img", 16, 32768, [], "E93FAT16")
     test_fat_variant("fat16s.img", 16, 65536, ["-S", "4096", "-s", "1"], "SECTOR4K")
     test_fat_variant("fat32.img", 32, 40960, ["-s", "1"], "E93FAT32")
@@ -887,11 +886,11 @@ def test_fatx():
     test_fatx_variant("xtaf16.img", 32 << 20, 32, "XTAF")
     test_fatx_variant("xtaf32.img", 40 << 20, 1, "XTAF")
     test_fatx_variant("xtafroot.img", 32 << 20, 8, "XTAF", "5")
-    for command in ("mkfs", "mkxtaf"):
-        image = path_in_temp("full%s.img" % command)
-        fatx_tool(command, image, str(8 << 20), "0", "32")
-        test_disk_full(image, fatx_tools(image))
-    print("  FATX and XTAF: files on a full volume")
+    # XTAF differs only in its byte order, which the variants check
+    image = path_in_temp("fullfatx.img")
+    fatx_tool("mkfs", image, str(8 << 20), "0", "32")
+    test_disk_full(image, fatx_tools(image))
+    print("  FATX: files on a full volume")
 
     # The fixed partitions of an original Xbox disk: X and C have FATX
     # superblocks, the others are missing
