@@ -255,7 +255,7 @@ static struct command commands[] = {
         .description = "Lists or sets the video modes.",
         .usage = "VIDMODE [number | device]",
         .arguments_help = "number: The video mode to set. Without arguments, VIDMODE lists all modes.\n"
-                          "device: The modes of one device: VGA, SVGA, 8514, XGA, EGA, CGA, MDA or PGC."
+                          "device: The modes of one device: VGA, SVGA, 8514, XGA, MCGA, EGA, CGA, MDA or PGC."
     }
 };
 

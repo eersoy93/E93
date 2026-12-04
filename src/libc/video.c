@@ -39,6 +39,7 @@ enum video_types get_video_type(void)
 
     uint8_t video_type_bits = get_video_colored_type();
     boolean vga = is_vga_present();
+    boolean mcga_mono = FALSE;
     struct ega_info ega;
 
     if (vga && (video_type_bits == 0x30 || forced_mono))
@@ -48,6 +49,10 @@ enum video_types get_video_type(void)
     else if (vga)
     {
         video_type = VIDEO_TYPE_VGA;
+    }
+    else if (mcga_detect(&mcga_mono))
+    {
+        video_type = (mcga_mono || forced_mono) ? VIDEO_TYPE_MCGA_MONO : VIDEO_TYPE_MCGA;
     }
     else if (ega_detect(&ega))
     {
@@ -76,6 +81,9 @@ uint8_t video_type_device(enum video_types type)
         case VIDEO_TYPE_VGA:
         case VIDEO_TYPE_VGA_MONO:
             return VIDEO_DEVICE_VGA;
+        case VIDEO_TYPE_MCGA:
+        case VIDEO_TYPE_MCGA_MONO:
+            return VIDEO_DEVICE_MCGA;
         case VIDEO_TYPE_EGA:
         case VIDEO_TYPE_EGA_MONO:
             return VIDEO_DEVICE_EGA;

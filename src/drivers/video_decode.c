@@ -984,6 +984,43 @@ uint8_t mda_build_modes(struct video_mode * modes)
 }
 
 
+// IBM MCGA
+
+boolean mcga_decode_display(uint16_t ax, uint16_t bx, boolean * mono)
+{
+    uint8_t code = (uint8_t) (bx & 0xFF);
+
+    if ((ax & 0xFF) != 0x1A || (code != MCGA_DISPLAY_MONO && code != MCGA_DISPLAY_COLOR))
+    {
+        return FALSE;
+    }
+
+    *mono = (code == MCGA_DISPLAY_MONO);
+    return TRUE;
+}
+
+// A graphics mode with one plane at 0xA0000
+static void mcga_linear_mode(struct video_mode * mode, uint8_t bios_mode, uint8_t bpp, uint16_t width,
+                             uint16_t height)
+{
+    legacy_mode(mode, VIDEO_DEVICE_MCGA, bios_mode, VIDEO_MODEL_PACKED, bpp, width, height, 0);
+    mode->flags = (bpp == 1) ? VIDEO_FLAG_MONO : 0;
+    mode->address = 0xA0000;
+}
+
+uint8_t mcga_build_modes(struct video_mode * modes)
+{
+    legacy_mode(&modes[0], VIDEO_DEVICE_MCGA, 0x01, VIDEO_MODEL_TEXT, 0, 40, 25, 16);
+    legacy_mode(&modes[1], VIDEO_DEVICE_MCGA, 0x03, VIDEO_MODEL_TEXT, 0, 80, 25, 16);
+    legacy_mode(&modes[2], VIDEO_DEVICE_MCGA, 0x04, VIDEO_MODEL_PACKED, 2, 320, 200, 0);
+    legacy_mode(&modes[3], VIDEO_DEVICE_MCGA, 0x06, VIDEO_MODEL_PACKED, 1, 640, 200, 0);
+    modes[3].flags |= VIDEO_FLAG_MONO;
+    mcga_linear_mode(&modes[4], 0x11, 1, 640, 480);
+    mcga_linear_mode(&modes[5], 0x13, 8, 320, 200);
+    return MCGA_MODE_LIMIT;
+}
+
+
 // Plantronics ColorPlus
 
 uint8_t colorplus_build_modes(struct video_mode * modes)

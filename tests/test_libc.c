@@ -4785,6 +4785,43 @@ static void test_legacy_video_decode(void)
     CHECK(modes[0].device == VIDEO_DEVICE_MDA && modes[0].address == 0xB0000 && modes[0].char_height == 14);
 }
 
+static void test_mcga_decode(void)
+{
+    struct video_mode modes[MCGA_MODE_LIMIT];
+    boolean mono = TRUE;
+    char text[16];
+
+    // INT 10h, AX = 1A00h: AL = 1Ah and the display code in BL
+    CHECK(mcga_decode_display(0x001A, 0x000C, &mono) && !mono);
+    CHECK(mcga_decode_display(0x001A, 0x000B, &mono) && mono);
+    CHECK(!mcga_decode_display(0x001A, 0x0008, &mono));     // A VGA with a color display
+    CHECK(!mcga_decode_display(0x1A00, 0x000C, &mono));     // A BIOS without the function
+    CHECK(!mcga_decode_display(0x001A, 0x0004, &mono));     // A CGA
+
+    CHECK(mcga_build_modes(modes) == MCGA_MODE_LIMIT);
+
+    for (uint8_t i = 0; i < MCGA_MODE_LIMIT; i++)
+    {
+        CHECK(modes[i].device == VIDEO_DEVICE_MCGA);
+    }
+
+    CHECK(modes[1].id == 0x03 && modes[1].model == VIDEO_MODEL_TEXT && modes[1].char_height == 16);
+    CHECK(modes[1].address == 0xB8000 && modes[1].pitch == 160);
+    CHECK(modes[2].id == 0x04 && modes[2].bpp == 2 && modes[2].flags == VIDEO_FLAG_LINE_BANKS);
+
+    // Mode 11h: one bit a pixel at 0xA0000, 80x30 characters
+    CHECK(modes[4].id == 0x11 && modes[4].bpp == 1 && modes[4].flags == VIDEO_FLAG_MONO);
+    CHECK(modes[4].address == 0xA0000 && modes[4].pitch == 80 && modes[4].cols == 80 && modes[4].rows == 30);
+    CHECK(video_color_value(0x00, &modes[4]) == 0 && video_color_value(0x07, &modes[4]) == 1);
+
+    // Mode 13h: one byte a pixel; the console colors are the first 16 entries
+    CHECK(modes[5].id == 0x13 && modes[5].bpp == 8 && modes[5].flags == 0 && modes[5].model == VIDEO_MODEL_PACKED);
+    CHECK(modes[5].address == 0xA0000 && modes[5].pitch == 320 && modes[5].cols == 40 && modes[5].rows == 25);
+    CHECK(video_color_value(0x0E, &modes[5]) == 0x0E);
+    video_format_colors(&modes[5], text);
+    CHECK(same(text, "256 colors"));
+}
+
 static void test_colorplus_pgc_decode(void)
 {
     struct video_mode modes[COLORPLUS_MODE_LIMIT];
@@ -4916,6 +4953,7 @@ int main(void)
     test_ibm8514_decode();
     test_xga_decode();
     test_legacy_video_decode();
+    test_mcga_decode();
     test_colorplus_pgc_decode();
     test_acpi_rsdp();
     test_acpi_tables();

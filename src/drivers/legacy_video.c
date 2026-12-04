@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 EGA, CGA and MDA Driver Source File
+/* DESCRIPTION: E93 EGA, CGA, MDA and MCGA Driver Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -46,6 +46,19 @@ boolean ega_detect(struct ega_info * info)
     realmode_interrupt(VIDEO_INTERRUPT, &registers);
 
     return ega_decode_info((uint16_t) registers.ebx, (uint16_t) registers.ecx, info);
+}
+
+boolean mcga_detect(boolean * mono)
+{
+    struct realmode_registers registers;
+
+    // AX = 1A00h: the display combination code, which the PS/2 BIOS of
+    // the MCGA and of the VGA has, the EGA and CGA BIOS not
+    clear_registers(&registers);
+    registers.eax = 0x1A00;
+    realmode_interrupt(VIDEO_INTERRUPT, &registers);
+
+    return mcga_decode_display((uint16_t) registers.eax, (uint16_t) registers.ebx, mono);
 }
 
 static uint8_t crtc_read(uint16_t port, uint8_t index)

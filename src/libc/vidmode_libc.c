@@ -18,7 +18,8 @@
 #include <stdint.h>
 
 // The names that VIDMODE takes for the devices, in VIDEO_DEVICE_ order
-static char * device_arguments[VIDEO_DEVICE_COUNT] = {"VGA", "SVGA", "8514", "XGA", "EGA", "CGA", "MDA", "PGC"};
+static char * device_arguments[VIDEO_DEVICE_COUNT] = {"VGA", "SVGA", "8514", "XGA", "EGA", "CGA", "MDA", "PGC",
+                                                         "MCGA"};
 
 int parse_video_mode_number(char * str)
 {
@@ -88,7 +89,7 @@ static void format_note(const struct video_mode * mode, char text[16])
         strcat(text, "ColorPlus");
     }
     else if (mode->device == VIDEO_DEVICE_EGA || mode->device == VIDEO_DEVICE_CGA ||
-             mode->device == VIDEO_DEVICE_MDA)
+             mode->device == VIDEO_DEVICE_MDA || mode->device == VIDEO_DEVICE_MCGA)
     {
         // The BIOS mode number, such as "mode 0Dh"
         char number[4] = {hex_digits[(mode->id >> 4) & 0x0F], hex_digits[mode->id & 0x0F], 'h', '\0'};

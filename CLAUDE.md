@@ -111,10 +111,14 @@ image (`E93.img`).
   in a Micro Channel slot, or the INMOS XGA and XGA-2 on the ISA bus, whose
   POS registers are at the same ports and which E93 enables as instance 1
   if needed); `framebuffer.c` draws
-  the console in packed-pixel modes. Without a VGA, an EGA, CGA or MDA
-  is found (`libc/video.c`: INT 10h AH=12h BL=10h for the EGA, then the
-  BIOS equipment word and a 6845 at 3B4h or 3D4h) and its modes are set
-  by the video BIOS (`legacy_video.c`), as its registers cannot be read;
+  the console in packed-pixel modes. Without a VGA, an MCGA, EGA, CGA or
+  MDA is found (`libc/video.c`: INT 10h AX=1A00h with display code 0Bh or
+  0Ch for the MCGA, AH=12h BL=10h for the EGA, then the BIOS equipment
+  word and a 6845 at 3B4h or 3D4h) and its modes are set by the video
+  BIOS (`legacy_video.c`), as its registers cannot be read (the MCGA's are
+  not those of the VGA); the MCGA's modes 11h and 13h are drawn by
+  `framebuffer.c` at A0000h, and mode 13h gets the console colors in the
+  first 16 entries of its DAC;
   EGA graphics modes are drawn by `vga.c` (`vga_use_ega_surface()`), CGA
   ones by `framebuffer.c` (the odd scan lines 8 KB after the even ones).
   A Plantronics ColorPlus (a CGA whose memory at BC000h is its own in its

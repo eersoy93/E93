@@ -13,7 +13,7 @@
 int parse_video_mode_number(char * str);
 
 // The VIDMODE command: lists the video modes of all devices or of one
-// (VGA, SVGA, 8514 or XGA), or sets one with its number
+// (VGA, SVGA, 8514, XGA, MCGA, EGA, CGA, MDA or PGC), or sets one with its number
 void video_mode_command(char * arguments);
 
 #endif
