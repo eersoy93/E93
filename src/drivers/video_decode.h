@@ -13,8 +13,8 @@
 
 // The pure part of the video drivers: the mode list, the VESA BIOS
 // Extensions (VBE) information blocks, the 8514/A and XGA status values,
-// the EGA information, the MDA, CGA, EGA, MCGA and Plantronics ColorPlus modes,
-// the commands of the IBM PGC and the console colors. Nothing here touches the hardware, so the host
+// the EGA information, the MDA, CGA, EGA, MCGA, Hercules, Olivetti and
+// Plantronics ColorPlus modes, the commands of the IBM PGC and the console colors. Nothing here touches the hardware, so the host
 // unit tests can check it.
 
 // The video devices, in the order that VIDMODE lists them
@@ -27,7 +27,9 @@
 #define VIDEO_DEVICE_MDA    6
 #define VIDEO_DEVICE_PGC    7   // IBM Professional Graphics Controller, beside its CGA emulation
 #define VIDEO_DEVICE_MCGA   8   // IBM MCGA (without a VGA): the modes are set by the video BIOS
-#define VIDEO_DEVICE_COUNT  9
+#define VIDEO_DEVICE_HERCULES 9 // Hercules Graphics Card (Plus) and InColor Card, in place of an MDA
+#define VIDEO_DEVICE_OLIVETTI 10 // Olivetti M24 (AT&T 6300) video and the OGC, in place of a CGA
+#define VIDEO_DEVICE_COUNT  11
 
 // The largest text console: 1280x1024 with 8x16 characters. The screen
 // driver keeps two arrays of this many cells (4 bytes each).
@@ -56,7 +58,7 @@
 #define VIDEO_FLAG_INTERLACED  0x08
 #define VIDEO_FLAG_LSB_FIRST   0x10  // 1 and 4 bits per pixel: the first pixel in the low bits
 #define VIDEO_FLAG_BANKED      0x20  // A 64 KB window with banks (XGA)
-#define VIDEO_FLAG_LINE_BANKS  0x40  // The odd scan lines are 8 KB after the even ones (CGA)
+#define VIDEO_FLAG_LINE_BANKS  0x40  // The scan lines are in banks 8 KB apart (video_line_banks())
 #define VIDEO_FLAG_TWO_PLANES  0x80  // Two planes 16 KB apart, each with half of the bits (ColorPlus)
 
 // The bit fields of a direct color pixel
@@ -82,7 +84,8 @@ struct video_mode
     uint8_t rows;
     uint8_t char_height;     // 8, 14 or 16
     uint16_t id;             // The VGA table index, the VBE mode number, the 8514/A or XGA table
-                             // index, or the BIOS mode number of an EGA, CGA, MDA or MCGA
+                             // index, or the BIOS mode number of an EGA, CGA, MDA, MCGA,
+                             // Hercules or Olivetti mode (0 for the Hercules graphics mode)
     uint32_t address;        // The framebuffer, window or text memory
     uint32_t pitch;          // Bytes per scan line, or per text row
     struct video_pixel_format format;
@@ -112,6 +115,11 @@ uint16_t video_list_device_count(const struct video_mode_list * list, uint8_t de
 // Sets the text console of a graphics mode: 8x16 characters from 400
 // lines up, 8x8 below
 void video_set_console_size(struct video_mode * mode);
+
+// How many banks the scan lines of a mode are in, line y in bank y % n,
+// 8 KB apart: 1 without VIDEO_FLAG_LINE_BANKS, 2 with 200 lines (CGA) and
+// 4 with more (Hercules and Olivetti)
+uint8_t video_line_banks(const struct video_mode * mode);
 
 // Writes "80x25 text" or "640x480". Needs 16 bytes.
 void video_format_resolution(const struct video_mode * mode, char text[16]);
@@ -345,6 +353,55 @@ boolean mcga_decode_display(uint16_t ax, uint16_t bx, boolean * mono);
 // (06h and 11h) and 320x200 with 256 (13h). Returns MCGA_MODE_LIMIT.
 #define MCGA_MODE_LIMIT 6
 uint8_t mcga_build_modes(struct video_mode * modes);
+
+
+// Hercules Graphics Card, Graphics Card Plus and InColor Card: an MDA with
+// 64 KB (256 KB in four planes on the InColor) and a 720x348 graphics
+// mode, which the BIOS does not know. Its scan lines are in four banks at
+// 0xB0000, 90 bytes each. On the InColor a byte written to the memory
+// sets its 8 pixels in all planes: set bits to the foreground color of the
+// read/write color register, the others to the background color.
+
+#define HERCULES_NONE       0   // The kinds of card
+#define HERCULES_GRAPHICS   1
+#define HERCULES_PLUS       2
+#define HERCULES_INCOLOR    3
+
+// The kind of card from the identification bits (4-6) of its status
+// register (3BAh): 001b for the Plus, 101b for the InColor
+uint8_t hercules_decode_id(uint8_t status);
+
+// "Hercules Graphics Card", "Hercules Graphics Card Plus" or "Hercules
+// InColor Card"
+char * hercules_card_name(uint8_t card);
+
+// The modes: 80x25 monochrome text (BIOS mode 07h) and 720x348 graphics,
+// monochrome or with 16 colors on the InColor. Returns
+// HERCULES_MODE_LIMIT.
+#define HERCULES_MODE_LIMIT 2
+uint8_t hercules_build_modes(uint8_t card, struct video_mode * modes);
+
+
+// Olivetti M24 and AT&T 6300 video, and the Olivetti Graphics Card (OGC):
+// a CGA with 32 KB, characters of 16 scan lines on a 400-line display and
+// a 640x400 mode with 2 colors (mode 40h of the M24 BIOS), which is BIOS
+// mode 06h with bit 0 of the control register (3DEh) set. Its scan lines
+// are in four banks at 0xB8000. Bits 4-5 of its status register (3DAh)
+// are 10b with a color display, which a CGA does not give.
+
+#define OLIVETTI_CONTROL_PORT  0x3DE
+#define OLIVETTI_CONTROL_400   0x01  // 640x400 graphics
+#define OLIVETTI_MODE_400      0x40
+
+// Whether the status register (3DAh) is that of an Olivetti card with a
+// color display
+boolean olivetti_decode_status(uint8_t status);
+
+// The modes: 40x25 and 80x25 text (modes 01h and 03h), 320x200 with 4
+// colors (04h), 640x200 with 2 (06h) and 640x400 with 2 (40h). Returns
+// OLIVETTI_MODE_LIMIT.
+#define OLIVETTI_MODE_LIMIT 5
+uint8_t olivetti_build_modes(struct video_mode * modes);
 
 
 // Plantronics ColorPlus: a CGA with 32 KB, whose two extra modes are BIOS

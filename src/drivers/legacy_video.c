@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 EGA, CGA, MDA and MCGA Driver Source File
+/* DESCRIPTION: E93 EGA, CGA, MDA, MCGA and Olivetti Driver Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -111,6 +111,27 @@ boolean legacy_set_mode(uint8_t bios_mode)
     asm("" : "+r"(address));
 
     return (*(volatile uint8_t *) address & 0x7F) == bios_mode;
+}
+
+// The CGA status register, whose bits 4-7 the Olivetti cards use too
+#define CGA_STATUS_PORT 0x3DA
+
+boolean olivetti_detect(void)
+{
+    for (uint8_t i = 0; i < 4; i++)
+    {
+        if (!olivetti_decode_status(port_byte_in(CGA_STATUS_PORT)))
+        {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+void olivetti_set_control(uint8_t value)
+{
+    port_byte_out(OLIVETTI_CONTROL_PORT, value);
 }
 
 void colorplus_set_register(uint8_t value)

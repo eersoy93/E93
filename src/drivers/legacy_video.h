@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 EGA, CGA, MDA and MCGA Driver Header File
+/* DESCRIPTION: E93 EGA, CGA, MDA, MCGA and Olivetti Driver Header File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -44,5 +44,14 @@ boolean colorplus_detect(void);
 // Writes the ColorPlus mode register (COLORPLUS_ of video_decode.h, or 0
 // for the modes of the CGA)
 void colorplus_set_register(uint8_t value);
+
+// Whether the CGA is the video of an Olivetti M24 or AT&T 6300, or an
+// Olivetti Graphics Card, with a color display: its status register says so
+// (olivetti_decode_status()) each time it is read
+boolean olivetti_detect(void);
+
+// Writes the Olivetti control register (OLIVETTI_CONTROL_400, or 0 for the
+// modes of the CGA)
+void olivetti_set_control(uint8_t value);
 
 #endif

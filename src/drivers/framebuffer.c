@@ -14,6 +14,9 @@
 
 #define BANK_SIZE 0x10000
 
+// The distance of the banks of scan lines
+#define LINE_BANK_SIZE 0x2000
+
 static struct framebuffer * current = NULL;
 static uint32_t current_bank = 0xFFFFFFFF;
 
@@ -28,9 +31,9 @@ static uint32_t pixel_bytes(uint32_t pixels)
 // The offset of a scan line
 static uint32_t line_offset(uint32_t y)
 {
-    if (current->odd_lines != 0)
+    if (current->line_banks > 1)
     {
-        return (y & 1) * current->odd_lines + (y >> 1) * current->pitch;
+        return (y % current->line_banks) * LINE_BANK_SIZE + (y / current->line_banks) * current->pitch;
     }
 
     return y * current->pitch;

@@ -7,6 +7,7 @@
 #include "display.h"
 
 #include "framebuffer.h"
+#include "hercules.h"
 #include "ibm8514.h"
 #include "legacy_video.h"
 #include "pgc.h"
@@ -29,8 +30,9 @@ static struct vbe_info vbe;
 static struct framebuffer framebuffer;
 static struct framebuffer colorplus_planes[2];
 static boolean colorplus = FALSE;
+static uint8_t hercules = HERCULES_NONE;
 static boolean mono = FALSE;
-static uint8_t primary = VIDEO_DEVICE_COUNT;  // VGA, MCGA, EGA, CGA or MDA
+static uint8_t primary = VIDEO_DEVICE_COUNT;  // VGA, MCGA, EGA, CGA, MDA, Hercules or Olivetti
 static int32_t current = -1;
 
 
@@ -133,10 +135,12 @@ static void add_vga_modes(void)
 // The most modes that one of the cards without a VGA has
 #define LEGACY_MODE_LIMIT MCGA_MODE_LIMIT
 
-_Static_assert(EGA_MODE_LIMIT <= LEGACY_MODE_LIMIT && CGA_MODE_LIMIT + COLORPLUS_MODE_LIMIT <= LEGACY_MODE_LIMIT,
+_Static_assert(EGA_MODE_LIMIT <= LEGACY_MODE_LIMIT && CGA_MODE_LIMIT + COLORPLUS_MODE_LIMIT <= LEGACY_MODE_LIMIT &&
+               HERCULES_MODE_LIMIT <= LEGACY_MODE_LIMIT && OLIVETTI_MODE_LIMIT <= LEGACY_MODE_LIMIT,
                "LEGACY_MODE_LIMIT is too small");
 
-// The modes of an MCGA, EGA, CGA or MDA, after those of the other devices
+// The modes of an MCGA, EGA, CGA, MDA, Hercules or Olivetti card, after
+// those of the other devices
 static void add_legacy_modes(void)
 {
     struct display_device * device = &devices[primary];
@@ -166,6 +170,25 @@ static void add_legacy_modes(void)
         text_add(device->details, sizeof(device->details), "Display: ");
         text_add(device->details, sizeof(device->details), ega_display_name(&ega));
         count = ega_build_modes(&ega, found);
+    }
+    else if (primary == VIDEO_DEVICE_HERCULES)
+    {
+        hercules = hercules_detect();
+
+        if (hercules == HERCULES_NONE)
+        {
+            device->found = FALSE;
+            return;
+        }
+
+        text_add(device->summary, sizeof(device->summary), hercules_card_name(hercules));
+        text_add(device->summary, sizeof(device->summary), (hercules == HERCULES_INCOLOR) ? ", 256 KB" : ", 64 KB");
+        count = hercules_build_modes(hercules, found);
+    }
+    else if (primary == VIDEO_DEVICE_OLIVETTI)
+    {
+        text_add(device->summary, sizeof(device->summary), "32 KB");
+        count = olivetti_build_modes(found);
     }
     else if (primary == VIDEO_DEVICE_CGA)
     {
@@ -216,7 +239,7 @@ void display_init(uint8_t primary_device, boolean mono_display)
     video_list_clear(&modes);
 
     static char * names[VIDEO_DEVICE_COUNT] = {"VGA", "Super VGA", "8514/A", "XGA", "EGA", "CGA", "MDA", "PGC",
-                                                "MCGA"};
+                                                "MCGA", "Hercules", "Olivetti"};
 
     for (uint8_t i = 0; i < VIDEO_DEVICE_COUNT; i++)
     {
@@ -254,8 +277,8 @@ void display_init(uint8_t primary_device, boolean mono_display)
         }
     }
 
-    // The 8514/A and the XGA work with a VGA; an MCGA, EGA, CGA or MDA is
-    // alone
+    // The 8514/A and the XGA work with a VGA; an MCGA, EGA, CGA, MDA,
+    // Hercules or Olivetti card is alone
     if (!vga_present)
     {
         if (primary < VIDEO_DEVICE_COUNT)
@@ -331,7 +354,7 @@ uint16_t display_default_mode(void)
         return mono ? VGA_MODE_MONO_DEFAULT : VGA_MODE_DEFAULT;
     }
 
-    // The 80x25 text mode of an EGA, CGA or MDA
+    // The 80x25 text mode of the other cards
     for (uint16_t i = 0; i < modes.count; i++)
     {
         if (modes.modes[i].model == VIDEO_MODEL_TEXT && modes.modes[i].cols == 80)
@@ -353,11 +376,18 @@ const struct video_mode * display_find_mode(int32_t number)
     return &modes.modes[number];
 }
 
+// The InColor's graphics mode: the console writes one bit a pixel, which
+// the card turns into the foreground or background color of its register
+static boolean incolor_mode(const struct video_mode * mode)
+{
+    return mode->device == VIDEO_DEVICE_HERCULES && mode->bpp == 4;
+}
+
 static void use_framebuffer(const struct video_mode * mode)
 {
     framebuffer.base = (volatile uint8_t *) (uintptr_t) mode->address;
     framebuffer.pitch = mode->pitch;
-    framebuffer.odd_lines = (mode->flags & VIDEO_FLAG_LINE_BANKS) ? 0x2000 : 0;
+    framebuffer.line_banks = video_line_banks(mode);
     framebuffer.width = mode->width;
     framebuffer.height = mode->height;
     framebuffer.bpp = mode->bpp;
@@ -368,6 +398,14 @@ static void use_framebuffer(const struct video_mode * mode)
     for (uint8_t color = 0; color < 16; color++)
     {
         framebuffer.pixels[color] = video_color_value(color, mode);
+    }
+
+    // The set bits get the foreground (attribute 0Fh is drawn)
+    if (incolor_mode(mode))
+    {
+        framebuffer.bpp = 1;
+        framebuffer.pixels[0x00] = 0;
+        framebuffer.pixels[0x0F] = 1;
     }
 
     framebuffer_use(&framebuffer);
@@ -383,7 +421,7 @@ static void use_colorplus_planes(const struct video_mode * mode)
 
         surface->base = (volatile uint8_t *) (uintptr_t) (mode->address + plane * COLORPLUS_PLANE_SIZE);
         surface->pitch = mode->pitch;
-        surface->odd_lines = 0x2000;
+        surface->line_banks = 2;
         surface->width = mode->width;
         surface->height = mode->height;
         surface->bpp = (uint8_t) (mode->bpp / 2);
@@ -469,6 +507,37 @@ static boolean set_device_mode(const struct video_mode * mode, boolean bios_mode
 
             return TRUE;
 
+        case VIDEO_DEVICE_HERCULES:
+            if (mode->model == VIDEO_MODEL_TEXT)
+            {
+                return hercules_set_text_mode();
+            }
+
+            hercules_set_graphics_mode(hercules == HERCULES_INCOLOR);
+            use_framebuffer(mode);
+            return TRUE;
+
+        case VIDEO_DEVICE_OLIVETTI:
+            // The 640x400 mode is the 640x200 one with twice the lines
+            olivetti_set_control(0);
+
+            if (!legacy_set_mode((mode->id == OLIVETTI_MODE_400) ? 0x06 : (uint8_t) mode->id))
+            {
+                return FALSE;
+            }
+
+            if (mode->id == OLIVETTI_MODE_400)
+            {
+                olivetti_set_control(OLIVETTI_CONTROL_400);
+            }
+
+            if (mode->model == VIDEO_MODEL_PACKED)
+            {
+                use_framebuffer(mode);
+            }
+
+            return TRUE;
+
         case VIDEO_DEVICE_PGC:
             return pgc_set_mode(mode);
 
@@ -544,6 +613,17 @@ boolean display_set_mode(uint16_t number)
                 colorplus_set_register(0);
             }
 
+            if (primary == VIDEO_DEVICE_OLIVETTI)
+            {
+                olivetti_set_control(0);
+            }
+
+            if (primary == VIDEO_DEVICE_HERCULES)
+            {
+                hercules_set_text_mode();
+                return FALSE;
+            }
+
             legacy_set_mode((uint8_t) display_find_mode(current)->id);
             return FALSE;
         }
@@ -557,7 +637,8 @@ boolean display_set_mode(uint16_t number)
     current = number;
 
     // The BIOS has cleared the memory of an MCGA, EGA, CGA or MDA mode too, but
-    // the console's background is drawn the same way on every device
+    // the console's background is drawn the same way on every device (and
+    // the Hercules graphics mode is not set by the BIOS)
     if (mode->device != VIDEO_DEVICE_VGA && mode->model != VIDEO_MODEL_TEXT && mode->model != VIDEO_MODEL_ENGINE)
     {
         display_fill(0);
@@ -653,6 +734,13 @@ void display_draw_char(int col, int row, uint32_t character, uint8_t attribute, 
         return;
     }
 
+    if (incolor_mode(mode))
+    {
+        hercules_incolor_set_colors(attribute & 0x0F, (attribute >> 4) & 0x07);
+        framebuffer_draw_char(col, row, character, 0x0F, cursor);
+        return;
+    }
+
     switch (mode->model)
     {
         case VIDEO_MODEL_PACKED:
@@ -687,6 +775,13 @@ void display_fill(uint8_t color)
             framebuffer_fill(color);
         }
 
+        return;
+    }
+
+    if (incolor_mode(mode))
+    {
+        hercules_incolor_set_colors(color, color);
+        framebuffer_fill(0);
         return;
     }
 

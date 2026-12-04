@@ -4822,6 +4822,42 @@ static void test_mcga_decode(void)
     CHECK(same(text, "256 colors"));
 }
 
+static void test_hercules_olivetti_decode(void)
+{
+    struct video_mode modes[OLIVETTI_MODE_LIMIT];
+    char text[16];
+
+    // The identification bits of the status register; bit 7 is the retrace
+    CHECK(hercules_decode_id(0x00) == HERCULES_GRAPHICS && hercules_decode_id(0xF0) == HERCULES_GRAPHICS);
+    CHECK(hercules_decode_id(0x90) == HERCULES_PLUS && hercules_decode_id(0x5F) == HERCULES_INCOLOR);
+    CHECK(same(hercules_card_name(HERCULES_INCOLOR), "Hercules InColor Card"));
+    CHECK(same(hercules_card_name(HERCULES_PLUS), "Hercules Graphics Card Plus"));
+
+    // 720x348 in four banks of scan lines at 0xB0000, 90x43 characters
+    CHECK(hercules_build_modes(HERCULES_GRAPHICS, modes) == HERCULES_MODE_LIMIT);
+    CHECK(modes[0].id == 0x07 && modes[0].address == 0xB0000 && modes[0].device == VIDEO_DEVICE_HERCULES);
+    CHECK(modes[1].model == VIDEO_MODEL_PACKED && modes[1].bpp == 1 && modes[1].address == 0xB0000);
+    CHECK(modes[1].flags == (VIDEO_FLAG_LINE_BANKS | VIDEO_FLAG_MONO) && modes[1].pitch == 90);
+    CHECK(modes[1].cols == 90 && modes[1].rows == 43 && modes[1].char_height == 8);
+    CHECK(video_line_banks(&modes[1]) == 4 && video_line_banks(&modes[0]) == 1);
+    CHECK(hercules_build_modes(HERCULES_INCOLOR, modes) == HERCULES_MODE_LIMIT);
+    CHECK(modes[1].bpp == 4 && modes[1].flags == VIDEO_FLAG_LINE_BANKS && modes[1].pitch == 90);
+    video_format_colors(&modes[1], text);
+    CHECK(same(text, "16 colors"));
+
+    // Bits 4-5 of 3DAh are 10b with a color display
+    CHECK(olivetti_decode_status(0x20) && olivetti_decode_status(0xE9));
+    CHECK(!olivetti_decode_status(0x00) && !olivetti_decode_status(0xF0) && !olivetti_decode_status(0x10));
+
+    // Mode 40h: 640x400 in four banks at 0xB8000; mode 06h has two
+    CHECK(olivetti_build_modes(modes) == OLIVETTI_MODE_LIMIT);
+    CHECK(modes[1].id == 0x03 && modes[1].char_height == 16 && modes[1].device == VIDEO_DEVICE_OLIVETTI);
+    CHECK(modes[3].id == 0x06 && video_line_banks(&modes[3]) == 2);
+    CHECK(modes[4].id == 0x40 && modes[4].height == 400 && modes[4].pitch == 80 && modes[4].address == 0xB8000);
+    CHECK(modes[4].flags == (VIDEO_FLAG_LINE_BANKS | VIDEO_FLAG_MONO) && video_line_banks(&modes[4]) == 4);
+    CHECK(modes[4].cols == 80 && modes[4].rows == 25 && modes[4].char_height == 16);
+}
+
 static void test_colorplus_pgc_decode(void)
 {
     struct video_mode modes[COLORPLUS_MODE_LIMIT];
@@ -4954,6 +4990,7 @@ int main(void)
     test_xga_decode();
     test_legacy_video_decode();
     test_mcga_decode();
+    test_hercules_olivetti_decode();
     test_colorplus_pgc_decode();
     test_acpi_rsdp();
     test_acpi_tables();

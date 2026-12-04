@@ -11,12 +11,13 @@
 
 // Draws the text console into packed pixel memory: a linear framebuffer
 // (VBE), a window of 64 KB whose bank is chosen by set_bank (XGA), or the
-// memory of a CGA, whose odd scan lines are in a bank of their own.
+// memory of a CGA, Hercules or Olivetti card, whose scan lines are in two
+// or four banks 8 KB apart.
 struct framebuffer
 {
     volatile uint8_t * base;
     uint32_t pitch;              // Bytes per scan line
-    uint32_t odd_lines;          // The offset of the odd scan lines (CGA), or 0 when they follow the even ones
+    uint8_t line_banks;          // Line y is in bank y % line_banks (1, 2 or 4), 8 KB apart
     uint16_t width;
     uint16_t height;
     uint8_t bpp;                 // 1, 2, 4, 8, 15, 16, 24 or 32

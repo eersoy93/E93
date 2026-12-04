@@ -28,6 +28,9 @@ void init(void)
         [VIDEO_TYPE_CGA] = "Found a CGA compatible video card.",
         [VIDEO_TYPE_MCGA] = "Found an MCGA compatible video card.",
         [VIDEO_TYPE_MCGA_MONO] = "Found an MCGA compatible video card with a monochrome display.",
+        [VIDEO_TYPE_HERCULES] = "Found a Hercules compatible video card.",
+        [VIDEO_TYPE_HERCULES_INCOLOR] = "Found a Hercules InColor compatible video card.",
+        [VIDEO_TYPE_OLIVETTI] = "Found an Olivetti compatible video card.",
     };
     enum video_types video_type = get_video_type();
 

@@ -106,6 +106,16 @@ void video_set_console_size(struct video_mode * mode)
     mode->rows = (uint8_t) (mode->height / mode->char_height);
 }
 
+uint8_t video_line_banks(const struct video_mode * mode)
+{
+    if (!(mode->flags & VIDEO_FLAG_LINE_BANKS))
+    {
+        return 1;
+    }
+
+    return (mode->height > 200) ? 4 : 2;
+}
+
 void video_format_resolution(const struct video_mode * mode, char text[16])
 {
     uint32_t position = text_put_number(text, 0, 16, mode->width);
@@ -927,7 +937,8 @@ static void legacy_mode(struct video_mode * mode, uint8_t device, uint8_t bios_m
     }
     else
     {
-        // The even scan lines at 0xB8000 and the odd ones at 0xBA000
+        // The even scan lines at 0xB8000 and the odd ones at 0xBA000 (or
+        // four banks with more than 200 lines)
         mode->flags = VIDEO_FLAG_LINE_BANKS;
         mode->address = 0xB8000;
         mode->pitch = (uint32_t) width * bpp / 8;
@@ -1018,6 +1029,74 @@ uint8_t mcga_build_modes(struct video_mode * modes)
     mcga_linear_mode(&modes[4], 0x11, 1, 640, 480);
     mcga_linear_mode(&modes[5], 0x13, 8, 320, 200);
     return MCGA_MODE_LIMIT;
+}
+
+
+// Hercules
+
+uint8_t hercules_decode_id(uint8_t status)
+{
+    switch (status & 0x70)
+    {
+        case 0x10:
+            return HERCULES_PLUS;
+        case 0x50:
+            return HERCULES_INCOLOR;
+        default:
+            return HERCULES_GRAPHICS;
+    }
+}
+
+char * hercules_card_name(uint8_t card)
+{
+    switch (card)
+    {
+        case HERCULES_PLUS:
+            return "Hercules Graphics Card Plus";
+        case HERCULES_INCOLOR:
+            return "Hercules InColor Card";
+        default:
+            return "Hercules Graphics Card";
+    }
+}
+
+uint8_t hercules_build_modes(uint8_t card, struct video_mode * modes)
+{
+    boolean incolor = (card == HERCULES_INCOLOR);
+
+    mono_text_mode(&modes[0], VIDEO_DEVICE_HERCULES);
+
+    // 90 bytes a scan line (in each plane of the InColor)
+    legacy_mode(&modes[1], VIDEO_DEVICE_HERCULES, 0, VIDEO_MODEL_PACKED, incolor ? 4 : 1, 720, 348, 0);
+    modes[1].address = 0xB0000;
+    modes[1].pitch = 90;
+
+    if (!incolor)
+    {
+        modes[1].flags |= VIDEO_FLAG_MONO;
+    }
+
+    return HERCULES_MODE_LIMIT;
+}
+
+
+// Olivetti
+
+boolean olivetti_decode_status(uint8_t status)
+{
+    return (status & 0x30) == 0x20;
+}
+
+uint8_t olivetti_build_modes(struct video_mode * modes)
+{
+    legacy_mode(&modes[0], VIDEO_DEVICE_OLIVETTI, 0x01, VIDEO_MODEL_TEXT, 0, 40, 25, 16);
+    legacy_mode(&modes[1], VIDEO_DEVICE_OLIVETTI, 0x03, VIDEO_MODEL_TEXT, 0, 80, 25, 16);
+    legacy_mode(&modes[2], VIDEO_DEVICE_OLIVETTI, 0x04, VIDEO_MODEL_PACKED, 2, 320, 200, 0);
+    legacy_mode(&modes[3], VIDEO_DEVICE_OLIVETTI, 0x06, VIDEO_MODEL_PACKED, 1, 640, 200, 0);
+    legacy_mode(&modes[4], VIDEO_DEVICE_OLIVETTI, OLIVETTI_MODE_400, VIDEO_MODEL_PACKED, 1, 640, 400, 0);
+    modes[3].flags |= VIDEO_FLAG_MONO;
+    modes[4].flags |= VIDEO_FLAG_MONO;
+    return OLIVETTI_MODE_LIMIT;
 }
 
 
