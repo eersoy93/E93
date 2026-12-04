@@ -84,14 +84,15 @@ image (`E93.img`).
   "E93 (80x25 Text, RAM Disk)" of `grub.cfg` also loads
   `/boot/ramdisk.img` as the module `RAMDISK.IMG` (found by its name with
   `boot_module_find()` of `src/kernel/boot_module.c`, as the shell is).
-  The image is a 1 MB FAT12 volume without a partition table, with the
+  The image is a 64 MB FAT16 volume without a partition table, with the
   shell and the applications in `/apps`, made by `src/Makefile` with
   mkfs.fat and mtools (`build/ramdisk.img`) and copied to both images.
   The kernel keeps the heap from giving its memory and registers it as a
   block device (`BLOCK_KIND_RAM`) that is read and written in that memory,
   after the CD-ROM drive; it always gets `Z:` (`vfs_add_ram_disk()`), and
   the other volumes end at `Y:`. MEM and MEMMAP count it with the boot
-  modules.
+  modules. The RAM disk entry needs more than 64 MB of RAM (the other
+  entries still need only 4 MB).
 - GRUB 2 needs 4 MB of RAM to load E93, so 4 MB is the least that E93
   supports.
 - `src/data/pci.ids` is the PCI ID database from https://pci-ids.ucw.cz/,

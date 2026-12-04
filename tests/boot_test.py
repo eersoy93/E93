@@ -2621,7 +2621,7 @@ def run_ramdisk_boot(img_path, temp_dir):
         monitor.command("sendkey ret")
         wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
         rows = command_rows(monitor, dump_path, "drives")
-        assert re.fullmatch(r"Z: +FAT12 +.+ +RAMDISK +RAM disk", drives_row(rows, "Z:")), "\n".join(rows)
+        assert re.fullmatch(r"Z: +FAT16 +.+ +RAMDISK +RAM disk", drives_row(rows, "Z:")), "\n".join(rows)
         assert rows[-1] == "Current drive: C:", "\n".join(rows)
         run_and_expect(monitor, dump_path, "run z:\\apps\\e93hello", ["Hello, World!"])
         for command, output in (("newfile z:\\note.txt Hello from the RAM disk", []),
