@@ -193,7 +193,10 @@ image (`E93.img`).
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
   checked), and boots `E93.img` as a hard disk. The other CPUs, memory
   sizes, video devices, older Sound Blasters and boots of the images as
-  other disks were left out to keep the test short.
+  other disks were left out to keep the test short. The unit tests check
+  each file system variant once: the FAT sector sizes 4096 and 1024 (not
+  2048), a full FATX volume (XTAF differs only in its byte order) and one
+  UDF revision of each partition type besides the special ones.
   `make -C tests sanitize` runs the host tests with ASan and UBSan.
 - `make run`, `make run-iso` and `make run-img` open QEMU with
   `-display sdl`, through XWayland (`SDL_VIDEODRIVER=x11`), as the window
