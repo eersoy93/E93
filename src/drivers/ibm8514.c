@@ -398,3 +398,8 @@ void ibm8514_scroll_up(void)
     word_out(PORT_GP_STAT_CMD, CMD_BITBLT | CMD_INC_Y | CMD_INC_X | CMD_DRAW | CMD_WRITE);
     wait_idle();
 }
+
+void ibm8514_fill_rect(uint16_t x, uint16_t y, uint16_t width, uint16_t height, uint8_t color)
+{
+    fill_rectangle(x, y, width, height, color);
+}

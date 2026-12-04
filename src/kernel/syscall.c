@@ -12,6 +12,7 @@
 #include "command_service.h"
 #include "process.h"
 #include "../cpu/usermode.h"
+#include "../drivers/graphics.h"
 #include "../drivers/screen.h"
 #include "../libc/boolean.h"
 #include "../libc/io.h"
@@ -76,6 +77,62 @@ static uint32_t write_text(struct user_program * program, uint32_t offset, uint3
     }
 
     return length;
+}
+
+// The x in bits 0-15 and the y in bits 16-31 of a register, signed
+static int32_t low_half(uint32_t value)
+{
+    return (int16_t) (value & 0xFFFF);
+}
+
+static int32_t high_half(uint32_t value)
+{
+    return (int16_t) (value >> 16);
+}
+
+// The graphics calls, which applications make (not the shells)
+static uint32_t graphics_call(struct user_program * program, registers_struct_type * registers)
+{
+    if (app_loader_shell_level(program) != 0)
+    {
+        return E93_SYS_ERROR;
+    }
+
+    switch (registers->eax)
+    {
+        case E93_SYS_GFX_INFO:
+        {
+            if (!usermode_check(program, registers->ebx, sizeof(struct e93_gfx_info)))
+            {
+                return E93_SYS_ERROR;
+            }
+
+            graphics_info((struct e93_gfx_info *) (uintptr_t) (program->base + registers->ebx));
+            return 0;
+        }
+
+        case E93_SYS_GFX_SET_MODE:
+        {
+            int32_t mode = graphics_set_mode(registers->ebx);
+
+            return (mode < 0) ? E93_SYS_ERROR : (uint32_t) mode;
+        }
+
+        case E93_SYS_GFX_FILL_RECT:
+            return graphics_fill_rect(low_half(registers->ebx), high_half(registers->ebx),
+                                      (int32_t) (registers->ecx & 0xFFFF), (int32_t) (registers->ecx >> 16),
+                                      (uint8_t) registers->edx) ? 0 : E93_SYS_ERROR;
+
+        default:
+            if (!copy_text(program, registers->ecx, command_arguments, sizeof(command_arguments)))
+            {
+                return E93_SYS_ERROR;
+            }
+
+            return graphics_draw_text(low_half(registers->ebx), high_half(registers->ebx), command_arguments,
+                                      (uint8_t) registers->edx, (uint8_t) (registers->edx >> 8),
+                                      (registers->edx & E93_GFX_TRANSPARENT) != 0) ? 0 : E93_SYS_ERROR;
+    }
 }
 
 void syscall_handler(registers_struct_type * registers)
@@ -178,6 +235,13 @@ void syscall_handler(registers_struct_type * registers)
 
             break;
         }
+
+        case E93_SYS_GFX_INFO:
+        case E93_SYS_GFX_SET_MODE:
+        case E93_SYS_GFX_FILL_RECT:
+        case E93_SYS_GFX_TEXT:
+            result = graphics_call(program, registers);
+            break;
 
         default:
             break;

@@ -66,6 +66,20 @@ void display_set_cursor_shape(uint8_t start, uint8_t end);
 void display_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor);
 void display_fill(uint8_t color);
 
+// The graphics mode that applications get when they ask for one in a text
+// mode: 640x480 of the primary device if it has it (mode 12h on a VGA, or
+// mode 11h with a monochrome display), otherwise its first graphics mode;
+// -1 if it has none
+int32_t display_default_graphics_mode(void);
+
+// How many of the console colors the current graphics mode shows apart
+// (2, 4 or 16); the others are drawn in the nearest of them
+uint8_t display_color_count(void);
+
+// Fills a rectangle of the current graphics mode with a console color
+// (0-15); the rectangle must be on the screen
+void display_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t color);
+
 // Moves the picture up by one text row if the device can do it quickly
 // (VGA latches, the 8514/A engine); returns FALSE otherwise, and the
 // console draws the cells that change instead

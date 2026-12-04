@@ -38,4 +38,7 @@ void pgc_leave(void);
 void pgc_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor);
 void pgc_fill(uint8_t color);
 
+// Fills a rectangle, which is on the screen, with a palette index
+void pgc_fill_rect(uint16_t x, uint16_t y, uint16_t width, uint16_t height, uint8_t color);
+
 #endif

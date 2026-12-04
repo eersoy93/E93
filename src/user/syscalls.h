@@ -7,6 +7,8 @@
 #ifndef SYSCALLS_H
 #define SYSCALLS_H
 
+#include <stdint.h>
+
 // The system calls of E93, which the kernel (kernel/syscall.c) and the
 // user-mode programs (user/e93.c) share.
 //
@@ -66,6 +68,45 @@
 // started it (0 for the first shell, which the kernel started)
 #define E93_SYS_PROCESS_ID 11
 #define E93_SYS_PARENT_ID  12
+
+// Graphics, for applications only (user/gfx.h). The colors are the 16
+// console colors (screen_colors.h); a mode with fewer colors draws the
+// nearest one. Coordinates are pixels from the top left corner; what is
+// off the screen is not drawn. When an application that has used these
+// calls ends, the kernel sets the mode that it found again, which also
+// shows the console's text again.
+
+// Writes struct e93_gfx_info of the current mode to EBX
+#define E93_SYS_GFX_INFO 13
+
+// Sets the video mode EBX (a VIDMODE number), or with E93_GFX_DEFAULT_MODE
+// the default graphics mode of the display. Returns the mode number, or
+// E93_SYS_ERROR (then the display has its default text mode).
+#define E93_SYS_GFX_SET_MODE 14
+#define E93_GFX_DEFAULT_MODE 0xFFFFFFFF
+
+// Fills a rectangle: EBX is x (bits 0-15) and y (bits 16-31), signed;
+// ECX the width and the height in the same way, EDX the color
+#define E93_SYS_GFX_FILL_RECT 15
+
+// Draws the NUL-terminated UTF-8 text at ECX with the console's font at
+// the pixel position in EBX (as in E93_SYS_GFX_FILL_RECT): the foreground
+// color in bits 0-7 of EDX, the background in bits 8-15, and with
+// E93_GFX_TRANSPARENT the background is not drawn
+#define E93_SYS_GFX_TEXT 16
+#define E93_GFX_TRANSPARENT 0x10000
+
+// The graphics calls return E93_SYS_ERROR in a text mode
+struct e93_gfx_info
+{
+    int32_t mode;            // The VIDMODE number
+    uint16_t width;          // Pixels; 0 in a text mode
+    uint16_t height;
+    uint8_t graphics;        // 1 in a graphics mode, 0 in a text mode
+    uint8_t colors;          // The colors shown apart: 2, 4 or 16 (0 in a text mode)
+    uint8_t char_width;      // The cell of E93_SYS_GFX_TEXT in pixels
+    uint8_t char_height;
+};
 
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded

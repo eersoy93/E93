@@ -168,6 +168,15 @@ uint8_t video_cga_color(uint8_t color);
 // readable
 uint8_t video_cga_attribute(uint8_t attribute);
 
+// Clips a rectangle to a screen of width x height pixels: the left and top
+// edges may be negative. Returns FALSE when nothing of it is left.
+boolean video_clip_rect(int32_t * x, int32_t * y, int32_t * width, int32_t * height, uint16_t screen_width,
+                        uint16_t screen_height);
+
+// How many of the console colors a graphics mode shows apart: 2 with two
+// levels, 4 in the CGA 320x200 mode, otherwise 16
+uint8_t video_color_count(const struct video_mode * mode);
+
 
 // VESA BIOS Extensions
 
@@ -457,5 +466,10 @@ uint8_t pgc_encode_lut(uint8_t index, uint32_t rgb, uint8_t * out);
 // set bits get the foreground, the others the background
 uint8_t pgc_encode_pixels(uint16_t x, uint16_t y, uint8_t bits, uint8_t foreground, uint8_t background,
                           uint8_t * out);
+
+// IMAGEW: count pixels (1 to PGC_RUN_LIMIT) of one color from x on the
+// scan line y
+#define PGC_RUN_LIMIT 128
+uint8_t pgc_encode_run(uint16_t x, uint16_t y, uint16_t count, uint8_t color, uint8_t * out);
 
 #endif

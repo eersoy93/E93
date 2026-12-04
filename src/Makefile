@@ -19,8 +19,12 @@ OBJECTS = $(addprefix $(BUILD)/,$(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)) $(FON
 # (a directory of src/apps each), linked at address 0 with the user-mode
 # library (src/user). They share some of the C library with the kernel.
 # The shell runs the applications from /apps on the CD and on E93.img.
-USER_LIBRARY = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm)) \
-               $(patsubst %.c,%.o,$(wildcard user/*.c)) libc/builtins.o)
+# The C files of the library are an archive, of which a program gets only
+# the parts that it uses (the shell does not get the graphics library).
+USER_ARCHIVE_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard user/*.c)))
+USER_ARCHIVE = $(BUILD)/user/libe93.a
+USER_LIBRARY = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm))) $(USER_ARCHIVE) \
+               $(BUILD)/libc/builtins.o
 USER_LDFLAGS = -T user/user.ld -melf_i386 -z noexecstack -z max-page-size=16
 SHELL_ELF = $(BUILD)/shell/E93SHELL.elf
 SHELL_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard shell/*.c)) libc/string.o libc/pager.o \
@@ -29,7 +33,7 @@ APP_NAMES = $(patsubst apps/%/,%,$(wildcard apps/*/))
 APP_FILES = $(APP_NAMES:%=$(BUILD)/apps/%.elf)
 APP_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/*/*.c)))
 
-DEPS = $(OBJECTS:.o=.d) $(SHELL_OBJECTS:.o=.d) $(USER_LIBRARY:.o=.d) $(APP_OBJECTS:.o=.d)
+DEPS = $(OBJECTS:.o=.d) $(SHELL_OBJECTS:.o=.d) $(USER_ARCHIVE_OBJECTS:.o=.d) $(APP_OBJECTS:.o=.d)
 
 KERNEL = $(BUILD)/E93.elf
 ISO = $(BUILD)/E93.iso
@@ -64,6 +68,7 @@ CFLAGS = -m32 -march=i386 -O2 -ffreestanding -fno-pie -fno-builtin -fno-stack-pr
 DEPFLAGS = -MMD -MP
 
 LD = i686-linux-gnu-ld
+AR = i686-linux-gnu-ar
 LDFLAGS = -T link.ld -melf_i386 -z noexecstack
 
 AS = nasm
@@ -76,6 +81,10 @@ all: $(KERNEL)
 $(KERNEL): $(OBJECTS) link.ld
 	$(LD) $(LDFLAGS) $(OBJECTS) -o $@
 
+$(USER_ARCHIVE): $(USER_ARCHIVE_OBJECTS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
 $(SHELL_ELF): $(SHELL_OBJECTS) $(USER_LIBRARY) user/user.ld
 	@mkdir -p $(@D)
 	$(LD) $(USER_LDFLAGS) $(SHELL_OBJECTS) $(USER_LIBRARY) -o $@
@@ -85,7 +94,7 @@ app_objects = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)
 .SECONDEXPANSION:
 $(BUILD)/apps/%.elf: $$(call app_objects,$$*) $(USER_LIBRARY) user/user.ld
 	@mkdir -p $(@D)
-	$(LD) $(USER_LDFLAGS) $(filter %.o,$^) -o $@
+	$(LD) $(USER_LDFLAGS) $(filter %.o %.a,$^) -o $@
 
 apps: $(SHELL_ELF) $(APP_FILES)
 

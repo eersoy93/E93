@@ -148,3 +148,19 @@ void pgc_fill(uint8_t color)
 
     send(command, pgc_encode_clear(color & 0x0F, command));
 }
+
+void pgc_fill_rect(uint16_t x, uint16_t y, uint16_t width, uint16_t height, uint8_t color)
+{
+    uint8_t command[PGC_COMMAND_LIMIT];
+
+    // A run of pixels at a time on each scan line
+    for (uint16_t line = y; line < y + height; line++)
+    {
+        for (uint16_t done = 0; done < width; done += PGC_RUN_LIMIT)
+        {
+            uint16_t count = (uint16_t) ((width - done < PGC_RUN_LIMIT) ? width - done : PGC_RUN_LIMIT);
+
+            send(command, pgc_encode_run((uint16_t) (x + done), line, count, (uint8_t) (color & 0x0F), command));
+        }
+    }
+}

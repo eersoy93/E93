@@ -83,6 +83,23 @@ static void write_bytes(uint32_t offset, const uint8_t * bytes, uint32_t count)
     }
 }
 
+// Reads a byte at an offset of the framebuffer
+static uint8_t read_byte(uint32_t offset)
+{
+    if (current->set_bank == NULL)
+    {
+        return current->base[offset];
+    }
+
+    if (offset / BANK_SIZE != current_bank)
+    {
+        current_bank = offset / BANK_SIZE;
+        current->set_bank(current_bank);
+    }
+
+    return current->base[offset % BANK_SIZE];
+}
+
 // Makes the bytes of 8 pixels, a bit of bits for each: set bits get the
 // foreground value, the others the background value
 static uint32_t make_pixels(uint8_t bits, uint32_t foreground, uint32_t background, uint8_t bytes[32])
@@ -213,6 +230,73 @@ void framebuffer_fill(uint8_t color)
         for (uint32_t x = 0; x < line_bytes; x += count)
         {
             write_bytes(offset + x, bytes, (line_bytes - x < count) ? line_bytes - x : count);
+        }
+    }
+}
+
+// The bits of pixel x in its byte, in a mode of fewer than 8 bits per pixel
+static uint8_t pixel_mask(uint32_t x)
+{
+    switch (current->bpp)
+    {
+        case 1:
+            return current->lsb_first ? (uint8_t) (1 << (x % 8)) : (uint8_t) (0x80 >> (x % 8));
+        case 2:
+            return (uint8_t) (0xC0 >> (2 * (x % 4)));
+        default:
+            return (((x & 1) == 0) != (current->lsb_first != 0)) ? 0xF0 : 0x0F;
+    }
+}
+
+void framebuffer_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t value)
+{
+    if (current == NULL)
+    {
+        return;
+    }
+
+    // 8 pixels of the value; in modes of fewer than 8 bits per pixel each
+    // byte of it is a whole byte of the value
+    uint8_t bytes[32];
+    uint32_t count = make_pixels(0, 0, value, bytes);
+
+    for (uint32_t line = y; line < y + height; line++)
+    {
+        uint32_t offset = line_offset(line);
+
+        if (current->bpp >= 8)
+        {
+            uint32_t start = offset + pixel_bytes(x);
+            uint32_t size = pixel_bytes(width);
+
+            for (uint32_t done = 0; done < size; done += count)
+            {
+                write_bytes(start + done, bytes, (size - done < count) ? size - done : count);
+            }
+
+            continue;
+        }
+
+        uint32_t pixels_per_byte = 8u / current->bpp;
+        uint32_t column = x;
+
+        while (column < x + width)
+        {
+            uint32_t byte_offset = offset + column / pixels_per_byte;
+
+            if (column % pixels_per_byte == 0 && x + width - column >= pixels_per_byte)
+            {
+                write_bytes(byte_offset, bytes, 1);
+                column += pixels_per_byte;
+                continue;
+            }
+
+            // A part of a byte: the other pixels are kept
+            uint8_t mask = pixel_mask(column);
+            uint8_t byte = (uint8_t) ((read_byte(byte_offset) & ~mask) | (bytes[0] & mask));
+
+            write_bytes(byte_offset, &byte, 1);
+            column++;
         }
     }
 }

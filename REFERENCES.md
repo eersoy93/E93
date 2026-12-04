@@ -11,6 +11,7 @@ The sources that E93 was written with.
 - [ATA/ATAPI-6 Standard, T13/1410D (INCITS 361-2002)](https://www.t13.org/)
 - [BIOS Enhanced Disk Drive Specification, Version 3.0, T13/1572D](https://www.t13.org/)
 - [Brent's Cycle Detection Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Cycle_detection#Brent's_algorithm)
+- [Bresenham's Line Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Bresenham%27s_line_algorithm): the idea of the error term of `e93_gfx_line()` (`src/user/gfx.c`)
 - [cfenollosa's OS Tutorial](https://github.com/cfenollosa/os-tutorial)
 - [Code Page 437 (Wikipedia)](https://en.wikipedia.org/wiki/Code_page_437)
 - [CompactFlash Specification (CompactFlash Association)](https://www.compactflash.org/)
@@ -36,12 +37,14 @@ The sources that E93 was written with.
 - [IBM Professional Graphics Controller Technical Reference, 6138161 (minuszerodegrees.net)](http://www.minuszerodegrees.net/oa/OA%20-%20IBM%20Professional%20Graphics%20Controller.pdf): the communication area at C6000h, the FIFO pointers and the hexadecimal commands CX, DISPLA, CLEARS, LUT and IMAGEW
 - [IBM PS/2 Hardware Interface Technical Reference, Video Subsystems (bitsavers)](https://bitsavers.org/pdf/ibm/pc/ps2/42G2193_PS2_Hardware_Interface_Technical_Reference_Video_Subsystems_Sep92.pdf): also the MCGA, its modes 11h and 13h at A0000h and its DAC
 - [IBM VGA XGA Technical Reference Manual (bitsavers)](https://bitsavers.org/pdf/ibm/pc/cards/IBM_VGA_XGA_Technical_Reference_Manual_May92.pdf)
+- [Integer Square Root, Digit-by-Digit Calculation (Wikipedia)](https://en.wikipedia.org/wiki/Integer_square_root#Digit-by-digit_algorithm): the idea of the square root of the ellipses (`src/user/gfx.c`)
 - [Intel 64 and IA-32 Architectures Software Developer's Manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
 - [Intel 8259A Programmable Interrupt Controller Datasheet](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8259A.pdf)
 - [Intel 82077AA CHMOS Single-Chip Floppy Disk Controller Datasheet (bitsavers)](http://www.bitsavers.org/components/intel/)
 - [Intel AP-485: Intel Processor Identification and the CPUID Instruction](https://datasheets.chipdb.org/Intel/x86/CPUID/24161811.PDF)
 - [Jeffrey S. Lee's Programming the AdLib/Sound Blaster FM Music Chips](http://www.shipbrook.net/jeff/sb.html)
 - [Joliet Specification (Microsoft)](https://pismotec.com/cfs/jolspec.html)
+- [Linear Congruential Generator (Wikipedia)](https://en.wikipedia.org/wiki/Linear_congruential_generator): the multiplier 1103515245 and increment 12345 of the points of E93DEMO
 - [Master Boot Record (Wikipedia)](https://en.wikipedia.org/wiki/Master_boot_record)
 - [Michael Abrash's Graphics Programming Black Book, Chapters 47-49](https://www.jagregory.com/abrash-black-book/)
 - [Matching Wildcards (Wikipedia)](https://en.wikipedia.org/wiki/Matching_wildcards)

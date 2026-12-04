@@ -37,7 +37,24 @@ image (`E93.img`).
   the running one (at most `SHELL_LEVELS_MAX`, 4, run; the ones after the
   first get 64 KB each from the heap at their first start), which `END` or
   `EXIT` ends; the shell that started it goes on. The Hello, World! application is
-  `src/apps/E93HELLO` (`E93HELLO.elf`).
+  `src/apps/E93HELLO` (`E93HELLO.elf`). The C files of `src/user` are
+  linked as an archive (`build/user/libe93.a`), so that a program gets
+  only the parts that it uses.
+- Applications draw with the graphics library `src/user/gfx.h` (points,
+  lines, rectangles, circles, ellipses, arcs and text in the 16 console
+  colors), on the system calls `E93_SYS_GFX_INFO`, `_SET_MODE`,
+  `_FILL_RECT` and `_TEXT` (`src/user/syscalls.h`; the shells may not make
+  them). The kernel side is `src/drivers/graphics.c`, which clips
+  (`video_clip_rect()`) and calls `display_fill_rect()`: each device fills
+  rectangles itself (`framebuffer_fill_rect()`, `vga_fill_rect()` with
+  write mode 2 in planar modes, `ibm8514_fill_rect()`, `pgc_fill_rect()`
+  with IMAGEW runs); the InColor is drawn in two colors. `_SET_MODE` with
+  `E93_GFX_DEFAULT_MODE` sets `display_default_graphics_mode()` (640x480
+  of the primary device, or its first graphics mode). When an application
+  that used them ends, `app_loader.c` sets the mode that it found again
+  (`graphics_program_end()`), which also shows the console's text again.
+  `src/apps/E93DEMO` (`E93DEMO.elf`) shows the library in the current
+  mode, or in the default graphics mode from a text mode.
 - Each program that runs in user mode is a process (`src/kernel/process.c`,
   started and ended by `app_loader.c`): it has a PID of its own (from 1,
   not used again) and its parent's PID (0 for the first shell). The

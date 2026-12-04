@@ -34,4 +34,8 @@ void framebuffer_use(struct framebuffer * framebuffer);
 void framebuffer_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint8_t cursor);
 void framebuffer_fill(uint8_t color);
 
+// Fills a rectangle, which is on the screen, with the pixel value (not a
+// console color)
+void framebuffer_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t value);
+
 #endif

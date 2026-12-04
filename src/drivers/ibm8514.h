@@ -36,4 +36,7 @@ void ibm8514_fill(uint8_t color);
 // Moves the picture up by one text row with a bit block transfer
 void ibm8514_scroll_up(void);
 
+// Fills a rectangle, which is on the screen, with a palette index
+void ibm8514_fill_rect(uint16_t x, uint16_t y, uint16_t width, uint16_t height, uint8_t color);
+
 #endif

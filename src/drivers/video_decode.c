@@ -322,6 +322,64 @@ uint8_t video_cga_attribute(uint8_t attribute)
     return (uint8_t) ((attribute & 0xF0) | ((background_value == 0) ? 0x0F : 0x00));
 }
 
+boolean video_clip_rect(int32_t * x, int32_t * y, int32_t * width, int32_t * height, uint16_t screen_width,
+                        uint16_t screen_height)
+{
+    if (*width <= 0 || *height <= 0)
+    {
+        return FALSE;
+    }
+
+    // The right and bottom edges, one past the last pixel, in 64 bits so
+    // that large values do not wrap
+    int64_t right = (int64_t) *x + *width;
+    int64_t bottom = (int64_t) *y + *height;
+
+    if (*x < 0)
+    {
+        *x = 0;
+    }
+
+    if (*y < 0)
+    {
+        *y = 0;
+    }
+
+    if (right > screen_width)
+    {
+        right = screen_width;
+    }
+
+    if (bottom > screen_height)
+    {
+        bottom = screen_height;
+    }
+
+    if (right <= *x || bottom <= *y)
+    {
+        return FALSE;
+    }
+
+    *width = (int32_t) (right - *x);
+    *height = (int32_t) (bottom - *y);
+    return TRUE;
+}
+
+uint8_t video_color_count(const struct video_mode * mode)
+{
+    if (mode->flags & VIDEO_FLAG_MONO)
+    {
+        return 2;
+    }
+
+    if (mode->model == VIDEO_MODEL_PACKED && mode->bpp == 2)
+    {
+        return 4;
+    }
+
+    return 16;
+}
+
 
 // VESA BIOS Extensions
 
@@ -1217,5 +1275,20 @@ uint8_t pgc_encode_pixels(uint16_t x, uint16_t y, uint8_t bits, uint8_t foregrou
         out[length++] = (bits & (0x80 >> i)) ? foreground : background;
     }
 
+    return length;
+}
+
+uint8_t pgc_encode_run(uint16_t x, uint16_t y, uint16_t count, uint8_t color, uint8_t * out)
+{
+    uint8_t length = 1;
+
+    out[0] = PGC_OPCODE_IMAGEW;
+    length = put_word(out, length, (uint16_t) (PGC_HEIGHT - 1 - y));
+    length = put_word(out, length, x);
+    length = put_word(out, length, (uint16_t) (x + count - 1));
+
+    // One run: the color, count times
+    out[length++] = (uint8_t) (count - 1);
+    out[length++] = color;
     return length;
 }

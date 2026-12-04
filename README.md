@@ -48,6 +48,8 @@ Both images boot with GRUB 2 and use the same menu (`src/grub.cfg`).
 - **E93.img** is a 1 GB hard disk image with one FAT32 partition, which E93 sees as `C:`. Write it to a USB stick or a hard disk as it is, or give it to an emulator as a hard disk.
 - **Ventoy:** copy `E93.iso` or `E93.img` to the Ventoy disk (not tested).
 
+The applications are in `/apps` on both images: `RUN \APPS\E93HELLO` prints Hello, World!, and `RUN \APPS\E93DEMO` shows the graphics library in the current video mode (or in the default graphics mode from a text mode).
+
 `A:` and `B:` are the floppy drives, hard disk volumes start at `C:`, and the CD-ROM gets the next letter (at least `D:`). The CD-ROM is the current drive at startup.
 
 ## Contributing

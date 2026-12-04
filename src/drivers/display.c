@@ -825,3 +825,99 @@ boolean display_scroll_up(void)
             return FALSE;
     }
 }
+
+int32_t display_default_graphics_mode(void)
+{
+    int32_t first = -1;
+
+    for (uint16_t i = 0; i < modes.count; i++)
+    {
+        const struct video_mode * mode = &modes.modes[i];
+
+        if (mode->model == VIDEO_MODEL_TEXT || mode->device != primary)
+        {
+            continue;
+        }
+
+        // The monochrome modes of a VGA with a monochrome display
+        if (primary == VIDEO_DEVICE_VGA && ((mode->flags & VIDEO_FLAG_MONO) != 0) != mono)
+        {
+            continue;
+        }
+
+        if (mode->width == 640 && mode->height == 480)
+        {
+            return i;
+        }
+
+        if (first < 0)
+        {
+            first = i;
+        }
+    }
+
+    return first;
+}
+
+uint8_t display_color_count(void)
+{
+    const struct video_mode * mode = display_find_mode(current);
+
+    if (mode == NULL || mode->model == VIDEO_MODEL_TEXT)
+    {
+        return 0;
+    }
+
+    // The InColor is drawn in two colors, as the Graphics Card is
+    return incolor_mode(mode) ? 2 : video_color_count(mode);
+}
+
+void display_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t color)
+{
+    const struct video_mode * mode = display_find_mode(current);
+
+    if (mode == NULL || mode->model == VIDEO_MODEL_TEXT || width == 0 || height == 0)
+    {
+        return;
+    }
+
+    color &= 0x0F;
+
+    if (mode->flags & VIDEO_FLAG_TWO_PLANES)
+    {
+        for (uint8_t plane = 0; plane < 2; plane++)
+        {
+            framebuffer_use(&colorplus_planes[plane]);
+            framebuffer_fill_rect(x, y, width, height, colorplus_planes[plane].pixels[color]);
+        }
+
+        return;
+    }
+
+    if (incolor_mode(mode))
+    {
+        // A set bit is drawn in white, a clear one in black
+        hercules_incolor_set_colors(0x0F, 0x00);
+        framebuffer_use(&framebuffer);
+        framebuffer_fill_rect(x, y, width, height, (color != 0) ? 1 : 0);
+        return;
+    }
+
+    switch (mode->model)
+    {
+        case VIDEO_MODEL_PACKED:
+            framebuffer_use(&framebuffer);
+            framebuffer_fill_rect(x, y, width, height, framebuffer.pixels[color]);
+            break;
+        case VIDEO_MODEL_COMMANDS:
+            pgc_fill_rect((uint16_t) x, (uint16_t) y, (uint16_t) width, (uint16_t) height, color);
+            break;
+        case VIDEO_MODEL_ENGINE:
+            ibm8514_fill_rect((uint16_t) x, (uint16_t) y, (uint16_t) width, (uint16_t) height,
+                              (uint8_t) video_color_value(color, mode));
+            break;
+        default:
+            vga_fill_rect(x, y, width, height, (uint8_t) video_color_value(color, mode));
+            break;
+    }
+}

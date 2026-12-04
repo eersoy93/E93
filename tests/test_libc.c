@@ -4905,6 +4905,44 @@ static void test_colorplus_pgc_decode(void)
     CHECK(pgc_encode_pixels(632, 10, 0x81, 15, 0, command) == 16);
     CHECK(command[5] == 0x7F && command[6] == 0x02 && command[7] == 0x87);
     CHECK(command[8] == 15 && command[9] == 0 && command[14] == 0 && command[15] == 15);
+
+    // IMAGEW of one run: 128 pixels of color 4 from x = 10 on row 5
+    CHECK(pgc_encode_run(10, 5, PGC_RUN_LIMIT, 4, command) == 9);
+    CHECK(command[0] == 0xD9 && command[1] == 0xDA && command[2] == 0x01);
+    CHECK(command[3] == 10 && command[5] == 137 && command[7] == 127 && command[8] == 4);
+}
+
+static void test_video_clip(void)
+{
+    int32_t x = -5, y = 10, width = 20, height = 1000;
+
+    CHECK(video_clip_rect(&x, &y, &width, &height, 640, 480));
+    CHECK(x == 0 && y == 10 && width == 15 && height == 470);
+
+    x = 630; y = 470; width = 100; height = 100;
+    CHECK(video_clip_rect(&x, &y, &width, &height, 640, 480) && width == 10 && height == 10);
+
+    x = 640; y = 0; width = 1; height = 1;
+    CHECK(!video_clip_rect(&x, &y, &width, &height, 640, 480));
+    x = -10; y = 0; width = 10; height = 1;
+    CHECK(!video_clip_rect(&x, &y, &width, &height, 640, 480));
+    x = 0; y = 0; width = 0; height = 5;
+    CHECK(!video_clip_rect(&x, &y, &width, &height, 640, 480));
+    x = 0x7FFFFFF0; y = 0; width = 0x7FFFFFFF; height = 1;
+    CHECK(!video_clip_rect(&x, &y, &width, &height, 640, 480));
+
+    // The colors that a mode shows apart
+    struct video_mode mode = {0};
+
+    mode.model = VIDEO_MODEL_PLANAR;
+    mode.bpp = 4;
+    CHECK(video_color_count(&mode) == 16);
+    mode.flags = VIDEO_FLAG_MONO;
+    CHECK(video_color_count(&mode) == 2);
+    mode.flags = 0;
+    mode.model = VIDEO_MODEL_PACKED;
+    mode.bpp = 2;
+    CHECK(video_color_count(&mode) == 4);
 }
 
 int main(void)
@@ -4992,6 +5030,7 @@ int main(void)
     test_mcga_decode();
     test_hercules_olivetti_decode();
     test_colorplus_pgc_decode();
+    test_video_clip();
     test_acpi_rsdp();
     test_acpi_tables();
     test_acpi_fadt();

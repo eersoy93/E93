@@ -78,6 +78,9 @@ void vga_draw_char(int col, int row, uint32_t character, uint8_t attribute, uint
 void vga_fill_screen(uint8_t color);
 void vga_scroll_up(void);
 
+// Fills a rectangle, which is on the screen, with a palette index
+void vga_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t color);
+
 // The scan line of a character cell with the cursor (for the other drivers)
 uint8_t vga_cell_line_bits(const uint8_t * glyph, uint8_t line, uint8_t height, uint8_t cursor);
 

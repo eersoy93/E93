@@ -671,6 +671,85 @@ void vga_fill_screen(uint8_t color)
     }
 }
 
+void vga_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint8_t color)
+{
+    volatile uint8_t * memory = VGA_GRAPHICS_MEMORY;
+    uint32_t pitch = surface.pitch;
+
+    if (surface.model == VIDEO_MODEL_PLANAR)
+    {
+        // Write mode 2: the written byte is the color of all four planes,
+        // and the bit mask chooses the pixels; the others come from the
+        // latches, which a read of the address fills
+        gc_write(GC_MODE, (uint8_t) ((surface.graphics_mode & 0xFC) | 0x02));
+
+        uint32_t first = x / 8;
+        uint32_t last = (x + width - 1) / 8;
+        uint8_t first_mask = (uint8_t) (0xFF >> (x % 8));
+        uint8_t last_mask = (uint8_t) (0xFF << (7 - (x + width - 1) % 8));
+
+        for (uint32_t column = first; column <= last; column++)
+        {
+            uint8_t mask = 0xFF;
+
+            if (column == first)
+            {
+                mask &= first_mask;
+            }
+
+            if (column == last)
+            {
+                mask &= last_mask;
+            }
+
+            gc_write(GC_BIT_MASK, mask);
+
+            for (uint32_t line = y; line < y + height; line++)
+            {
+                volatile uint8_t * address = memory + line * pitch + column;
+
+                (void) *address;
+                *address = color;
+            }
+        }
+
+        gc_write(GC_BIT_MASK, 0xFF);
+        gc_write(GC_MODE, surface.graphics_mode);
+    }
+    else if (surface.model == VIDEO_MODEL_CHAIN4)
+    {
+        for (uint32_t line = y; line < y + height; line++)
+        {
+            fill_memory(memory + line * pitch + x, color, width);
+        }
+    }
+    else if (surface.model == VIDEO_MODEL_UNCHAINED)
+    {
+        // Pixel x is in plane x % 4 at address x / 4
+        for (uint8_t plane = 0; plane < 4; plane++)
+        {
+            uint32_t column = x + (uint32_t) ((plane - x % 4 + 4) % 4);
+
+            if (column >= x + width)
+            {
+                continue;
+            }
+
+            seq_write(SEQ_MAP_MASK, (uint8_t) (1 << plane));
+
+            for (uint32_t line = y; line < y + height; line++)
+            {
+                for (uint32_t pixel = column; pixel < x + width; pixel += 4)
+                {
+                    memory[line * pitch + pixel / 4] = color;
+                }
+            }
+        }
+
+        seq_write(SEQ_MAP_MASK, 0x0F);
+    }
+}
+
 // Moves the picture up by one text row. The last row keeps its old pixels;
 // the console draws it again.
 void vga_scroll_up(void)

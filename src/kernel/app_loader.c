@@ -13,6 +13,7 @@
 #include "process.h"
 #include "../cpu/gdt.h"
 #include "../cpu/halt.h"
+#include "../drivers/graphics.h"
 #include "../fs/vfs.h"
 #include "../libc/boolean.h"
 #include "../libc/file_libc.h"
@@ -477,7 +478,12 @@ uint32_t app_loader_run(char * arguments, uint32_t * exit_code)
 
     uint32_t code = 0;
 
-    if (!run_process(&app_program, app_name, &code))
+    // The mode of the console comes back after an application's graphics
+    graphics_program_start();
+    boolean ran = run_process(&app_program, app_name, &code);
+    graphics_program_end();
+
+    if (!ran)
     {
         return E93_RUN_FAILED;
     }
