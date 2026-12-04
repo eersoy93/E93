@@ -266,6 +266,11 @@ static struct command commands[] = {
         .function = &run_command
     },
     {
+        .name = "SERDEVS",
+        .description = "Lists the serial ports and the serial console.",
+        .usage = "SERDEVS"
+    },
+    {
         .name = "SET",
         .description = "Sets, shows or lists the variables of this shell.",
         .usage = "SET [name[=value]]",

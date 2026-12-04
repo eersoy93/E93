@@ -59,6 +59,10 @@ int screen_put_text_at(int col, int row, const uint8_t * text, int length, char 
 // mode, or if the BIOS could not set it; the default mode is set then.
 uint8_t screen_set_mode(uint16_t mode_number);
 
+// Sends the screen's text to the serial console again (when it starts,
+// and after a mode change); graphics are not sent
+void screen_mirror_serial(void);
+
 // Returns the current video mode, or -1 before the first screen_set_mode() call
 int screen_get_mode(void);
 

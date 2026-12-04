@@ -154,6 +154,17 @@ static void keyboard_buffer_put(char character)
     }
 }
 
+void keyboard_put_char(char character)
+{
+    // Ctrl+C from another device (the serial console) breaks too
+    if (character == KEY_CHAR_BREAK)
+    {
+        break_pressed = 1;
+    }
+
+    keyboard_buffer_put(character);
+}
+
 char keyboard_get_char(void)
 {
     if (keyboard_buffer_tail == keyboard_buffer_head)

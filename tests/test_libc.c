@@ -15,8 +15,10 @@
 #include "../src/drivers/floppy_decode.h"
 #include "../src/drivers/isa_decode.h"
 #include "../src/drivers/isapnp.h"
+#include "../src/drivers/keyboard.h"
 #include "../src/drivers/pci_decode.h"
 #include "../src/drivers/sb16_decode.h"
+#include "../src/drivers/uart_decode.h"
 #include "../src/drivers/video_decode.h"
 #include "../src/fs/path.h"
 #include "../src/fs/vfs.h"
@@ -3834,6 +3836,160 @@ static void test_isa_dma(void)
     CHECK(all);
 }
 
+static void test_uart_type_and_divisor(void)
+{
+    CHECK(uart_type_from_probe(FALSE, 0xC1) == UART_8250);
+    CHECK(uart_type_from_probe(TRUE, 0x01) == UART_16450);
+    CHECK(uart_type_from_probe(TRUE, 0x81) == UART_16550);
+    CHECK(uart_type_from_probe(TRUE, 0xC1) == UART_16550A);
+    CHECK(uart_type_from_probe(TRUE, 0xE1) == UART_16550A);
+    CHECK(same(uart_type_name(UART_8250), "8250"));
+    CHECK(same(uart_type_name(UART_16550A), "16550A"));
+    CHECK(same(uart_type_name(9), "?"));
+
+    CHECK(uart_divisor(115200) == 1);
+    CHECK(uart_divisor(9600) == 12);
+    CHECK(uart_divisor(19200) == 6);
+    CHECK(uart_divisor(50) == 2304);
+    CHECK(uart_divisor(110) == 0);      // 1047.27 is not a divisor
+    CHECK(uart_divisor(40) == 0);
+    CHECK(uart_divisor(230400) == 0);
+    CHECK(uart_divisor(0) == 0);
+}
+
+static void test_uart_console_parameter(void)
+{
+    uint8_t port = 0;
+    uint32_t baud = 0;
+
+    CHECK(uart_parse_console("com1", &port, &baud) && port == 1 && baud == 9600);
+    CHECK(uart_parse_console("COM2,19200 vga_mode=1", &port, &baud) && port == 2 && baud == 19200);
+    CHECK(uart_parse_console("com4,115200", &port, &baud) && port == 4 && baud == 115200);
+    CHECK(uart_parse_console("com3 mono=1", &port, &baud) && port == 3 && baud == 9600);
+    CHECK(!uart_parse_console("com0", &port, &baud));
+    CHECK(!uart_parse_console("com5", &port, &baud));
+    CHECK(!uart_parse_console("com", &port, &baud));
+    CHECK(!uart_parse_console("tty1", &port, &baud));
+    CHECK(!uart_parse_console("com1,", &port, &baud));
+    CHECK(!uart_parse_console("com1,110", &port, &baud));
+    CHECK(!uart_parse_console("com1,96x0", &port, &baud));
+    CHECK(!uart_parse_console("com1,1152000", &port, &baud));
+    CHECK(!uart_parse_console("com12", &port, &baud));
+}
+
+static void test_uart_line_and_ansi(void)
+{
+    char text[UART_ANSI_SIZE];
+
+    uart_format_line(0x03, text);
+    CHECK(same(text, "8N1"));
+    uart_format_line(0x1A, text);       // 7 bits, even parity
+    CHECK(same(text, "7E1"));
+    uart_format_line(0x0F, text);       // 8 bits, odd parity, 2 stop bits
+    CHECK(same(text, "8O2"));
+    uart_format_line(0x04, text);       // 5 bits and 1.5 stop bits
+    CHECK(same(text, "5N1.5"));
+    uart_format_line(0x3B, text);       // Stick parity 0
+    CHECK(same(text, "8S1"));
+
+    CHECK(uart_ansi_color(0x07, text) == 4 && same(text, "\x1B[0m"));
+    CHECK(uart_ansi_color(0x0F, text) == 9 && same(text, "\x1B[0;1;37m"));
+    // Light cyan (blue and green) on blue: cyan is 6, blue 4 in ANSI
+    CHECK(same((uart_ansi_color(0x1B, text), text), "\x1B[0;1;36;44m"));
+    // Red (CGA 4) is ANSI 1, brown (CGA 6) is ANSI 3
+    CHECK(same((uart_ansi_color(0x04, text), text), "\x1B[0;31m"));
+    CHECK(same((uart_ansi_color(0x06, text), text), "\x1B[0;33m"));
+    // The blink bit is left out; white on light gray
+    CHECK(same((uart_ansi_color(0xF0, text), text), "\x1B[0;30;47m"));
+    CHECK(uart_ansi_color(0x7F, text) == 12 && same(text, "\x1B[0;1;37;47m"));
+
+    CHECK(uart_ansi_move(1, 'A', text) == 4 && same(text, "\x1B[1A"));
+    CHECK(uart_ansi_move(79, 'D', text) == 5 && same(text, "\x1B[79D"));
+    CHECK(uart_ansi_move(160, 'C', text) == 6 && same(text, "\x1B[160C"));
+    CHECK(uart_ansi_move(0, 'B', text) == 0 && text[0] == '\0');
+    CHECK(uart_ansi_move(5, 'E', text) == 0);
+}
+
+// The keys of a string of bytes from a terminal
+static int uart_keys(struct uart_input * input, const char * bytes, char * keys)
+{
+    int count = 0;
+
+    for (; *bytes != '\0'; bytes++)
+    {
+        char key = uart_input_byte(input, (uint8_t) *bytes);
+
+        if (key != 0)
+        {
+            keys[count++] = key;
+        }
+    }
+
+    keys[count] = '\0';
+    return count;
+}
+
+static void test_uart_input(void)
+{
+    struct uart_input input = { 0 };
+    char keys[32];
+
+    CHECK(uart_keys(&input, "ver\r", keys) == 4 && same(keys, "ver\n"));
+    // CR LF is one Enter, LF alone is one too
+    CHECK(uart_keys(&input, "a\r\nb\n\n", keys) == 5 && same(keys, "a\nb\n\n"));
+    CHECK(uart_keys(&input, "x\x7F\x08", keys) == 3 && keys[1] == KEY_CHAR_BACKSPACE && keys[2] == KEY_CHAR_BACKSPACE);
+    CHECK(uart_keys(&input, "\x03", keys) == 1 && keys[0] == KEY_CHAR_BREAK);
+    // Other control characters are dropped, and so are bytes above 7Eh
+    CHECK(uart_keys(&input, "\x01\x11\x1F\x80\xC3\xA9", keys) == 0);
+
+    CHECK(uart_keys(&input, "\x1B[A\x1B[B\x1B[C\x1B[D", keys) == 4 && keys[0] == KEY_CHAR_UP &&
+          keys[1] == KEY_CHAR_DOWN && keys[2] == KEY_CHAR_RIGHT && keys[3] == KEY_CHAR_LEFT);
+    CHECK(uart_keys(&input, "\x1BOA\x1BOD\x1BOH\x1BOF", keys) == 4 && keys[0] == KEY_CHAR_UP &&
+          keys[1] == KEY_CHAR_LEFT && keys[2] == KEY_CHAR_HOME && keys[3] == KEY_CHAR_END);
+    CHECK(uart_keys(&input, "\x1B[2~\x1B[3~\x1B[5~\x1B[6~", keys) == 4 && keys[0] == KEY_CHAR_INSERT &&
+          keys[1] == KEY_CHAR_DELETE && keys[2] == KEY_CHAR_PAGE_UP && keys[3] == KEY_CHAR_PAGE_DOWN);
+    CHECK(uart_keys(&input, "\x1B[H\x1B[F\x1B[1~\x1B[4~\x1B[7~\x1B[8~", keys) == 6 && keys[0] == KEY_CHAR_HOME &&
+          keys[1] == KEY_CHAR_END && keys[2] == KEY_CHAR_HOME && keys[3] == KEY_CHAR_END &&
+          keys[4] == KEY_CHAR_HOME && keys[5] == KEY_CHAR_END);
+    CHECK(uart_keys(&input, "\x1BOP\x1BOS\x1B[11~\x1B[14~", keys) == 4 && keys[0] == KEY_CHAR_F1 &&
+          keys[1] == KEY_CHAR_F4 && keys[2] == KEY_CHAR_F1 && keys[3] == KEY_CHAR_F4);
+    // Modifiers after ';' are left out: Shift+Up, Ctrl+Delete, Shift+F2
+    CHECK(uart_keys(&input, "\x1B[1;2A\x1B[3;5~\x1B[1;2Q", keys) == 3 && keys[0] == KEY_CHAR_UP &&
+          keys[1] == KEY_CHAR_DELETE && keys[2] == KEY_CHAR_F2);
+    // Unknown sequences are dropped whole, and the text after them is kept
+    CHECK(uart_keys(&input, "\x1B[15~\x1B[Zq\x1B[999999~\x1BOxz\x1Bkw", keys) == 3 && same(keys, "qzw"));
+
+    // A lone Escape is the Escape key after UART_ESCAPE_TICKS ticks
+    CHECK(uart_keys(&input, "\x1B", keys) == 0);
+    for (int i = 1; i < UART_ESCAPE_TICKS; i++)
+    {
+        CHECK(uart_input_tick(&input) == 0);
+    }
+    CHECK(uart_input_tick(&input) == KEY_CHAR_ESCAPE);
+    CHECK(uart_input_tick(&input) == 0);
+    CHECK(uart_keys(&input, "a", keys) == 1 && same(keys, "a"));
+    // Two Escapes: the first is the key, the second waits
+    CHECK(uart_keys(&input, "\x1B\x1B", keys) == 1 && keys[0] == KEY_CHAR_ESCAPE);
+    for (int i = 1; i < UART_ESCAPE_TICKS; i++)
+    {
+        CHECK(uart_input_tick(&input) == 0);
+    }
+    CHECK(uart_input_tick(&input) == KEY_CHAR_ESCAPE);
+    // A sequence that comes in time is not the Escape key; an unfinished
+    // one is dropped after the ticks
+    CHECK(uart_keys(&input, "\x1B", keys) == 0);
+    CHECK(uart_input_tick(&input) == 0);
+    CHECK(uart_keys(&input, "[A", keys) == 1 && keys[0] == KEY_CHAR_UP);
+    CHECK(uart_keys(&input, "\x1B[1", keys) == 0);
+    for (int i = 0; i < UART_ESCAPE_TICKS; i++)
+    {
+        CHECK(uart_input_tick(&input) == 0);
+    }
+    CHECK(uart_keys(&input, "~b", keys) == 2 && same(keys, "~b"));
+    // No ticks without a sequence
+    CHECK(uart_input_tick(&input) == 0);
+}
+
 static void test_sb16_mixer(void)
 {
     CHECK(sb16_decode_irq(0x01) == 2);
@@ -5399,6 +5555,10 @@ int main(void)
     test_batch_expand();
     test_batch_environment();
     test_batch_if();
+    test_uart_type_and_divisor();
+    test_uart_console_parameter();
+    test_uart_line_and_ansi();
+    test_uart_input();
 
     printf("%d checks, %d failures\n", checks, failures);
 

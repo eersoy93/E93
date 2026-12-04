@@ -291,13 +291,35 @@ image (`E93.img`).
   samples with the time constant, block by block on a DSP 1.xx. The sound
   goes from a static 8 KB DMA buffer in two blocks. Its pure part is
   `sb16_decode.c`. AUDIODEVS and AUDIOTEST are in `src/libc/audio_libc.c`.
+- `src/drivers/serial.c` is the serial port driver: it probes the ports of
+  the BIOS data area (`BDA_COM_PORTS` in `serial.h`), then 3F8h, 2F8h,
+  3E8h and 2E8h (not 2E8h when an 8514/A or XGA was found and the BIOS
+  does not list it), with the loopback of the modem control register, and
+  tells the 8250, 16450, 16550 and 16550A apart (scratch register, FIFO
+  bits of the IIR). They are COM1-COM4 in that order; SERDEVS
+  (`src/libc/serial_libc.c`) lists them. `console=comN[,baud]` (read in
+  `kernel_main.c` after `display_init()`; the menu entry "E93 (80x25 Text,
+  Serial Console COM1)" of `grub.cfg`) starts the serial console: 8N1,
+  OUT2 and the receive interrupt (IRQ 4 or 3) on that port only.
+  `screen.c` calls `serial_console_cell()`, `_newline()`, `_cursor()` and
+  `_clear()`, which send the text as UTF-8 with SGR colors and relative
+  cursor moves (no scrolling region; the terminal must have the screen's
+  size), and `screen_mirror_serial()` sends the whole screen when the
+  console starts and after a mode change; graphics are not sent. Sending
+  waits for the UART (bounded: a UART that never empties turns the console
+  off). The bytes from the terminal are decoded into key characters and
+  put into the keyboard's buffer (`keyboard_put_char()`), so the shell,
+  the pager and the applications read them unchanged; the timer
+  (`serial_tick()`) makes a lone ESC the Escape key after 3 ticks and also
+  empties the UART when its interrupt was lost. Its pure part is
+  `uart_decode.c`.
 - Drive letters: `A:` and `B:` are the floppy drives, the hard disk volumes
   get `C:` onward (disks by IDE slot, volumes in partition table order), and
   the CD-ROM gets the next letter, but at least `D:` (`C:` is kept for a
   hard disk), and is the current drive at startup. `Z:` is kept for the
   RAM disk.
 - The decoding code that has no hardware access (`cpu_decode.c`,
-  `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `video_decode.c`,
+  `memory_map.c`, `isa_decode.c`, `isapnp.c`, `pci_decode.c`, `sb16_decode.c`, `uart_decode.c`, `video_decode.c`,
   `acpi_decode.c`,
   `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`,
   `kernel/file_handle.c`, `src/fs/`, `apps/E93EDIT/edit_buffer.c` and
@@ -331,7 +353,9 @@ image (`E93.img`).
   disk of the user mode boot, with Ctrl+C stopping a GOTO loop, and
   `AUTOEXEC.BAT` on a sparse copy of `E93.img`), REBOOT and SHUTDOWN (which must end QEMU) and a
   Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
-  checked), and boots `E93.img` as a hard disk, also with its RAM disk
+  checked), the serial console entry with COM1 on a UNIX socket (the test's
+  small ANSI terminal must show what the screen shows; SERDEVS and the
+  keys come from it), and boots `E93.img` as a hard disk, also with its RAM disk
   entry (`Z:` is empty, is written and runs an application copied to it,
   and E93EDIT makes, edits and saves a file there; on the CD of the user
   mode boot E93EDIT cannot save, and \etc\pci.ids is too large for it).

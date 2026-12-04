@@ -11,6 +11,7 @@
 #include "ports.h"
 #include "registers.h"
 #include "../drivers/screen.h"
+#include "../drivers/serial.h"
 
 volatile uint32_t tick = 0;
 static volatile timer_hook_function timer_hook = 0;
@@ -18,6 +19,9 @@ static volatile timer_hook_function timer_hook = 0;
 static void timer_callback(registers_struct_type * registers)
 {
     tick++;
+
+    // The Escape key of the serial console has no byte after it
+    serial_tick();
 
     if (timer_hook != 0)
     {

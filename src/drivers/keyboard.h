@@ -85,6 +85,11 @@
 void keydown_handler(uint8_t scancode);
 void keyup_handler(uint8_t scancode);
 
+// Puts a key character into the buffer, as if it was typed (the serial
+// console's keys); KEY_CHAR_BREAK also sets the break flag. Called with
+// the interrupts off (from an IRQ handler).
+void keyboard_put_char(char character);
+
 // Returns the next buffered character, or 0 if the buffer is empty
 char keyboard_get_char(void);
 

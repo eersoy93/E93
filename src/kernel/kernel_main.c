@@ -13,6 +13,7 @@
 #include "../drivers/display.h"
 #include "../drivers/ramdisk.h"
 #include "../drivers/screen.h"
+#include "../drivers/serial.h"
 #include "../drivers/vga.h"
 #include "../libc/boolean.h"
 #include "../libc/init.h"
@@ -139,6 +140,34 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
         }
 
         video_mode_set = screen_set_mode((uint16_t) video_mode);
+    }
+
+    // The serial ports are looked for after the video devices, whose
+    // ports may overlap with them. The serial console (console=comN or
+    // console=comN,baud) shows what is on the screen from here on.
+    serial_init();
+
+    char * console_parameter = "console=";
+    char * console_str = strstr(cmdline, console_parameter);
+    uint8_t console_result = SERIAL_CONSOLE_OK;
+
+    if (console_str != NULL)
+    {
+        console_result = serial_console_start(console_str + strlen(console_parameter));
+
+        if (console_result == SERIAL_CONSOLE_OK)
+        {
+            screen_mirror_serial();
+        }
+    }
+
+    if (console_result == SERIAL_CONSOLE_BAD)
+    {
+        println("Unknown serial console in command line (console=comN or comN,baud).", WARNING_COLOR);
+    }
+    else if (console_result == SERIAL_CONSOLE_NO_PORT)
+    {
+        println("The serial port of the serial console was not found.", WARNING_COLOR);
     }
 
     if (!video_mode_valid)

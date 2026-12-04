@@ -20,6 +20,7 @@
 #include "../libc/mem_libc.h"
 #include "../libc/pci_libc.h"
 #include "../libc/process_libc.h"
+#include "../libc/serial_libc.h"
 #include "../libc/sound.h"
 #include "../libc/string.h"
 #include "../libc/vidmode_libc.h"
@@ -64,6 +65,7 @@ static const struct command_service services[] = {
     { "RD", NULL, &remove_directory_short },
     { "REBOOT", &reboot_command, NULL },
     { "RMDIR", NULL, &remove_directory },
+    { "SERDEVS", &list_serial_devices, NULL },
     { "SHOWCPU", NULL, &show_cpu },
     { "SHUTDOWN", NULL, &shutdown_command },
     { "TASKKILL", NULL, &task_kill_command },

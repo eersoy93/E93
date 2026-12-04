@@ -99,11 +99,12 @@ $(OUT)/test_libc_sanitized: test_libc.c
 	    $(SRC)/libc/batch.c $(SRC)/libc/switches.c $(SRC)/cpu/cpu_decode.c $(SRC)/drivers/isa_decode.c $(SRC)/drivers/isapnp.c \
 	    $(SRC)/drivers/pci_decode.c $(SRC)/drivers/ata_identify.c $(SRC)/drivers/floppy_decode.c \
 	    $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/video_decode.c $(SRC)/drivers/acpi_decode.c \
+	    $(SRC)/drivers/uart_decode.c \
 	    $(SRC)/kernel/app_elf.c -o $@
 
 LIBC_OBJECTS = $(addprefix $(OUT)/,string.o memory.o memory_map.o path.o utf8.o shell_history.o line_edit.o \
                batch.o switches.o cpu_decode.o isa_decode.o isapnp.o pci_decode.o ata_identify.o floppy_decode.o \
-               sb16_decode.o video_decode.o acpi_decode.o app_elf.o)
+               sb16_decode.o video_decode.o acpi_decode.o uart_decode.o app_elf.o)
 
 $(OUT)/test_libc: test_libc.c $(LIBC_OBJECTS)
 	$(CC) $(CFLAGS) $^ -o $@
@@ -148,6 +149,9 @@ $(OUT)/sb16_decode.o: $(SRC)/drivers/sb16_decode.c $(SRC)/drivers/sb16_decode.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/acpi_decode.o: $(SRC)/drivers/acpi_decode.c $(SRC)/drivers/acpi_decode.h
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OUT)/uart_decode.o: $(SRC)/drivers/uart_decode.c $(SRC)/drivers/uart_decode.h $(SRC)/drivers/keyboard.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(OUT)/floppy_decode.o: $(SRC)/drivers/floppy_decode.c $(SRC)/drivers/floppy_decode.h $(SRC)/drivers/block.h

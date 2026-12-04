@@ -13,12 +13,13 @@
 #include "ide.h"
 #include "pci.h"
 #include "sb16.h"
+#include "serial.h"
 
 #include <stddef.h>
 
-// The BIOS data area: the base ports of COM1-COM4 and LPT1-LPT3 that the
-// BIOS found, and the equipment word
-#define BDA_COM_PORTS       0x400
+// The BIOS data area: the base ports of LPT1-LPT3 that the BIOS found, and
+// the equipment word (the ports of COM1-COM4, BDA_COM_PORTS, are in
+// serial.h)
 #define BDA_LPT_PORTS       0x408
 #define BDA_EQUIPMENT       0x410
 

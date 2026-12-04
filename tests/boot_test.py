@@ -73,6 +73,7 @@ HELP_LINES = [
     "REM: Starts a comment in a batch file.",
     "RMDIR: Removes an empty directory.",
     "RUN: Runs an application in user mode.",
+    "SERDEVS: Lists the serial ports and the serial console.",
     "SET: Sets, shows or lists the variables of this shell.",
     "SHELL: Starts a new shell; END or EXIT goes back to this one.",
     "SHIFT: Moves the arguments of the batch file down by one.",
@@ -2921,6 +2922,223 @@ def check_editor_read_only(monitor, dump_path):
                     "The application ended with exit code 1."])
 
 
+class SerialTerminal:
+    """A terminal of 80x25 cells on the UNIX socket of QEMU's COM1, with
+    the ANSI sequences that E93's serial console sends: CR, LF (which
+    scrolls at the last row), CSI n A/B/C/D, CSI 2J, CSI H and SGR (whose
+    colors are kept in sgr). After the last column, the cursor waits to
+    wrap, as on a VT100 and xterm."""
+
+    def __init__(self, path, timeout=30):
+        deadline = time.time() + timeout
+        while True:
+            try:
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.connect(path)
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                self.sock.close()
+                if time.time() > deadline:
+                    raise RuntimeError("Could not connect to the serial port of QEMU")
+                time.sleep(0.2)
+        self.sock.setblocking(False)
+        self.raw = b""
+        self.pending = b""
+        self.cells = [[" "] * 80 for _ in range(25)]
+        self.col = 0
+        self.row = 0
+        self.sgr = []
+
+    def send(self, data):
+        self.sock.setblocking(True)
+        self.sock.sendall(data)
+        self.sock.setblocking(False)
+
+    def _newline(self):
+        if self.row == 24:
+            self.cells = self.cells[1:] + [[" "] * 80]
+        else:
+            self.row += 1
+
+    def _interpret(self):
+        data = self.pending
+        i = 0
+        while i < len(data):
+            byte = data[i]
+            if byte == 0x1B:
+                match = re.match(rb"\x1b\[([0-9;]*)([A-Za-z])", data[i:])
+                if match is None:
+                    if len(data) - i < 16:
+                        break  # The rest of the sequence comes later
+                    raise AssertionError("Unknown sequence: %r" % data[i:i + 16])
+                numbers, final = match.group(1).decode(), match.group(2).decode()
+                count = int(numbers) if numbers.isdigit() else 1
+                self.col = min(self.col, 79)
+                if final == "A":
+                    self.row = max(self.row - count, 0)
+                elif final == "B":
+                    self.row = min(self.row + count, 24)
+                elif final == "C":
+                    self.col = min(self.col + count, 79)
+                elif final == "D":
+                    self.col = max(self.col - count, 0)
+                elif final == "H":
+                    self.row, self.col = 0, 0
+                elif final == "J":
+                    assert numbers == "2", numbers
+                    self.cells = [[" "] * 80 for _ in range(25)]
+                elif final == "m":
+                    self.sgr.append(numbers)
+                else:
+                    raise AssertionError("Unknown sequence: %r" % match.group(0))
+                i += len(match.group(0))
+                continue
+            if byte < 0x80:
+                length = 1
+            elif byte >= 0xF0:
+                length = 4
+            elif byte >= 0xE0:
+                length = 3
+            else:
+                length = 2
+            if len(data) - i < length:
+                break
+            character = data[i:i + length].decode("utf-8")
+            i += length
+            if character == "\r":
+                self.col = 0
+            elif character == "\n":
+                self._newline()
+            else:
+                assert ord(character) >= 0x20, "Control character %r" % character
+                if self.col == 80:
+                    self.col = 0
+                    self._newline()
+                self.cells[self.row][self.col] = character
+                self.col += 1
+        self.pending = data[i:]
+
+    def read(self):
+        """Takes what came from the port; returns the screen's text."""
+        while True:
+            try:
+                chunk = self.sock.recv(65536)
+            except BlockingIOError:
+                break
+            if not chunk:
+                break
+            self.raw += chunk
+            self.pending += chunk
+        self._interpret()
+        return "\n".join("".join(line).rstrip() for line in self.cells)
+
+    def wait_for_text(self, text, timeout):
+        deadline = time.time() + timeout
+        screen = ""
+        while time.time() < deadline:
+            screen = self.read()
+            if text in screen:
+                return screen
+            time.sleep(0.2)
+        raise AssertionError("Text not found on the serial terminal: %r\n--- Terminal ---\n%s" % (text, screen))
+
+    def close(self):
+        self.sock.close()
+
+
+def check_serial_matches_screen(monitor, dump_path, terminal):
+    """The terminal shows what is on the screen, and its cursor is at the
+    screen's cursor (the text that is typed goes to the same place)."""
+    deadline = time.time() + COMMAND_TIMEOUT
+    while True:
+        screen = read_screen(monitor, dump_path)
+        text = terminal.read()
+        if text == screen:
+            return screen
+        if time.time() > deadline:
+            raise AssertionError("The serial terminal differs from the screen:\n--- Screen ---\n%s\n"
+                                 "--- Terminal ---\n%s" % (screen, text))
+        time.sleep(0.5)
+
+
+def run_serial_boot(iso_path, temp_dir):
+    """Boots the serial console entry of the GRUB 2 menu with COM1 on a
+    UNIX socket: the terminal there shows the screen's text with its colors,
+    and the keys that it sends are typed in the shell, also the arrow keys.
+    COM2 is there too (-serial null), and is not the console."""
+    monitor_path = os.path.join(temp_dir, "monitor_serial.sock")
+    serial_path = os.path.join(temp_dir, "serial.sock")
+    dump_path = os.path.join(temp_dir, "screen_serial.bin")
+    qemu = start_qemu(iso_path, monitor_path,
+                      ["-serial", "unix:%s,server,nowait" % serial_path, "-serial", "null"])
+    monitor = None
+    terminal = None
+    try:
+        monitor = Monitor(monitor_path)
+        terminal = SerialTerminal(serial_path)
+        print("Booting with the serial console on COM1...")
+        wait_for_text(monitor, dump_path, "E93 (80x25 Text, Serial Console COM1)", BOOT_TIMEOUT)
+        monitor.command("sendkey down")
+        monitor.command("sendkey down")
+        monitor.command("sendkey ret")
+        # 9600 baud: about 1000 characters a second
+        wait_for_text(monitor, dump_path, "Type HELP for help.", BOOT_TIMEOUT)
+        screen = terminal.wait_for_text("Type HELP for help.", BOOT_TIMEOUT)
+        assert "Found a VGA compatible video card." in screen, screen
+        assert SHELL_STARTUP_LINE in screen.split("\n"), screen
+        assert "serial" not in screen.lower(), screen
+        check_serial_matches_screen(monitor, dump_path, terminal)
+        # The colors are sent as SGR sequences: the reset of light gray and
+        # others
+        assert "0" in terminal.sgr and any(sgr.startswith("0;") for sgr in terminal.sgr), terminal.sgr
+
+        # A command typed on the terminal, with CR as the Enter key
+        terminal.send(b"cls\r")
+        terminal.send(b"serdevs\r")
+        wait_for_text(monitor, dump_path, ">serdevs\n", COMMAND_TIMEOUT)
+        screen = terminal.wait_for_text("COM2  2F8h  IRQ 3  16550A", COMMAND_TIMEOUT)
+        assert "COM1  3F8h  IRQ 4  16550A  9600 8N1  console" in screen.split("\n"), screen
+        assert len([row for row in screen.split("\n") if row.startswith("COM")]) == 2, screen
+        check_serial_matches_screen(monitor, dump_path, terminal)
+
+        # CR LF is one Enter; the Up arrow (ESC [ A) brings back the last
+        # line, Left (ESC O D) and Backspace (DEL) edit it
+        terminal.send(b"cls\r\n")
+        terminal.send(b"ver\r\n")
+        version_lines = "E93 version %s\nGit hash: %s\n" % (read_version(), read_git_hash())
+        wait_for_text(monitor, dump_path, ">ver\n" + version_lines + ">", COMMAND_TIMEOUT)
+        terminal.send(b"cls\r")
+        terminal.send(b"pwdx\x1bOD\x7f\x1b[C\x7f\r")
+        wait_for_text(monitor, dump_path, ">pw\nUnrecognized command: PW", COMMAND_TIMEOUT)
+        # The newest lines are pw, cls and ver
+        terminal.send(b"\x1b[A\x1b[A\x1b[A")
+        terminal.send(b"\r")
+        wait_for_text(monitor, dump_path, ">ver\n" + version_lines + ">", COMMAND_TIMEOUT)
+        check_serial_matches_screen(monitor, dump_path, terminal)
+
+        # The pager: a long file stops at a full screen, and Q from the
+        # terminal stops it
+        terminal.send(b"cls\r")
+        terminal.send(b"type /docs/gplv3.txt\r")
+        wait_for_text(monitor, dump_path, PAGER_PROMPT, COMMAND_TIMEOUT)
+        check_serial_matches_screen(monitor, dump_path, terminal)
+        terminal.send(b"q")
+        terminal.send(b"cls\r")
+        terminal.send(b"pwd\r")
+        wait_for_text(monitor, dump_path, ">pwd\nD:\\\n>", COMMAND_TIMEOUT)
+        check_serial_matches_screen(monitor, dump_path, terminal)
+
+        # The keyboard still works with the serial console, and what it
+        # types is sent too
+        type_text(monitor, "cls\n")
+        type_text(monitor, "pwd\n")
+        terminal.wait_for_text(">pwd\nD:\\\n>", COMMAND_TIMEOUT)
+    finally:
+        if terminal is not None:
+            terminal.close()
+        stop_qemu(qemu, monitor)
+
+
 def run_ramdisk_boot(img_path, temp_dir):
     """Boots E93.img with the RAM disk entry of GRUB 2's menu: the RAM disk
     is Z:, is empty and can be written."""
@@ -3136,6 +3354,15 @@ def run(iso_path, img_path=None):
                                   absent_names)
             print("  %d devices" % len(table))
 
+            print("Checking the SERDEVS command...")
+            # QEMU's default machine has COM1 (whose settings the BIOS
+            # chose), and no serial console
+            rows = command_rows(monitor, dump_path, "serdevs")
+            ports = [row for row in rows if row.startswith("COM")]
+            assert len(ports) == 1, "\n".join(rows)
+            assert re.fullmatch(r"COM1  3F8h  IRQ 4  16550A  ([0-9]+|no baud rate) [5-8][NOEMS](1|1\.5|2)", ports[0]), \
+                "\n".join(rows)
+
             print("Checking the empty floppy drive...")
             elapsed = check_empty_floppy_drive(monitor, dump_path)
             print("  DIR A: says that there is no disk in %.2f s" % elapsed)
@@ -3277,6 +3504,8 @@ def run(iso_path, img_path=None):
             run_floppy_boot(iso_path, temp_dir)
 
             run_udf_boot(iso_path, temp_dir)
+
+            run_serial_boot(iso_path, temp_dir)
 
             check_hybrid_mbr(iso_path)
 

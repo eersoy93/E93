@@ -19,6 +19,7 @@ The sources that E93 was written with.
 - Creative Labs Sound Blaster Series Hardware Programming Guide (DSP commands and versions, the time constant, the IRQ request command F2h, CT1345 and CT1745 mixer registers)
 - [Cyrix CPU Detection Guide](https://bitsavers.mirrorservice.org/components/cyrix/appnotes/Cyrix_CPU_Detection_Guide_1997.pdf)
 - [Device Hunt](https://devicehunt.com/)
+- [ECMA-48 Control Functions for Coded Character Sets](https://ecma-international.org/publications-and-standards/standards/ecma-48/): CSI, the cursor moves CUU, CUD, CUF and CUB, ED, CUP and SGR of the serial console
 - [ECMA-119 (ISO 9660) Standard](https://ecma-international.org/publications-and-standards/standards/ecma-119/)
 - [ECMA-167 Standard (Volume and File Structure of UDF)](https://ecma-international.org/publications-and-standards/standards/ecma-167/)
 - El Torito Bootable CD-ROM Format Specification, Version 1.0 (Phoenix Technologies and IBM)
@@ -53,6 +54,7 @@ The sources that E93 was written with.
 - [Microsoft Extensible Firmware Initiative FAT32 File System Specification, Version 1.03](https://download.microsoft.com/download/1/6/1/161ba512-40e2-4cc9-843a-923143f3456c/fatgen103.doc)
 - [Microsoft Windows Commands: copy, del, move (Microsoft Learn)](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/windows-commands); also call, echo, goto, if, pause, rem, set and shift: how the batch file commands of DOS behave (facts only, no code)
 - [Modern DOS Font](https://www.dafont.com/modern-dos.font)
+- National Semiconductor PC16550D UART with FIFOs Datasheet: the FIFO control register and the FIFO bits (7-6) of the interrupt identification register that tell the 16450, 16550 and 16550A apart, the scratch register that the 8250 does not have, and the interrupt causes
 - [Multiboot Specification Version 0.6.96](https://www.gnu.org/software/grub/manual/multiboot/multiboot.html)
 - [NEC µPD765 Single/Double Density Floppy Disk Controller Datasheet (bitsavers)](http://www.bitsavers.org/components/nec/)
 - [New OSDev Wiki IS09660 File System](https://osdev.wiki/wiki/ISO_9660)
@@ -81,7 +83,7 @@ The sources that E93 was written with.
 - [OSDev Wiki PS/2 Keyboard Page](https://wiki.osdev.org/PS/2_Keyboard)
 - [OSDev Wiki Programmable Interval Timer Page](https://wiki.osdev.org/Programmable_Interval_Timer)
 - [OSDev Wiki Reboot Page](https://wiki.osdev.org/Reboot): the idea of restarting through the keyboard controller and a triple fault
-- [OSDev Wiki Serial Ports Page](https://wiki.osdev.org/Serial_Ports)
+- [OSDev Wiki Serial Ports Page](https://wiki.osdev.org/Serial_Ports): the registers of the UARTs, the divisor latch, the loopback test of the modem control register and the IRQs of COM1-COM4 (`src/drivers/serial.c`)
 - [OSDev Wiki Shutdown Page](https://wiki.osdev.org/Shutdown) and [ACPI Page](https://wiki.osdev.org/ACPI): the idea of finding the \_S5_ package by its bytes in the DSDT instead of running AML
 - [OSDev Wiki Sound Blaster 16 Page](https://wiki.osdev.org/Sound_Blaster_16)
 - [OSDev Wiki Text Mode Cursor Page](https://wiki.osdev.org/Text_Mode_Cursor)
@@ -115,6 +117,7 @@ The sources that E93 was written with.
 - [VGADOC 8514/A and XGA Register Descriptions (Finn Thøgersen)](https://pdos.csail.mit.edu/6.1810/2017/readings/hardware/vgadoc/)
 - [VGA Color Palettes](https://www.fountainware.com/EXPL/vga_color_palettes.htm)
 - [VGA Text Mode (Wikipedia)](https://en.wikipedia.org/wiki/VGA_text_mode)
+- [XTerm Control Sequences (Thomas Dickey)](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html): the sequences of the cursor keys, Home, End, Insert, Delete, Page Up, Page Down and F1-F4 (CSI and SS3, with modifiers after ';') that the serial console reads
 - [x86 and amd64 Instruction Reference](https://www.felixcloutier.com/x86/index.html)
 - [xorrisofs Manual (--grub2-mbr, --grub2-boot-info)](https://www.gnu.org/software/xorriso/man_1_xorrisofs.html)
 - [XboxDev fatx Pull Request 101, Xbox 360 FATX Support](https://github.com/XboxDev/fatx/pull/101)

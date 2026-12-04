@@ -8,6 +8,7 @@
 
 #include "display.h"
 #include "font.h"
+#include "serial.h"
 #include "vga.h"
 #include "../cpu/drvutils.h"
 #include "../cpu/ports.h"
@@ -95,6 +96,7 @@ static void put_cell(int col, int row, uint32_t character, char attribute)
 
     cells[index] = CELL(character, (uint8_t) attribute);
     show_cell(col, row, VGA_CURSOR_NONE);
+    serial_console_cell(col, row, character, (uint8_t) attribute);
 }
 
 static void set_hardware_cursor_position(int position)
@@ -132,6 +134,8 @@ static void show_cursor(void)
     {
         return;
     }
+
+    serial_console_cursor(cursor_col, cursor_row);
 
     if (screen_text_mode)
     {
@@ -208,6 +212,8 @@ static void put_char(uint32_t character, char attribute)
 
     if (character == '\n')
     {
+        serial_console_cursor(cursor_col, cursor_row);
+        serial_console_newline();
         cursor_col = 0;
         cursor_row++;
     }
@@ -218,6 +224,7 @@ static void put_char(uint32_t character, char attribute)
 
         if (cursor_col >= screen_cols)
         {
+            serial_console_newline();
             cursor_col = 0;
             cursor_row++;
         }
@@ -250,6 +257,7 @@ void clear_screen(void)
 
     cursor_col = 0;
     cursor_row = 0;
+    serial_console_clear();
     show_cursor();
 }
 
@@ -485,9 +493,31 @@ uint8_t screen_set_mode(uint16_t mode_number)
         }
     }
 
+    screen_mirror_serial();
     show_cursor();
 
     return set;
+}
+
+void screen_mirror_serial(void)
+{
+    if (!serial_console_on())
+    {
+        return;
+    }
+
+    serial_console_clear();
+
+    for (int index = 0; index < screen_cols * screen_rows; index++)
+    {
+        if (cells[index] != BLANK_CELL)
+        {
+            serial_console_cell(index % screen_cols, index / screen_cols, CELL_CHARACTER(cells[index]),
+                                CELL_ATTRIBUTE(cells[index]));
+        }
+    }
+
+    serial_console_cursor(cursor_col, cursor_row);
 }
 
 int screen_get_mode(void)

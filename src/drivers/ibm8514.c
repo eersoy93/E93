@@ -10,6 +10,7 @@
 #include "isa.h"
 #include "pci.h"
 #include "pci_decode.h"
+#include "serial.h"
 #include "vga.h"
 #include "../cpu/ports.h"
 
@@ -244,7 +245,7 @@ boolean ibm8514_detect(struct ibm8514_info * info, char * reason, uint32_t reaso
 
     for (uint8_t i = 0; i < 4; i++)
     {
-        if (bios_data_word(0x400 + 2 * i) == 0x2E8)
+        if (bios_data_word(BDA_COM_PORTS + 2 * i) == 0x2E8)
         {
             text_copy(reason, reason_size, "not probed: a serial port is at 2E8h");
             return FALSE;
