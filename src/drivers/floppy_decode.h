@@ -14,8 +14,7 @@
 // The pure part of the floppy driver (floppy.c): the drive types and the
 // disk formats, the geometry of a disk, how a request is split into
 // commands, the status bytes of the controller and the values of its
-// commands. It does not touch the hardware, so the host unit tests can
-// check it.
+// commands. It does not touch the hardware.
 
 // The data rates, as the bits 1-0 of the configuration control register
 // (CCR, 3F7h) choose them

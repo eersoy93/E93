@@ -15,8 +15,7 @@
 // settings of the mixer of the Sound Blaster 16, the DSP commands of a
 // transfer for each DSP version, the time constant of the older DSPs, the
 // Plug and Play IDs of the cards, the sizes and times of the blocks and
-// the samples of a test tone. It does not touch the hardware, so the host
-// unit tests can check it.
+// the samples of a test tone. It does not touch the hardware.
 
 // No IRQ or DMA channel
 #define SB16_NONE               0xFF

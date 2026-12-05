@@ -248,8 +248,6 @@ typedef void (* vfs_clock_function)(struct vfs_time * now);
 void vfs_set_clock(vfs_clock_function function);
 void vfs_now(struct vfs_time * now);
 
-// Empties the volume table (for the host tests)
-void vfs_reset(void);
 
 // Makes the volumes of all block devices, as described above, except the
 // CD-ROM drive, which fs/iso9660_vfs.c adds with vfs_add_volume()

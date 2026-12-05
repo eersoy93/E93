@@ -231,7 +231,7 @@ struct e93_dir_entry
 #define E93_ATTRIBUTE_ARCHIVE   0x20
 
 // The errors of the file calls: the result codes of the kernel's file
-// systems (fs/vfs.h, which tests/test_libc.c checks against these), and
+// systems (fs/vfs.h), and
 // those of the handles
 #define E93_FILE_ERROR_BASE 0xFFFFFF00
 #define E93_FILE_ERROR(code) (E93_FILE_ERROR_BASE | (uint32_t) (code))

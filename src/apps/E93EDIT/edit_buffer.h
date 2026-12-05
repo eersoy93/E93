@@ -15,8 +15,7 @@
 // nothing. The text has LF line endings; the file's own (CRLF or LF) is
 // taken off when it is loaded and put back when it is saved. A CR that is
 // not before an LF, a tab and the bytes 80h-FFh are kept as they are.
-// The code has no system calls, so that it is tested on the host
-// (tests/test_edit.c).
+// The code has no system calls.
 
 struct edit_buffer
 {

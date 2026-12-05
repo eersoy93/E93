@@ -11,7 +11,7 @@
 
 // The pure part of the memory detection: it reads the memory map that the
 // boot loader gives, checks it, and counts the memory in it. It does not
-// touch the hardware, so the host unit tests can give it made-up maps.
+// touch the hardware.
 
 // The types of the ranges of the BIOS memory map (INT 15h, AX=E820h), as
 // the ACPI specification numbers them. Only MEMORY_TYPE_AVAILABLE is RAM

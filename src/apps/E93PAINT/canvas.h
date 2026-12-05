@@ -12,8 +12,7 @@
 // The picture of E93PAINT in memory: the 16 console colors, two pixels a
 // byte (the left one in the high four bits, as in a 4-bit BMP file). The
 // application draws here first and then puts what changed on the screen,
-// as E93 has no call that reads the screen. It has no hardware access and
-// is tested on the host (tests/test_libc.c).
+// as E93 has no call that reads the screen. It has no hardware access.
 
 // The largest picture: the top left 640x480 of a larger mode
 #define CANVAS_MAX_WIDTH  640

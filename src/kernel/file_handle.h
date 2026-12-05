@@ -18,7 +18,7 @@
 // the kernel, each with the PID of the process that owns it. A handle is
 // its index + 1. The results are those of the system calls: a number, or
 // E93_FILE_ERROR(...). Nothing here touches the hardware but through the
-// file systems, so the host tests (tests/fs_tool.c) run it too.
+// file systems.
 
 // The open files of all processes together
 #define FILE_HANDLE_MAX 32

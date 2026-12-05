@@ -14,7 +14,7 @@
 // The pure part of turning the computer off and restarting it with ACPI
 // (power.c): finding the RSDP, checking the tables, reading the FADT and
 // finding the sleep type of the S5 (soft off) state in the DSDT. It does
-// not touch the hardware, so the host unit tests can check it.
+// not touch the hardware.
 
 // The sizes of the RSDP of ACPI 1.0 and of ACPI 2.0 and later, and of the
 // header that every other table starts with

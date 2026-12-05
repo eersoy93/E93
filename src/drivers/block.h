@@ -68,7 +68,6 @@
 #define BLOCK_KIND_COMPACT_FLASH   1   // CompactFlash card on an IDE channel
 #define BLOCK_KIND_CDROM           2   // CD-ROM drive (ATAPI)
 #define BLOCK_KIND_FLOPPY          3   // Floppy drive
-#define BLOCK_KIND_MEMORY          4   // A disk image in memory or in a file (host tests)
 #define BLOCK_KIND_RAM             5   // The RAM disk (ramdisk.h)
 
 // The flags of a device
@@ -119,9 +118,6 @@ struct block_device
 // is full. The structure is copied.
 uint8_t block_register(const struct block_device * device);
 
-// Removes all devices and empties the cache (for the host tests)
-void block_reset(void);
-
 uint8_t block_device_count(void);
 
 // Returns the device, or NULL
@@ -145,9 +141,6 @@ uint8_t block_check_medium(uint8_t number);
 // Drops the cached sectors of the device and increases its
 // media_generation. Drivers may call it when they notice a media change.
 void block_media_changed(uint8_t number);
-
-// Drops the whole cache (for the host tests, which change images behind it)
-void block_cache_flush(void);
 
 // Returns a short English description of a result code
 const char * block_error_string(uint8_t result);

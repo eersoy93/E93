@@ -14,7 +14,7 @@
 // executable) linked at address 0, which the kernel loads at the start of
 // the program's memory. The segments are copied to their addresses, the
 // bytes after their data are zeros, and the stack follows them, at the
-// end of the memory. No hardware is used here (host tests).
+// end of the memory. No hardware is used here.
 
 // The ELF header and the program headers must be in the first bytes of
 // the file, which the loader reads first

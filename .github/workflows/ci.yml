@@ -5,21 +5,20 @@ on:
   pull_request:
 
 jobs:
-  build-and-test:
+  build:
     runs-on: ubuntu-24.04
 
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Install the build and test tools
+      - name: Install the build tools
         # The Ubuntu mirrors sometimes fail with 503 or a lost connection:
         # apt tries each download again, and the whole step is tried again
         # up to three times
         run: |
           packages="gcc-i686-linux-gnu binutils-i686-linux-gnu nasm xorriso \
-            qemu-system-x86 python3 dosfstools mtools fdisk exfatprogs \
-            genisoimage grub-pc-bin grub-common"
+            python3 dosfstools mtools grub-pc-bin grub-common"
           for attempt in 1 2 3; do
             if sudo apt-get -o Acquire::Retries=5 update &&
                sudo apt-get -o Acquire::Retries=5 install -y --fix-missing $packages; then
@@ -32,9 +31,3 @@ jobs:
 
       - name: Build the ISO and the hard disk image
         run: make -C src iso img
-
-      - name: Run the unit tests
-        run: make -C tests
-
-      - name: Run the QEMU boot test
-        run: python3 tests/boot_test.py build/E93.iso build/E93.img

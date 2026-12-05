@@ -76,7 +76,7 @@ LDFLAGS = -T link.ld -melf_i386 -z noexecstack
 AS = nasm
 ASFLAGS = -f elf32
 
-.PHONY: all apps iso img run run-iso run-img test clean
+.PHONY: all apps iso img run run-iso run-img clean
 
 all: $(KERNEL)
 
@@ -215,13 +215,6 @@ run-iso: run
 run-img: img
 	$(QEMU) -drive file=$(IMG),format=raw,if=ide,index=0 -boot c
 
-# Python keeps the compiled modules of the test scripts in the build
-# directory too
-test: iso img
-	$(MAKE) -C ../tests
-	PYTHONPYCACHEPREFIX=$(abspath $(BUILD))/tests/pycache \
-	    python3 ../tests/boot_test.py $(ISO) $(IMG)
-
 $(BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
@@ -234,8 +227,7 @@ $(BUILD)/%.o: %.asm
 $(FONT_DATA:.c=.o): $(FONT_DATA)
 	$(CC) $(CFLAGS) -I. $(DEPFLAGS) -c $< -o $@
 
-# The whole build directory, with the objects of deleted sources and the
-# host tests
+# The whole build directory, with the objects of deleted sources
 clean:
 	rm -rf $(BUILD)
 

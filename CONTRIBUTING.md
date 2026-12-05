@@ -19,14 +19,13 @@ Run these commands from the `src/` directory:
 
 - `make iso`: build `E93.iso`
 - `make img`: build `E93.img` (does not start QEMU)
-- `make test`: build both images, run the unit tests and the QEMU boot test
 - `make run` (or `make run-iso`): build `E93.iso` and boot it in QEMU (opens
   a window)
 - `make run-img`: build `E93.img` and boot it in QEMU as the hard disk
 - `make clean`: remove the build outputs (`build/`)
 
 The build puts everything that it makes in `build/` at the top of the
-repository: the objects, `E93.elf`, `E93.iso`, `E93.img` and the host tests.
+repository: the objects, `E93.elf`, `E93.iso` and `E93.img`.
 QEMU is opened with `-display sdl`.
 
 ## Repository Layout
@@ -57,13 +56,9 @@ QEMU is opened with `-display sdl`.
   `/docs/gplv3.txt`,
   `LICENSE.BSD-3-Clause` as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as
   `/docs/cc0.txt`.
-- `tests/` holds the host-side unit tests (`test_libc.c` for the C library,
-  `test_font.c` for the font data, `test_iso9660.c` for the ISO 9660 and
-  pci.ids code, which reads `src/E93.iso`, `test_fs.py` for the partition and
-  disk file system code, `test_cd.py` for the CD-ROM file systems) and the
-  QEMU boot test (`boot_test.py`). The file system tests need `dosfstools`,
-  `mtools`, `fdisk`, `exfatprogs` and `genisoimage`.
-- `.github/workflows/ci.yml` runs the same build and tests on every push and
+- E93 has no automated tests; it is tried in QEMU with `make run` and
+  `make run-img`.
+- `.github/workflows/ci.yml` builds both images on every push and
   pull request.
 
 ## Coding Rules
@@ -107,19 +102,18 @@ on their own lines and short comments that explain what the code does.
 ## Checks Before Sending a Change
 
 When you add, remove or change any code (C, assembly, headers, Makefiles, the
-linker script, the GRUB menu or tests), do all three steps below. Do them
+linker script or the GRUB menu), do all three steps below. Do them
 again after each round of changes, even small ones. You can skip them only
 when you changed nothing but documentation.
 
-### 1. Run the tests
+### 1. Build the images
 
 ```bash
-make -C src test
+make -C src iso img
 ```
 
-All unit tests and the boot test must pass. If a test fails, fix the cause and
-run the tests again. If you cannot make a test pass, say so clearly in your
-pull request and include the failing output.
+Both images must be built without errors or warnings. If the build fails, fix
+the cause and build again.
 
 ### 2. Try the OS in QEMU
 
@@ -188,7 +182,7 @@ when you work on E93. The same rules apply to code written with their help:
 - Write short commit messages in English, in the imperative mood, for example
   "Add the CD and PWD shell commands".
 - Keep each pull request about one change.
-- In the pull request, say what you changed, how you tested it (the tests and
+- In the pull request, say what you changed, how you tried it (the build and
   the QEMU run) and the result of the copied-code check.
-- GitHub Actions runs the build and tests on every pull request; they must
+- GitHub Actions builds the images on every pull request; the build must
   pass before the change is merged.

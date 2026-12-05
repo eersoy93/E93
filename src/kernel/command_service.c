@@ -37,8 +37,8 @@ struct command_service
 };
 
 // In the order of the shell's table (shell/command.c), which also has the
-// commands that the shell runs itself (END, EXIT, HELP, RUN and SHELL). The host tests check
-// that the two tables have the same commands.
+// commands that the shell runs itself (END, EXIT, HELP, RUN and SHELL). The
+// two tables must have the same commands.
 static const struct command_service services[] = {
     { "AUDIODEVS", NULL, &audio_devices_command },
     { "AUDIOTEST", NULL, &audio_test_command },

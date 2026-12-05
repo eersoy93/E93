@@ -6,8 +6,7 @@
 
 // GCC may call memcpy, memmove, memset and memcmp for copies and
 // initializations of large structures, even with -ffreestanding, so the
-// kernel has them. The rest of E93 uses its own functions. The host tests
-// do not link this file: they have the host C library.
+// kernel has them. The rest of E93 uses its own functions.
 
 #include <stddef.h>
 #include <stdint.h>

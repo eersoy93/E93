@@ -11,7 +11,7 @@
 
 // The pure part of the CPU detection: it turns the values that CPUID and
 // the timing measurement give into names and numbers. It does not touch
-// the hardware, so the host unit tests can give it made-up values.
+// the hardware.
 
 // The input frequency of the PIT (8253/8254) in Hz
 #define CPU_PIT_FREQUENCY 1193182

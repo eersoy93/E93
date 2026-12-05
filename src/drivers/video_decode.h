@@ -14,8 +14,7 @@
 // The pure part of the video drivers: the mode list, the VESA BIOS
 // Extensions (VBE) information blocks, the 8514/A and XGA status values,
 // the EGA information, the MDA, CGA, EGA, MCGA, Hercules, Olivetti and
-// Plantronics ColorPlus modes, the commands of the IBM PGC and the console colors. Nothing here touches the hardware, so the host
-// unit tests can check it.
+// Plantronics ColorPlus modes, the commands of the IBM PGC and the console colors. Nothing here touches the hardware.
 
 // The video devices, in the order that VIDMODE lists them
 #define VIDEO_DEVICE_VGA    0

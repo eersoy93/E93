@@ -13,7 +13,7 @@
 
 // The pure part of PCIDEVS /V: it turns the registers of the configuration
 // space of a PCI function into names and numbers. It does not touch the
-// hardware, so the host unit tests can give it made-up register values.
+// hardware.
 
 // The registers of the configuration space header that are used here
 #define PCI_REGISTER_COMMAND        0x04

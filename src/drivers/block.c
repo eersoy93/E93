@@ -58,17 +58,6 @@ uint8_t block_register(const struct block_device * device)
     return number;
 }
 
-void block_reset(void)
-{
-    for (uint8_t i = 0; i < BLOCK_MAX_DEVICES; i++)
-    {
-        devices[i].used = 0;
-    }
-
-    device_count = 0;
-    block_cache_flush();
-}
-
 uint8_t block_device_count(void)
 {
     return device_count;
@@ -82,14 +71,6 @@ struct block_device * block_get(uint8_t number)
     }
 
     return &devices[number];
-}
-
-void block_cache_flush(void)
-{
-    for (uint32_t i = 0; i < BLOCK_CACHE_SECTORS; i++)
-    {
-        cache[i].valid = 0;
-    }
 }
 
 void block_media_changed(uint8_t number)

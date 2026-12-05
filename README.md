@@ -25,20 +25,15 @@ On [Pardus 25](https://www.pardus.org.tr/) or Debian 13, install the tools:
 
 `sudo apt install build-essential nasm qemu-system-x86 gcc-i686-linux-gnu xorriso python3 grub-pc-bin grub-common dosfstools mtools`
 
-The tests also need:
-
-`sudo apt install fdisk exfatprogs genisoimage`
-
 Then, in the `src/` directory:
 
 - `make iso`: build the CD image, `E93.iso`
 - `make img`: build the hard disk image, `E93.img`
 - `make run` (or `make run-iso`): build `E93.iso` and boot it in QEMU
 - `make run-img`: build `E93.img` and boot it in QEMU as the hard disk
-- `make test`: build both images and run the unit tests and the QEMU boot test
 - `make clean`: remove `build/`
 
-Everything is built in `build/` at the top of the repository. GitHub Actions runs the build and the tests on every push (`.github/workflows/ci.yml`).
+Everything is built in `build/` at the top of the repository. GitHub Actions builds both images on every push (`.github/workflows/ci.yml`).
 
 ## Images
 

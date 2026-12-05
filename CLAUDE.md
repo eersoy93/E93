@@ -37,8 +37,7 @@ image (`E93.img`).
   `app_elf.c`. The shell is not in `E93.elf`: its ELF file, `E93SHELL.elf`,
   is copied to `/apps` on both images with the applications, and each
   entry of `grub.cfg` loads it as a Multiboot module
-  (`module /apps/E93SHELL.elf E93SHELL.elf`; the boot test gives it to
-  QEMU's `-kernel` with `-initrd`). `app_loader_find_shell()` finds the
+  (`module /apps/E93SHELL.elf E93SHELL.elf`). `app_loader_find_shell()` finds the
   module by its name at startup and keeps the heap from giving its memory
   (`memory_reserve_until()`: the heap starts after it, and MEM and MEMMAP
   show it as the boot modules); without it E93 stops. Every shell is loaded
@@ -126,8 +125,8 @@ image (`E93.img`).
   which `app_loader.c` splits off the path (in double quotes, or up to
   the first blank) and keeps in the process (at most
   `E93_ARGUMENTS_SIZE` - 1, 127, characters). The keys that are not
-  characters are mirrored as `E93_KEY_` in `syscalls.h` (checked against
-  `KEY_CHAR_` of `keyboard.h` by `tests/test_edit.c`): the arrow keys,
+  characters are mirrored as `E93_KEY_` in `syscalls.h` (they must stay the
+  same as `KEY_CHAR_` of `keyboard.h`): the arrow keys,
   Insert and Delete (11h-16h), Home, End, Page Up, Page Down (17h-1Ah),
   Esc (1Bh) and F1-F4 (1Ch-1Fh), from the keys of their own (E0h
   scancodes) and from the keypad with Num Lock off; the shell's line
@@ -135,7 +134,7 @@ image (`E93.img`).
 - `src/apps/E93EDIT` (`E93EDIT.elf`) is a full-screen text editor: a gap
   buffer of 176 KB in its BSS (`edit_buffer.c`; a larger file is not
   opened, never cut), the cursor and the scrolling (`edit_view.c`), both
-  pure and tested on the host by `tests/test_edit.c`, and the screen and
+  pure, and the screen and
   the keys (`e93edit.c`), which draws each row into an array, compares it
   with what the screen shows and sends the cells that changed with
   `E93_SYS_PUT_TEXT`. The text has LF endings: CRLF files (most lines
@@ -213,8 +212,8 @@ image (`E93.img`).
   as `/docs/bsd3.txt` and `LICENSE.CC0-1.0` as `/docs/cc0.txt`.
 - Everything that the build makes is in `build/` at the top of the
   repository (ignored by git): the objects in the directories of their
-  sources, `E93.elf`, `E93.iso`, `E93.img`, the files of the CD (`iso/`),
-  the host tests (`tests/`) and `gen/`, the files made during the build:
+  sources, `E93.elf`, `E93.iso`, `E93.img`, the files of the CD (`iso/`)
+  and `gen/`, the files made during the build:
   `font_data.c` and `git_hash.h` (written by `src/Makefile` itself when make
   reads it, shown by the `VER` command), and the user-mode programs
   (`shell/E93SHELL.elf`, `apps/*.elf`). `make clean` removes `build/`. The
@@ -225,8 +224,7 @@ image (`E93.img`).
   `RUN`, `SHELL` and the batch file commands (`CALL`, `ECHO`, `GOTO`,
   `IF`, `PAUSE`, `REM`, `SET`, `SHIFT`) itself; the
   others run in the kernel, so they also need an entry in `services[]` of
-  `src/kernel/command_service.c` (`tests/test_commands.py` checks that the
-  two tables agree). The shell reaches the console only through system
+  `src/kernel/command_service.c` (the two tables must agree). The shell reaches the console only through system
   calls (`src/shell/console.c`). Output that can be longer than a screen goes
   through the pager (`src/libc/pager.h`); switches such as `/V` are parsed
   with `src/libc/switches.h`.
@@ -351,60 +349,24 @@ image (`E93.img`).
   `acpi_decode.c`, `mouse_decode.c`,
   `ata_identify.c`, `floppy_decode.c`, `line_edit.c`, `kernel/app_elf.c`,
   `kernel/file_handle.c`, `src/fs/`, `apps/E93EDIT/edit_buffer.c`,
-  `edit_view.c` and `apps/E93PAINT/canvas.c`) is tested on
-  the host; keep hardware access out of it.
+  `edit_view.c` and `apps/E93PAINT/canvas.c`) is kept apart from the
+  drivers; keep hardware access out of it.
 - The floppy driver's ISA DMA buffer is a static area of the kernel image,
   which must stay below 16 MB. E93 must still boot with 4 MB of RAM
   (GRUB 2 cannot load it with less); keep the kernel image and its static
   areas small.
 - Some source files have CRLF line endings; keep the line endings of the
   file being edited.
-- `tests/` holds the host-side unit tests (`test_libc.c` for the C library
-  and the decoding code (also the mouse packets and E93PAINT's canvas), `test_edit.c` for the buffer and the view of
-  E93EDIT, `test_font.c` for the font data, `test_iso9660.c`
-  for the ISO 9660 and pci.ids code, which reads `src/E93.iso`, and
-  `test_commands.py` for the command tables, `test_fs.py` with `fs_tool.c` for the partition and file system code on
-  disk images (also the file handles of the system calls on each file
-  system); `exfat_image.py` and `fatx_image.py` make and check exFAT,
-  FATX and XTAF images; `test_cd.py` for the CD-ROM file systems, with
-  `udf_image.py` making UDF images; `exfat_image.py check` finds allocation
-  problems that fsck.exfat does not) and the QEMU boot test (`boot_test.py
-  E93.iso E93.img`), which also boots with ISA
-  devices, hard disks, floppy disks, a UDF disc, test applications in user
-  mode (also a page fault after the end of a program's memory), the file
-  calls (E93FILES on the CD, a floppy disk, `C:` of `E93.img` and the RAM
-  disk; a file that an application in the background holds open cannot
-  be deleted until KILL ends it), nested
-  shells (SHELL, END and EXIT), processes (TASKLIST, TASKKILL and KILL),
-  applications in the background (RUN /B, whose address spaces the boot
-  test sees in CR3 while they take turns), batch files (from the floppy
-  disk of the user mode boot, with Ctrl+C stopping a GOTO loop, and
-  `AUTOEXEC.BAT` on a sparse copy of `E93.img`), REBOOT and SHUTDOWN (which must end QEMU) and a
-  Sound Blaster 16 (its AUDIOTEST tones are recorded to a WAV file and
-  checked), the serial console entry with COM1 on a UNIX socket (the test's
-  small ANSI terminal must show what the screen shows; SERDEVS and the
-  keys come from it), and boots `E93.img` as a hard disk, also with its RAM disk
-  entry (`Z:` is empty, is written and runs an application copied to it,
-  E93EDIT makes, edits and saves a file there, and E93PAINT draws with
-  QEMU's PS/2 mouse (`mouse_move` and `mouse_button` of the monitor: a pen
-  line, a rectangle filled inside) and saves a BMP file there; on the CD of the user
-  mode boot E93EDIT cannot save, and \etc\pci.ids is too large for it).
-  The other CPUs, memory sizes, video devices, older Sound Blasters and
-  boots of the images as other disks were left out to keep the test short, and so were the HELP
-  texts of single commands (HELP is checked with CD, CLS and VIDMODE) and
-  SHUTDOWN /R, which restarts as REBOOT does. The unit tests check each
-  file system variant once: the FAT sector sizes 4096 and 1024 (not 2048),
-  a full FATX volume (XTAF differs only in its byte order) and one UDF
-  revision of each partition type besides the special ones.
-  `make -C tests sanitize` runs the host tests with ASan and UBSan.
+- E93 has no automated tests: the user tries E93 and its new features
+  themself with `make run`, `make run-iso` and `make run-img`. Do not add
+  unit tests, boot tests, test applications or test files, neither to the
+  repository nor to the images.
 - `make run`, `make run-iso` and `make run-img` open QEMU with
   `-display sdl`, through XWayland (`SDL_VIDEODRIVER=x11`), as the window
   can lose the keyboard focus on Wayland.
 - The build needs `grub-pc-bin` (GRUB 2 for BIOS PCs), `dosfstools` and
-  `mtools`. The tests need `dosfstools`, `mtools`, `fdisk` (for `sfdisk`),
-  `exfatprogs` and `genisoimage` on the host; the tests of a missing tool are
-  skipped.
-- `.github/workflows/ci.yml` runs the same build and tests on every push.
+  `mtools`.
+- `.github/workflows/ci.yml` builds both images on every push.
 
 The kernel is built with `-march=i386 -Werror`: the code must compile without
 warnings and must not need instructions newer than the 386.
@@ -418,7 +380,6 @@ Run these from the `src/` directory:
 
 - `make iso`: build `E93.iso`
 - `make img`: build `E93.img` (does not start QEMU)
-- `make test`: build both images, run the unit tests and the QEMU boot test
 - `make run` (or `make run-iso`): build `E93.iso` and boot it in QEMU (opens a
   window)
 - `make run-img`: build `E93.img` and boot it in QEMU as the hard disk
@@ -426,21 +387,21 @@ Run these from the `src/` directory:
 
 ## Checks of code changes
 
-Do not run the tests (step 1) or `make run` (step 2) after each piece of
-work: run them only when the user asks for it. The plagiarism check (step 3)
+Do not build the images (step 1) or run `make run` (step 2) after each piece
+of work: do them only when the user asks for it. The plagiarism check (step 3)
 is done for every response that adds, removes or changes any code (C,
-assembly, headers, Makefiles, linker script, GRUB menu or tests). When the
-tests have not been run, say so at the end of the response.
+assembly, headers, Makefiles, linker script or GRUB menu). When the images
+have not been built, say so at the end of the response.
 
-### 1. Run the tests (when the user asks)
+### 1. Build the images (when the user asks)
 
 ```bash
-make -C src test
+make -C src iso img
 ```
 
-All unit tests and the boot test must pass. If a test fails, fix the cause and
-run the tests again. Do not end the response with failing tests without saying
-so clearly, together with the failing output.
+Both images must be built without errors or warnings. If the build fails, fix
+the cause and build again. Do not end the response with a failing build
+without saying so clearly, together with the failing output.
 
 ### 2. Try the OS with `make run` (when the user asks)
 
@@ -495,9 +456,9 @@ piece of work:
 - When a request asks for several things (for example a bug fix, a new
   command and a documentation change), commit each of them on its own, in
   the order they are done. Do not put unrelated changes into one commit.
-- Do not commit a change whose tests are known to fail.
-- A commit holds everything that belongs to its piece of work: the code, its
-  tests and the documentation (`README.md`, `CLAUDE.md`, `REFERENCES.md`)
+- Do not commit a change whose build is known to fail.
+- A commit holds everything that belongs to its piece of work: the code
+  and the documentation (`README.md`, `CLAUDE.md`, `REFERENCES.md`)
   that describes it.
 - The subject line says briefly what the commit does; when there is more to
   say, the body lists the changes in plain sentences, as the earlier commits

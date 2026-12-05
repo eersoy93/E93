@@ -12,8 +12,7 @@
 #include "../libc/boolean.h"
 
 // The pure part of the ISA device detection: it turns what the probes in
-// isa.c have read into names and numbers. It does not touch the hardware,
-// so the host unit tests can check it.
+// isa.c have read into names and numbers. It does not touch the hardware.
 
 // A range of I/O ports, first to last
 struct isa_port_range

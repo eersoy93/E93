@@ -65,19 +65,6 @@ void vfs_now(struct vfs_time * now)
     }
 }
 
-void vfs_reset(void)
-{
-    for (uint32_t i = 0; i < VFS_MAX_VOLUMES; i++)
-    {
-        volumes[i].used = 0;
-    }
-
-    volume_count = 0;
-    next_letter = 'C';
-    current_drive = NULL;
-    error_volume = NULL;
-}
-
 uint8_t vfs_block_result(uint8_t result)
 {
     switch (result)

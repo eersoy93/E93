@@ -15,7 +15,7 @@
 // from its probe, the divisors of the baud rates, the console= parameter,
 // the line settings, the ANSI sequences that the serial console sends for
 // the screen and the decoder of what a terminal sends for its keys. It does
-// not touch the hardware, so the host unit tests can check it.
+// not touch the hardware.
 
 // The UARTs that the probe tells apart
 #define UART_8250           0   // No scratch register (8250, 8250B)

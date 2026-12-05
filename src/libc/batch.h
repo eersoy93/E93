@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 // The parts of the shell's batch files (shell/batch.c) that need no system
-// calls, so that they are tested on the host (tests/test_libc.c): the lines
+// calls: the lines
 // of a file, what kind of line each one is, the variables in a line (%1,
 // %NAME%), the environment of the variables and the conditions of IF.
 
