@@ -307,7 +307,7 @@ struct e93_dir_entry
 // that the struct had before the call, KEY if a key waits for
 // E93_SYS_READ_CHAR. With E93_MOUSE_WAIT in ECX, the call first waits
 // until one of them is so, while the other processes go on.
-// Returns E93_SYS_ERROR without a mouse (E93 has a PS/2 mouse driver) and
+// Returns E93_SYS_ERROR without a mouse (a PS/2, bus or serial one) and
 // in a text mode; a call with E93_MOUSE_WAIT waits for a key then, and
 // returns E93_MOUSE_EVENT_KEY without writing the struct.
 #define E93_SYS_MOUSE 32

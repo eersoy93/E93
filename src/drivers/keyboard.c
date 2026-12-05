@@ -314,7 +314,7 @@ static void keyboard_callback(registers_struct_type * registers)
 
     // A byte of the mouse that came before IRQ 12 took it (on a
     // controller without a mouse port, bit 5 is a time-out instead)
-    if (mouse_present() && (port_byte_in(KEYBOARD_STATUS) & STATUS_AUX_DATA))
+    if (mouse_kind() == MOUSE_KIND_PS2 && (port_byte_in(KEYBOARD_STATUS) & STATUS_AUX_DATA))
     {
         mouse_take_byte(port_byte_in(KEYBOARD_DATA));
         return;

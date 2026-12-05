@@ -11,6 +11,7 @@
 #include "app_loader.h"
 #include "../cpu/halt.h"
 #include "../drivers/display.h"
+#include "../drivers/mouse.h"
 #include "../drivers/ramdisk.h"
 #include "../drivers/screen.h"
 #include "../drivers/serial.h"
@@ -168,6 +169,16 @@ void kernel_main(uint32_t magic, struct multiboot_info * mb_info)
     else if (console_result == SERIAL_CONSOLE_NO_PORT)
     {
         println("The serial port of the serial console was not found.", WARNING_COLOR);
+    }
+
+    // mouse=comN or mouse=comN,protocol names a serial mouse, which is
+    // started with the interrupts (irq_install())
+    char * mouse_parameter = "mouse=";
+    char * mouse_str = strstr(cmdline, mouse_parameter);
+
+    if (mouse_str != NULL && !mouse_set_parameter(mouse_str + strlen(mouse_parameter)))
+    {
+        println("Unknown mouse in command line (mouse=comN or comN,protocol).", WARNING_COLOR);
     }
 
     if (!video_mode_valid)

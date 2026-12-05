@@ -268,7 +268,7 @@ static struct command commands[] = {
     },
     {
         .name = "SERDEVS",
-        .description = "Lists the serial ports and the serial console.",
+        .description = "Lists the serial ports, with the serial console and the serial mouse.",
         .usage = "SERDEVS"
     },
     {

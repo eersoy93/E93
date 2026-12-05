@@ -40,6 +40,8 @@
 #define MCR_ALL_OUTPUTS     0x0F
 // DTR, RTS and OUT2, which lets the UART's interrupt reach the IRQ line
 #define MCR_CONSOLE         0x0B
+#define MCR_DTR_RTS         0x03
+#define MCR_OUT2            0x08
 #define MSR_INPUTS          0xF0
 // Enable and clear the FIFOs; the 64-byte bit and an interrupt at 14 bytes
 #define FCR_PROBE           0xE7
@@ -71,6 +73,18 @@ static int terminal_col = 0;
 static int terminal_row = 0;
 static int terminal_attribute = -1;     // Not known after a reset
 static struct uart_input input;
+
+// The port of the other device (its index is -1 if it is not one of
+// ports[]), what it had before and who gets its bytes
+static boolean device_open = FALSE;
+static int device_index = -1;
+static uint16_t device_base = 0;
+static uint8_t device_irq = 0;
+static uint8_t device_saved_ier = 0;
+static uint8_t device_saved_lcr = 0;
+static uint8_t device_saved_mcr = 0;
+static uint16_t device_saved_divisor = 0;
+static serial_receiver device_receiver = NULL;
 
 // Reads a word of the BIOS data area, in the first page, which GCC would
 // take as a null pointer
@@ -310,10 +324,174 @@ static void service_console(void)
     }
 }
 
+// The other device's port has only the interrupt of a received byte,
+// which reading the byte clears
+static void service_device(void)
+{
+    for (uint8_t i = 0; i < FIFO_SIZE && (uart_in(device_base, UART_LSR) & LSR_DATA_READY); i++)
+    {
+        device_receiver(uart_in(device_base, UART_DATA));
+    }
+}
+
+// The console's port and the device's may share an IRQ (COM1 and COM3,
+// COM2 and COM4), so both are looked at
 static void serial_interrupt(registers_struct_type * registers)
 {
     UNUSED(registers);
-    service_console();
+
+    if (console_index >= 0)
+    {
+        service_console();
+    }
+
+    if (device_receiver != NULL)
+    {
+        service_device();
+    }
+}
+
+static void write_divisor(uint16_t base, uint16_t divisor, uint8_t lcr)
+{
+    uart_out(base, UART_LCR, LCR_DLAB);
+    uart_out(base, UART_DLL, (uint8_t) (divisor & 0xFF));
+    uart_out(base, UART_DLM, (uint8_t) (divisor >> 8));
+    uart_out(base, UART_LCR, lcr);
+}
+
+#define IER_TRANSMIT_EMPTY  0x02
+
+static boolean open_device(uint16_t base, uint32_t baud, uint8_t lcr)
+{
+    uint16_t divisor = uart_divisor(baud);
+
+    if (device_open || divisor == 0)
+    {
+        return FALSE;
+    }
+
+    device_saved_ier = uart_in(base, UART_IER);
+    device_saved_lcr = (uint8_t) (uart_in(base, UART_LCR) & ~LCR_DLAB);
+    device_saved_mcr = uart_in(base, UART_MCR);
+    uart_out(base, UART_IER, 0);
+    uart_out(base, UART_LCR, LCR_DLAB);
+    device_saved_divisor = (uint16_t) (uart_in(base, UART_DLL) | (uart_in(base, UART_DLM) << 8));
+    write_divisor(base, divisor, (uint8_t) (lcr & ~LCR_DLAB));
+    uart_out(base, UART_FCR, 0);
+    uart_out(base, UART_MCR, 0);
+
+    device_base = base;
+    device_open = TRUE;
+    return TRUE;
+}
+
+boolean serial_device_open(uint8_t index, uint32_t baud, uint8_t lcr)
+{
+    if (index >= port_count || (int) index == console_index || !open_device(ports[index].base, baud, lcr))
+    {
+        return FALSE;
+    }
+
+    device_index = index;
+    device_irq = ports[index].irq;
+    return TRUE;
+}
+
+boolean serial_device_open_at(uint16_t base, uint32_t baud, uint8_t lcr)
+{
+    if (listed(base) || !uart_present(base) || !open_device(base, baud, lcr))
+    {
+        return FALSE;
+    }
+
+    device_index = -1;
+    device_irq = 0;
+    return TRUE;
+}
+
+void serial_device_close(void)
+{
+    if (!device_open)
+    {
+        return;
+    }
+
+    uart_out(device_base, UART_IER, 0);
+    device_receiver = NULL;
+    write_divisor(device_base, device_saved_divisor, device_saved_lcr);
+    uart_out(device_base, UART_MCR, device_saved_mcr);
+    uart_out(device_base, UART_IER, device_saved_ier);
+    device_open = FALSE;
+    device_index = -1;
+}
+
+void serial_device_lines(boolean on)
+{
+    if (device_open)
+    {
+        uint8_t mcr = (uint8_t) (uart_in(device_base, UART_MCR) & MCR_OUT2);
+
+        uart_out(device_base, UART_MCR, (uint8_t) (mcr | (on ? MCR_DTR_RTS : 0)));
+    }
+}
+
+boolean serial_device_read(uint8_t * byte)
+{
+    if (!device_open || !(uart_in(device_base, UART_LSR) & LSR_DATA_READY))
+    {
+        return FALSE;
+    }
+
+    *byte = uart_in(device_base, UART_DATA);
+    return TRUE;
+}
+
+void serial_device_raise_interrupt(boolean on)
+{
+    if (!device_open)
+    {
+        return;
+    }
+
+    if (on)
+    {
+        // An empty transmitter interrupts as soon as it may
+        uart_out(device_base, UART_MCR, (uint8_t) (uart_in(device_base, UART_MCR) | MCR_OUT2));
+        uart_out(device_base, UART_IER, IER_TRANSMIT_EMPTY);
+    }
+    else
+    {
+        uart_out(device_base, UART_IER, 0);
+        uart_in(device_base, UART_IIR);
+    }
+}
+
+void serial_device_set_irq(uint8_t irq)
+{
+    device_irq = irq;
+}
+
+void serial_device_listen(serial_receiver receiver)
+{
+    if (!device_open || receiver == NULL || device_irq == 0)
+    {
+        return;
+    }
+
+    uint32_t eflags = interrupts_off();
+
+    uart_in(device_base, UART_IIR);
+    uart_in(device_base, UART_MSR);
+    device_receiver = receiver;
+    register_interrupt_handler((uint8_t) (IRQ0 + device_irq), serial_interrupt);
+    uart_out(device_base, UART_MCR, (uint8_t) (uart_in(device_base, UART_MCR) | MCR_OUT2));
+    uart_out(device_base, UART_IER, IER_RECEIVED_DATA);
+    interrupts_restore(eflags);
+}
+
+int serial_device_port(void)
+{
+    return (device_receiver != NULL) ? device_index : -1;
 }
 
 uint8_t serial_console_start(const char * value)
@@ -336,10 +514,7 @@ uint8_t serial_console_start(const char * value)
     uint16_t divisor = uart_divisor(baud);
 
     uart_out(base, UART_IER, 0);
-    uart_out(base, UART_LCR, LCR_DLAB);
-    uart_out(base, UART_DLL, (uint8_t) (divisor & 0xFF));
-    uart_out(base, UART_DLM, (uint8_t) (divisor >> 8));
-    uart_out(base, UART_LCR, LCR_8N1);
+    write_divisor(base, divisor, LCR_8N1);
     console_fifo = (port->type == UART_16550A);
     uart_out(base, UART_FCR, console_fifo ? FCR_CONSOLE : 0);
     uart_out(base, UART_MCR, MCR_CONSOLE);
@@ -536,6 +711,12 @@ void serial_console_clear(void)
 
 void serial_tick(void)
 {
+    // As below, for a byte of the other device
+    if (device_receiver != NULL)
+    {
+        service_device();
+    }
+
     if (console_index < 0)
     {
         return;

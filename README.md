@@ -15,6 +15,7 @@ An operating system kernel and userland for x86-32 PCs.
 - **Booting:** A CD-ROM or a hard disk.
 - **Drives:** An ATAPI (IDE) CD-ROM drive or an IDE hard disk.
 - **Keyboard:** PS/2 or AT.
+- **Mouse (optional):** PS/2, serial (Microsoft, Logitech, Mouse Systems) or bus (Logitech, Microsoft, Microsoft InPort, Mouse Systems).
 - **Sound (optional):** PC speaker and the Creative Sound Blaster card.
 
 E93 is tested in QEMU (`qemu-system-i386`).

@@ -74,8 +74,12 @@ image (`E93.img`).
   bit 5 of the controller's status (64h) is set, and the keyboard's IRQ 1
   hands such a byte to the mouse too (`mouse_take_byte()`). The packets
   are decoded by the pure `mouse_decode.c`, which also has the decoder of
-  the Microsoft serial mouse (no driver: the serial ports are the serial
-  console's). The pointer stays in the current graphics mode:
+  the serial and the bus mice. `mouse.c` is also the layer of all mice:
+  E93 uses one, the first found of the PS/2 mouse, a bus mouse and a
+  serial mouse (`mouse_init_ports()`, called by `irq_install()` after
+  `sti`, as the probes wait with the timer; a line such as "Found a
+  Microsoft serial mouse on COM1." is printed), and the other drivers
+  give their packets to `mouse_report()`. The pointer stays in the current graphics mode:
   `graphics.c` calls `mouse_set_limits()` (which centers it) when an
   application starts and ends and when it sets a mode. System call 32,
   `E93_SYS_MOUSE` (`e93_mouse()`), gives the position, the buttons and a
@@ -85,7 +89,42 @@ image (`E93.img`).
   from the one that the program passed or a key waits
   (`keyboard_has_char()`, which does not take it); without a mouse or in a
   text mode it returns `E93_SYS_ERROR`, but a waiting call still waits
-  for a key. `src/apps/E93PAINT` (`E93PAINT.elf`, `paint.c` and the pure
+  for a key.
+- The serial mice (`src/drivers/serial_mouse.c`) use a port of
+  `serial.c` that is not the serial console's (`serial_device_open()`,
+  `_lines()`, `_read()`, `_listen()`, `_close()`: one device, whose IRQ
+  handler is the console's too, as COM1/COM3 and COM2/COM4 share lines),
+  at 1200 baud. Each free port's mouse is turned off and on with DTR and
+  RTS (100 ms off, 200 ms for the answer; a port without a mouse gets its
+  settings back): one that says `M` is a Microsoft mouse (7N1, 3-byte
+  packets), `M3` a Logitech one with three buttons, `MZ` a wheel mouse
+  (the wheel is not used). The middle button is in a fourth byte (20h
+  while held on Logitech's, which `mouse_serial_idle()` lets go after 3
+  ticks without a byte; 00h at each change on others; bit 4 on a wheel
+  mouse). The Mouse Systems mouse (8N1, 5-byte packets) says nothing, so
+  it is started only by the GRUB parameter `mouse=comN,mousesystems`;
+  `mouse=comN` (or `,microsoft`, `,logitech`) names a Microsoft
+  compatible one. With `mouse=`, the PS/2 and the bus mice are not looked
+  for. SERDEVS marks the port with "mouse".
+- The bus mice (`src/drivers/bus_mouse.c`), looked for in this order:
+  the Microsoft InPort chip at 23Ch or 238h (its identity port gives DEh
+  at every other read; it runs in its timer mode, 30 Hz, mode 11h, and
+  the handler holds the counters with bit 5 of the mode while it reads
+  them), the Mouse Systems bus mouse (a UART at 238h or 338h that is not
+  a serial port, with a Mouse Systems serial mouse behind it:
+  `serial_device_open_at()`, then `serial_mouse_listen()`), and the
+  Logitech adapter at 23Ch or 238h, which the first Microsoft bus mouse
+  works like (config 91h, the signature port keeps A5h and 5Ah; the
+  timer interrupt reads its four nibbles with the hold bit, 50 times a
+  second, and its IRQ stays off). The IRQ of the first two is set by a
+  jumper: E93 puts a handler on each free line of 2 (9), 3, 4, 5, 7, 10,
+  11 and 12 and lets the adapter interrupt (the InPort's timer, the
+  UART's empty transmitter) for a tenth of a second; an InPort chip
+  whose line does not answer is read by the timer too. The UART is
+  looked for before the Logitech adapter, whose signature its registers
+  would keep. A bus mouse must not share its IRQ with the Sound Blaster
+  (both are IRQ 5 by default in 86Box), whose handler would replace it.
+- `src/apps/E93PAINT` (`E93PAINT.elf`, `paint.c` and the pure
   `canvas.c`) is a paint program on it: as E93 cannot read the screen, it
   draws into a 4-bit canvas of at most 640x480 (150 KB of BSS; with its
   fill stack and the 16 KB stack it stays under the 256 KB of an
@@ -291,7 +330,7 @@ image (`E93.img`).
   OGC): its mode 40h (640x400, four banks at B8000h) is BIOS mode 06h with
   bit 0 of 3DEh set. Their pure parts are in `video_decode.c`. The VIDMODE command is in
   `src/libc/vidmode_libc.c`; the GRUB parameters are `video_mode=N`,
-  `vga_mode=N` (the older name) and `mono=1`. The console is at most 160x64
+  `vga_mode=N` (the older name) and `mono=1` (the others are `console=` and `mouse=`). The console is at most 160x64
   cells.
 - VBE calls go through `src/cpu/realmode.c` and `realmode_call.asm`, which
   switch to real mode and use conventional memory 0x600-0x1FFF; nothing

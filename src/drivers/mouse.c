@@ -1,4 +1,4 @@
-/* DESCRIPTION: E93 PS/2 Mouse Driver Source File
+/* DESCRIPTION: E93 Mouse Driver Source File
  * AUTHOR: Erdem Ersoy (eersoy93)
  * COPYRIGHT: Copyright (c) 2026 Erdem Ersoy (eersoy93).
  * LICENSE: Licensed with MIT License. See LICENSE file for details.
@@ -6,9 +6,12 @@
 
 #include "mouse.h"
 
+#include "bus_mouse.h"
 #include "isa_decode.h"
-#include "mouse_decode.h"
+#include "serial.h"
+#include "serial_mouse.h"
 #include "../libc/function.h"
+#include "../libc/string.h"
 #include "../cpu/isr.h"
 #include "../cpu/ports.h"
 
@@ -43,7 +46,16 @@
 // How many times the status is read before a wait gives up
 #define WAIT_LOOPS            200000
 
-static boolean present = FALSE;
+#define NAME_SIZE             64
+
+static uint8_t kind = MOUSE_KIND_NONE;
+static char name[NAME_SIZE] = "";
+
+// The serial mouse of mouse=: its port (1-4, or 0 without the parameter)
+// and its protocol
+static uint8_t named_port = 0;
+static uint8_t named_protocol = MOUSE_PROTOCOL_MICROSOFT;
+
 static struct mouse_decoder decoder;
 static struct mouse_position position;
 static int32_t limit_width = 0;
@@ -139,15 +151,49 @@ void mouse_take_byte(uint8_t byte)
 {
     struct mouse_packet packet;
 
-    if (present && mouse_ps2_byte(&decoder, byte, &packet) &&
-        mouse_apply(&position, &packet, limit_width, limit_height))
+    if (kind == MOUSE_KIND_PS2 && mouse_ps2_byte(&decoder, byte, &packet))
+    {
+        mouse_report(&packet);
+    }
+}
+
+void mouse_report(const struct mouse_packet * packet)
+{
+    if (mouse_apply(&position, packet, limit_width, limit_height))
     {
         sequence++;
     }
 }
 
+void mouse_tick(void)
+{
+    bus_mouse_poll();
+    serial_mouse_tick();
+}
+
+boolean mouse_set_parameter(const char * value)
+{
+    uint8_t port;
+    uint8_t protocol;
+
+    if (!mouse_parse_parameter(value, &port, &protocol))
+    {
+        return FALSE;
+    }
+
+    named_port = port;
+    named_protocol = protocol;
+    return TRUE;
+}
+
 void mouse_init(void)
 {
+    // The serial mouse of mouse= is the only one then
+    if (named_port != 0)
+    {
+        return;
+    }
+
     uintptr_t equipment_address = BDA_EQUIPMENT;
 
     // Hide the fixed BIOS data area address from the optimizer, as in
@@ -198,13 +244,128 @@ void mouse_init(void)
     {
         mouse_decoder_reset(&decoder);
         register_interrupt_handler(IRQ12, mouse_callback);
-        present = TRUE;
+        kind = MOUSE_KIND_PS2;
+        strcat(name, "PS/2 mouse");
     }
+}
+
+// 'M' and 'MZ' are Microsoft's mice, 'M3' is Logitech's
+static uint8_t serial_kind(uint8_t said)
+{
+    return (said == MOUSE_SERIAL_LOGITECH) ? MOUSE_KIND_SERIAL_LOGITECH : MOUSE_KIND_SERIAL_MICROSOFT;
+}
+
+// Such as "Logitech serial mouse on COM1"
+static void name_serial(const char * maker)
+{
+    char number[12];
+
+    int_to_ascii(serial_device_port() + 1, number);
+    name[0] = '\0';
+    strcat(name, (char *) maker);
+    strcat(name, " serial mouse on COM");
+    strcat(name, number);
+}
+
+// Such as "Microsoft InPort bus mouse at 23Ch, IRQ 5"
+static void name_bus(const char * maker)
+{
+    char text[12];
+
+    isa_format_hex(bus_mouse_base(), 3, text);
+    name[0] = '\0';
+    strcat(name, (char *) maker);
+    strcat(name, " bus mouse at ");
+    strcat(name, text);
+    strcat(name, "h");
+
+    if (bus_mouse_irq() != 0)
+    {
+        // An IRQ 9 is the jumper's IRQ 2
+        int_to_ascii((bus_mouse_irq() == 9) ? 2 : bus_mouse_irq(), text);
+        strcat(name, ", IRQ ");
+        strcat(name, text);
+    }
+}
+
+void mouse_init_ports(void)
+{
+    static const char * const serial_makers[] = {
+        [MOUSE_KIND_SERIAL_MICROSOFT] = "Microsoft",
+        [MOUSE_KIND_SERIAL_LOGITECH] = "Logitech",
+        [MOUSE_KIND_SERIAL_SYSTEMS] = "Mouse Systems",
+    };
+    uint8_t found = MOUSE_KIND_NONE;
+    uint8_t said = MOUSE_SERIAL_NONE;
+
+    if (kind != MOUSE_KIND_NONE)
+    {
+        return;
+    }
+
+    if (named_port != 0)
+    {
+        if (serial_mouse_start((uint8_t) (named_port - 1), named_protocol, &said))
+        {
+            found = (named_protocol == MOUSE_PROTOCOL_MOUSE_SYSTEMS) ? MOUSE_KIND_SERIAL_SYSTEMS
+                                                                      : serial_kind(said);
+        }
+    }
+    else
+    {
+        static const uint8_t bus_kinds[] = {
+            [BUS_MOUSE_NONE] = MOUSE_KIND_NONE,
+            [BUS_MOUSE_LOGITECH] = MOUSE_KIND_BUS_LOGITECH,
+            [BUS_MOUSE_INPORT] = MOUSE_KIND_BUS_INPORT,
+            [BUS_MOUSE_SYSTEMS] = MOUSE_KIND_BUS_SYSTEMS,
+        };
+
+        found = bus_kinds[bus_mouse_find()];
+
+        if (found == MOUSE_KIND_NONE)
+        {
+            said = serial_mouse_find();
+
+            if (said != MOUSE_SERIAL_NONE)
+            {
+                found = serial_kind(said);
+            }
+        }
+    }
+
+    if (found == MOUSE_KIND_BUS_INPORT)
+    {
+        name_bus("Microsoft InPort");
+    }
+    else if (found == MOUSE_KIND_BUS_LOGITECH)
+    {
+        name_bus("Logitech or Microsoft");
+    }
+    else if (found == MOUSE_KIND_BUS_SYSTEMS)
+    {
+        name_bus("Mouse Systems");
+    }
+    else if (found != MOUSE_KIND_NONE)
+    {
+        name_serial(serial_makers[found]);
+    }
+
+    kind = found;
 }
 
 boolean mouse_present(void)
 {
-    return present;
+    return kind != MOUSE_KIND_NONE;
+}
+
+uint8_t mouse_kind(void)
+{
+    return kind;
+}
+
+const char * mouse_name(void)
+{
+    return name;
 }
 
 // The interrupts are turned off while the state changes or is copied,

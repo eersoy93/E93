@@ -69,8 +69,42 @@ void serial_console_newline(void);
 void serial_console_cursor(int col, int row);
 void serial_console_clear(void);
 
+// A port for a device other than the console (the serial mouse), one at a
+// time. serial_device_open() takes a port that is not the console's: its
+// interrupts go off, it gets the baud rate and the line control value,
+// its FIFO goes off and DTR and RTS go low (which turns a mouse off).
+// FALSE if there is no such port, it is the console's or the UART cannot
+// make the rate. serial_device_close() puts back what the port had.
+typedef void (* serial_receiver)(uint8_t byte);
+
+boolean serial_device_open(uint8_t index, uint32_t baud, uint8_t lcr);
+void serial_device_close(void);
+
+// The same for a UART at a base port that is not one of the serial ports
+// (the adapter of the Mouse Systems bus mouse); FALSE if no UART answers
+// there. Its IRQ is not known: serial_device_raise_interrupt() makes the
+// UART interrupt (TRUE) and stop again (FALSE), so that the caller can see
+// which line it is and give it with serial_device_set_irq().
+boolean serial_device_open_at(uint16_t base, uint32_t baud, uint8_t lcr);
+void serial_device_raise_interrupt(boolean on);
+void serial_device_set_irq(uint8_t irq);
+
+// DTR and RTS, both on or both off
+void serial_device_lines(boolean on);
+
+// A byte that the device sent, without the interrupt; FALSE if none waits
+boolean serial_device_read(uint8_t * byte);
+
+// From here on the port's interrupt gives each byte to the receiver
+void serial_device_listen(serial_receiver receiver);
+
+// The index of the device's port while it listens, or -1 (also for a UART
+// that is not one of the serial ports)
+int serial_device_port(void);
+
 // Called by the timer interrupt: an Escape that no sequence followed is
-// the Escape key after a short time
+// the Escape key after a short time, and a byte whose interrupt was lost
+// is taken
 void serial_tick(void);
 
 #endif

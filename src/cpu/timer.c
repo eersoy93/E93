@@ -10,6 +10,7 @@
 #include "isr.h"
 #include "ports.h"
 #include "registers.h"
+#include "../drivers/mouse.h"
 #include "../drivers/screen.h"
 #include "../drivers/serial.h"
 
@@ -22,6 +23,9 @@ static void timer_callback(registers_struct_type * registers)
 
     // The Escape key of the serial console has no byte after it
     serial_tick();
+
+    // A bus mouse is read at each tick
+    mouse_tick();
 
     if (timer_hook != 0)
     {

@@ -23,7 +23,7 @@ static void append_number(char * text, uint32_t value)
 }
 
 // Such as "COM1  3F8h  IRQ 4  16550A  9600 8N1", with "  console" for the
-// port of the serial console
+// port of the serial console and "  mouse" for the one of the serial mouse
 static void format_port(uint8_t index, char * text)
 {
     const struct serial_port * port = serial_get_port(index);
@@ -62,6 +62,11 @@ static void format_port(uint8_t index, char * text)
     if (serial_console_port() == (int) index)
     {
         strcat(text, "  console");
+    }
+
+    if (serial_device_port() == (int) index)
+    {
+        strcat(text, "  mouse");
     }
 }
 

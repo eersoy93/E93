@@ -230,4 +230,15 @@ void irq_install(void)
 
     // Enable interrupts after the handlers have been registered
     asm volatile("sti");
+
+    // Without a PS/2 mouse, a bus or a serial mouse is looked for, which
+    // needs the timer
+    mouse_init_ports();
+
+    if (mouse_present())
+    {
+        printl_color("Found a ", OUTPUT_COLOR);
+        printl_color((char *) mouse_name(), OUTPUT_COLOR);
+        printl_color(".\n", OUTPUT_COLOR);
+    }
 }
