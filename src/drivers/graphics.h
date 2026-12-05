@@ -31,6 +31,12 @@ boolean graphics_active(void);
 // its number, or -1
 int32_t graphics_set_mode(uint32_t number);
 
+// Keeps what the application draws from now on (rectangles and text)
+// within a rectangle, or on the whole screen again when the width or the
+// height is 0; a new mode and a new application start without it. FALSE
+// in a text mode.
+boolean graphics_set_clip(int32_t x, int32_t y, int32_t width, int32_t height);
+
 // FALSE in a text mode
 boolean graphics_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, uint8_t color);
 boolean graphics_draw_text(int32_t x, int32_t y, const char * text, uint8_t foreground, uint8_t background,

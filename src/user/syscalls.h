@@ -330,6 +330,14 @@ struct e93_mouse
     uint32_t sequence;       // Grows at each change of the position or the buttons
 };
 
+// Keeps what the application draws from now on with E93_SYS_GFX_FILL_RECT
+// and E93_SYS_GFX_TEXT within a rectangle: EBX is its x and y, ECX its
+// width and height, as in E93_SYS_GFX_FILL_RECT. With a width or a height
+// of 0 the whole screen is drawn on again, as after E93_SYS_GFX_SET_MODE.
+// For applications in the foreground, as the other graphics calls;
+// E93_SYS_ERROR in a text mode.
+#define E93_SYS_GFX_CLIP 33
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception

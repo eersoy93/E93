@@ -134,6 +134,11 @@ static uint32_t graphics_call(struct process * process, registers_struct_type * 
                                       (int32_t) (registers->ecx & 0xFFFF), (int32_t) (registers->ecx >> 16),
                                       (uint8_t) registers->edx) ? 0 : E93_SYS_ERROR;
 
+        case E93_SYS_GFX_CLIP:
+            return graphics_set_clip(low_half(registers->ebx), high_half(registers->ebx),
+                                     (int32_t) (registers->ecx & 0xFFFF), (int32_t) (registers->ecx >> 16))
+                   ? 0 : E93_SYS_ERROR;
+
         default:
             if (!copy_text(program, registers->ecx, command_arguments, sizeof(command_arguments)))
             {
@@ -510,6 +515,7 @@ void syscall_handler(registers_struct_type * registers)
         case E93_SYS_GFX_SET_MODE:
         case E93_SYS_GFX_FILL_RECT:
         case E93_SYS_GFX_TEXT:
+        case E93_SYS_GFX_CLIP:
             result = graphics_call(process, registers);
             break;
 

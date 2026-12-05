@@ -20,6 +20,13 @@
 static int32_t program_mode = -1;
 static boolean used = FALSE;
 
+// The rectangle that the application keeps its drawing in (E93_SYS_GFX_CLIP)
+static boolean clipped = FALSE;
+static int32_t clip_left;
+static int32_t clip_top;
+static int32_t clip_right;
+static int32_t clip_bottom;
+
 // The current mode if it is a graphics mode, or NULL
 static const struct video_mode * graphics_mode(void)
 {
@@ -41,6 +48,7 @@ void graphics_program_start(void)
 {
     program_mode = display_current_mode();
     used = FALSE;
+    clipped = FALSE;
     fit_mouse();
 }
 
@@ -52,6 +60,7 @@ void graphics_program_end(void)
     }
 
     used = FALSE;
+    clipped = FALSE;
     fit_mouse();
 }
 
@@ -83,6 +92,7 @@ int32_t graphics_set_mode(uint32_t number)
     }
 
     used = TRUE;
+    clipped = FALSE;
 
     int32_t result = screen_set_mode((uint16_t) wanted) ? wanted : -1;
 
@@ -101,11 +111,38 @@ boolean graphics_fill_rect(int32_t x, int32_t y, int32_t width, int32_t height, 
 
     used = TRUE;
 
+    if (clipped)
+    {
+        // What is left of the rectangle within the application's own
+        int32_t right = (x + width < clip_right) ? x + width : clip_right;
+        int32_t bottom = (y + height < clip_bottom) ? y + height : clip_bottom;
+
+        x = (x > clip_left) ? x : clip_left;
+        y = (y > clip_top) ? y : clip_top;
+        width = right - x;
+        height = bottom - y;
+    }
+
     if (video_clip_rect(&x, &y, &width, &height, mode->width, mode->height))
     {
         display_fill_rect((uint32_t) x, (uint32_t) y, (uint32_t) width, (uint32_t) height, color);
     }
 
+    return TRUE;
+}
+
+boolean graphics_set_clip(int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    if (graphics_mode() == NULL)
+    {
+        return FALSE;
+    }
+
+    clipped = (width > 0 && height > 0);
+    clip_left = x;
+    clip_top = y;
+    clip_right = x + width;
+    clip_bottom = y + height;
     return TRUE;
 }
 

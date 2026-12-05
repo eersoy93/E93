@@ -21,6 +21,14 @@ static uint32_t system_call(uint32_t number, uint32_t first, uint32_t second, ui
     return result;
 }
 
+// The clip rectangle, which the kernel has too: the rectangles are cut
+// here, so that those outside it need no call, and the text by the kernel
+static int clip_set;
+static int clip_left;
+static int clip_top;
+static int clip_right;
+static int clip_bottom;
+
 static int call_result(uint32_t result)
 {
     return (result == E93_SYS_ERROR) ? -1 : 0;
@@ -40,7 +48,52 @@ int e93_gfx_set_mode(uint32_t mode)
 {
     uint32_t result = system_call(E93_SYS_GFX_SET_MODE, mode, 0, 0);
 
+    // A mode starts without a clip rectangle
+    clip_set = 0;
     return (result == E93_SYS_ERROR) ? -1 : (int) result;
+}
+
+int e93_gfx_set_clip(int x, int y, int width, int height)
+{
+    int64_t right = (int64_t) x + width;
+    int64_t bottom = (int64_t) y + height;
+
+    // The part that is on the screen, as the calls carry 16 bits
+    clip_left = (x > 0) ? x : 0;
+    clip_top = (y > 0) ? y : 0;
+    clip_right = (right < COORDINATE_LIMIT) ? (int) right : COORDINATE_LIMIT;
+    clip_bottom = (bottom < COORDINATE_LIMIT) ? (int) bottom : COORDINATE_LIMIT;
+
+    if (width <= 0 || height <= 0 || clip_right <= clip_left || clip_bottom <= clip_top)
+    {
+        // Nothing is drawn: the kernel is not asked
+        clip_right = clip_left;
+        clip_bottom = clip_top;
+        clip_set = 1;
+        return 0;
+    }
+
+    uint32_t result = system_call(E93_SYS_GFX_CLIP, (uint32_t) clip_left | ((uint32_t) clip_top << 16),
+                                  (uint32_t) (clip_right - clip_left) | ((uint32_t) (clip_bottom - clip_top) << 16),
+                                  0);
+
+    clip_set = (result != E93_SYS_ERROR);
+    return call_result(result);
+}
+
+int e93_gfx_reset_clip(void)
+{
+    clip_set = 0;
+    return call_result(system_call(E93_SYS_GFX_CLIP, 0, 0, 0));
+}
+
+int e93_gfx_get_clip(struct e93_rect * clip)
+{
+    clip->x = clip_set ? clip_left : 0;
+    clip->y = clip_set ? clip_top : 0;
+    clip->width = clip_set ? clip_right - clip_left : COORDINATE_LIMIT;
+    clip->height = clip_set ? clip_bottom - clip_top : COORDINATE_LIMIT;
+    return clip_set;
 }
 
 int e93_gfx_fill_rect(int x, int y, int width, int height, int color)
@@ -84,6 +137,21 @@ int e93_gfx_fill_rect(int x, int y, int width, int height, int color)
     if (bottom > COORDINATE_LIMIT)
     {
         bottom = COORDINATE_LIMIT;
+    }
+
+    if (clip_set)
+    {
+        // A clip rectangle is set in a graphics mode only: what is
+        // outside it needs no call
+        x = (x > clip_left) ? x : clip_left;
+        y = (y > clip_top) ? y : clip_top;
+        right = (right < clip_right) ? right : clip_right;
+        bottom = (bottom < clip_bottom) ? bottom : clip_bottom;
+
+        if (right <= x || bottom <= y)
+        {
+            return 0;
+        }
     }
 
     width = (right > x) ? (int) (right - x) : 0;
@@ -402,6 +470,22 @@ int e93_gfx_fill_circle(int cx, int cy, int radius, int color)
     return ellipse(cx, cy, radius, radius, color, 1);
 }
 
+int e93_gfx_fill_ellipse_pie(int cx, int cy, int rx, int ry, int start_angle, int end_angle, int color)
+{
+    struct curve curve = {cx, cy, color, 1, 0, 0, 0, 0};
+
+    curve.start = ((start_angle % 360) + 360) % 360;
+    curve.sweep = (((end_angle - start_angle) % 360) + 360) % 360;
+    curve.whole = (end_angle - start_angle >= 360 || end_angle - start_angle <= -360);
+
+    return draw_ellipse(&curve, rx, ry);
+}
+
+int e93_gfx_fill_pie(int cx, int cy, int radius, int start_angle, int end_angle, int color)
+{
+    return e93_gfx_fill_ellipse_pie(cx, cy, radius, radius, start_angle, end_angle, color);
+}
+
 int e93_gfx_ellipse_arc(int cx, int cy, int rx, int ry, int start_angle, int end_angle, int color)
 {
     struct curve curve = {cx, cy, color, 0, 0, 0, 0, 0};
@@ -418,6 +502,25 @@ int e93_gfx_arc(int cx, int cy, int radius, int start_angle, int end_angle, int 
     return e93_gfx_ellipse_arc(cx, cy, radius, radius, start_angle, end_angle, color);
 }
 
+int e93_gfx_text_length(const char * text)
+{
+    int cells = 0;
+
+    for (; *text != '\0'; text++)
+    {
+        uint8_t byte = (uint8_t) *text;
+
+        // Not the control characters, and not the bytes that go on with
+        // a character of UTF-8 (10xxxxxx)
+        if (byte >= 0x20 && (byte & 0xC0) != 0x80)
+        {
+            cells++;
+        }
+    }
+
+    return cells;
+}
+
 int e93_gfx_text(int x, int y, const char * text, int foreground, int background)
 {
     uint32_t colors = (uint32_t) (foreground & 0xFF) | ((uint32_t) (background & 0xFF) << 8);
@@ -428,6 +531,12 @@ int e93_gfx_text(int x, int y, const char * text, int foreground, int background
     }
 
     if (x < -COORDINATE_LIMIT || x > COORDINATE_LIMIT || y < -COORDINATE_LIMIT || y > COORDINATE_LIMIT)
+    {
+        return 0;
+    }
+
+    // Below, or to the right of, the clip rectangle (or it is empty)
+    if (clip_set && (clip_right <= clip_left || x >= clip_right || y >= clip_bottom))
     {
         return 0;
     }

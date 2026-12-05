@@ -9,6 +9,7 @@ The sources that E93 was written with.
 - Advanced Power Management (APM) BIOS Interface Specification, Revision 1.2 (Intel and Microsoft): INT 15h AX=5300h-530Eh
 - [ATA/ATAPI Command Set - 3 (ACS-3), T13/2161-D (INCITS 522-2014)](https://www.t13.org/)
 - [ATA/ATAPI-6 Standard, T13/1410D (INCITS 361-2002)](https://www.t13.org/)
+- [Bézier Curve (Wikipedia)](https://en.wikipedia.org/wiki/B%C3%A9zier_curve): the weights of the four points of a cubic curve (`e93_gfx_bezier()` of `src/user/gfx_shape.c`)
 - [BIOS Enhanced Disk Drive Specification, Version 3.0, T13/1572D](https://www.t13.org/)
 - [Brent's Cycle Detection Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Cycle_detection#Brent's_algorithm)
 - [Bresenham's Line Algorithm (Wikipedia)](https://en.wikipedia.org/wiki/Bresenham%27s_line_algorithm): the idea of the error term of `e93_gfx_line()` (`src/user/gfx.c`) and of `canvas_line()` of E93PAINT (`src/apps/E93PAINT/canvas.c`)
@@ -25,6 +26,7 @@ The sources that E93 was written with.
 - [ECMA-167 Standard (Volume and File Structure of UDF)](https://ecma-international.org/publications-and-standards/standards/ecma-167/)
 - El Torito Bootable CD-ROM Format Specification, Version 1.0 (Phoenix Technologies and IBM)
 - Executable and Linking Format (ELF) Specification, Version 1.2 (Tool Interface Standard): the ELF header and the program headers of the user-mode programs
+- [Even-Odd Rule (Wikipedia)](https://en.wikipedia.org/wiki/Even%E2%80%93odd_rule) and [Scanline Rendering (Wikipedia)](https://en.wikipedia.org/wiki/Scanline_rendering): the idea of filling a polygon between the pairs of edges that cross each row (`e93_gfx_fill_polygon()` of `src/user/gfx_shape.c`)
 - [exFAT File System Specification (Microsoft)](https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification)
 - [FATX (Free60 Wiki)](https://free60.org/System-Software/Systems/FATX/)
 - [FATX (Xbox Dev Wiki)](https://xboxdevwiki.net/FATX)

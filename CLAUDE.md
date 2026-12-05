@@ -53,7 +53,7 @@ image (`E93.img`).
 - Applications draw with the graphics library `src/user/gfx.h` (points,
   lines, rectangles, circles, ellipses, arcs and text in the 16 console
   colors), on the system calls `E93_SYS_GFX_INFO`, `_SET_MODE`,
-  `_FILL_RECT` and `_TEXT` (`src/user/syscalls.h`; the shells and the
+  `_FILL_RECT`, `_TEXT` and `_CLIP` (`src/user/syscalls.h`; the shells and the
   applications in the background may not make them). The kernel side is `src/drivers/graphics.c`, which clips
   (`video_clip_rect()`) and calls `display_fill_rect()`: each device fills
   rectangles itself (`framebuffer_fill_rect()`, `vga_fill_rect()` with
@@ -65,6 +65,17 @@ image (`E93.img`).
   (`graphics_program_end()`), which also shows the console's text again.
   `src/apps/E93DEMO` (`E93DEMO.elf`) shows the library in the current
   mode, or in the default graphics mode from a text mode.
+- The clip rectangle and the shapes: `E93_SYS_GFX_CLIP` (33;
+  `e93_gfx_set_clip()`, `graphics_set_clip()`) keeps the rectangles and
+  the text (a part of a character too) of an application within a
+  rectangle, until a width or a height of 0, a new mode or the
+  application's end; `gfx.c` cuts the rectangles itself too, so that
+  those outside need no call. `src/user/gfx_shape.c` draws polygons
+  (filled by the even-odd rule, at most 32 points), triangles, thick
+  lines, rounded and dotted rectangles, cubic Bezier curves, 8x8
+  patterns (which start at the screen's corner) and pictures of one bit
+  or one byte a pixel with the rectangles of `gfx.c`, which also has the
+  pies (`e93_gfx_fill_pie()`) and `e93_gfx_text_length()`.
 - The PS/2 mouse (`src/drivers/mouse.c`): `mouse_init()` is called by
   `irq_install()` with the interrupts off, before `init_keyboard()`, and
   starts the mouse only if bit 2 of the BIOS equipment word reports one
