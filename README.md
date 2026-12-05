@@ -5,17 +5,17 @@
 [![Latest Release](https://img.shields.io/github/v/release/eersoy93/E93?include_prereleases&sort=semver)](https://github.com/eersoy93/E93/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Erdem Ersoy's (eersoy93's) hobby operating system for old PCs.
+An operating system kernel and userland for x86-32 PCs.
 
 ## System Requirements
 
-- **CPU:** Intel 80386 or compatible; no FPU needed. GRUB 2 runs on a 386 too: it is built with `-march=i386` and checks for CPUID before it uses newer instructions.
-- **Memory:** 4 MB of RAM (GRUB 2 cannot load E93 with less).
-- **Video:** VGA (color or monochrome). Super VGA through VBE, IBM 8514/A, IBM XGA and XGA-2 (Micro Channel) and the INMOS XGA and XGA-2 (ISA) are also used (8514/A and XGA are untested on real hardware; XGA is tested in 86Box). Without a VGA, the IBM MCGA (its CGA modes, 640x480 with 2 colors and 320x200 with 256), the MDA, CGA (also the Plantronics ColorPlus with its 320x200 16 color and 640x200 4 color modes) and EGA are used, their modes set by the video BIOS, and the IBM Professional Graphics Controller (PGC) beside its CGA emulation, at 640x480 through its commands. The Hercules Graphics Card, Graphics Card Plus and InColor Card add a 720x348 graphics mode (monochrome, or 16 colors on the InColor), and the Olivetti M24 and AT&T 6300 video and the Olivetti Graphics Card (OGC) add 640x400 with 2 colors (mode 40h) and text with 8x16 characters; an Olivetti card is found only with a color display (MCGA, MDA, CGA, ColorPlus, EGA, PGC, Hercules and Olivetti are untested on real hardware and in emulators; QEMU has none of them).
-- **Booting:** A BIOS that boots from a CD for `E93.iso`, or from a hard disk or USB disk for `E93.img`. Many 386 and 486 BIOSes cannot boot from a CD; use `E93.img` on them.
-- **Drives:** An ATAPI (IDE) CD-ROM drive or an IDE hard disk. There is no USB driver.
+- **CPU:** Intel 80386 or compatible; no FPU needed.
+- **Memory:** 4 MB of RAM
+- **Video:** A video card (VGA, EGA, CGA, PGC, Plantronics Colorplus, MDA, Hercules) 
+- **Booting:** A CD-ROM or a hard disk.
+- **Drives:** An ATAPI (IDE) CD-ROM drive or an IDE hard disk.
 - **Keyboard:** PS/2 or AT.
-- **Sound (optional):** PC speaker and the Creative Sound Blaster cards at 220h-280h: the Sound Blaster 1.x, 1.5 and 2.0, Pro and Pro 2 (8-bit samples; the IRQ and the DMA channel of the jumpers are found by a test) and the Sound Blaster 16, AWE32, AWE64 and ViBRA16 (8-bit and 16-bit samples), with their Micro Channel and Plug and Play versions. A Plug and Play card that the BIOS left inactive is activated by E93.
+- **Sound (optional):** PC speaker and the Creative Sound Blaster card.
 
 E93 is tested in QEMU (`qemu-system-i386`).
 
