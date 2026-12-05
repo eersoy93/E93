@@ -140,8 +140,6 @@ $(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) grub.cfg $(GRUB2_ELTORITO
 	cp ../LICENSE.GPLv3 $(ISO_DIRECTORY)/docs/gplv3.txt
 	cp ../LICENSE.BSD-3-Clause $(ISO_DIRECTORY)/docs/bsd3.txt
 	cp ../LICENSE.CC0-1.0 $(ISO_DIRECTORY)/docs/cc0.txt
-	printf 'Hello from the E93 CD-ROM!\n' > $(ISO_DIRECTORY)/boot/test.txt
-	printf 'Unicode: \303\247\304\237\304\261\303\266\305\237\303\274 \303\207\304\236\304\260\303\226\305\236\303\234 \342\202\254\n' > $(ISO_DIRECTORY)/boot/unicode.txt
 	xorriso -as mkisofs -R -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table \
 	    --grub2-boot-info --grub2-mbr $(GRUB2_DIRECTORY)/boot_hybrid.img --protective-msdos-label -o $@ $(ISO_DIRECTORY)/
 

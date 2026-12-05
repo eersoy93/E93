@@ -112,8 +112,6 @@ image (`E93.img`).
   (0xFFFFFF00) are errors (`e93_is_error()`): `E93_FILE_ERROR(code)`
   with the VFS result code, or the handle errors from 0xF0, and
   `E93_SYS_ERROR` for a bad address. The calls print nothing.
-  `src/apps/E93FILES` (`E93FILES.elf`) tries them in the current
-  directory. Number 32 is kept for a later call.
 - Full-screen text: `E93_SYS_PUT_TEXT` (28; EBX = column | row << 16,
   ECX = the bytes, EDX = length | attribute << 16) puts Latin-1 bytes,
   one cell each, with `screen_put_text_at()` of `screen.c`, clipped to
