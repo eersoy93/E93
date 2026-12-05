@@ -28,4 +28,9 @@ void commands_help(char * arguments);
 // through the E93_SYS_COMMAND system call
 void command_execute(char * input_command);
 
+// CALL: starts the batch file that the line names (with .BAT added to a
+// name without an extension) with the arguments after it. Only a .BAT
+// file is a batch file: another one is refused.
+void command_call_batch(char * line);
+
 #endif

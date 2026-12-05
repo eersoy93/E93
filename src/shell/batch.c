@@ -354,7 +354,7 @@ void call_command(char * arguments)
     }
 
     call_next = TRUE;
-    command_execute(arguments);
+    command_call_batch(arguments);
     call_next = FALSE;
 }
 

@@ -46,7 +46,8 @@ static struct command commands[] = {
         .name = "CALL",
         .description = "Runs a batch file and comes back to this one.",
         .usage = "CALL <batch file> [arguments]",
-        .arguments_help = "batch file: The .BAT file to run, with or without .BAT. When it ends, the\n"
+        .arguments_help = "batch file: The .BAT file to run, with or without .BAT (a file with another\n"
+                          "extension is not a batch file and is not run). When it ends, the\n"
                           "batch file of the CALL goes on with its next line. At most 4 run at once.\n"
                           "arguments: What %1 to %9 are in it; %0 is its name.",
         .function = &call_command
@@ -543,6 +544,55 @@ static boolean run_by_name(char * name, char * arguments)
     }
 
     return FALSE;
+}
+
+void command_call_batch(char * line)
+{
+    char * arguments = line;
+
+    while (*arguments != '\0' && *arguments != ' ')
+    {
+        arguments++;
+    }
+
+    if (*arguments == ' ')
+    {
+        *arguments = '\0';
+        arguments++;
+
+        while (*arguments == ' ')
+        {
+            arguments++;
+        }
+    }
+
+    const char * path = line;
+
+    if (!has_extension(line))
+    {
+        if (!path_with_extension(line, ".BAT"))
+        {
+            println("The command line is too long.", ERROR_COLOR);
+            return;
+        }
+
+        path = program_path;
+    }
+    else if (!is_batch_path(line))
+    {
+        print("Not a batch file (.BAT): ", ERROR_COLOR);
+        println(line, INPUT_COLOR);
+        return;
+    }
+
+    if (!batch_file_exists(path))
+    {
+        print("The batch file was not found: ", ERROR_COLOR);
+        println((char *) path, INPUT_COLOR);
+        return;
+    }
+
+    batch_start(path, arguments);
 }
 
 // Whether the line starts with "ECHO." in any case

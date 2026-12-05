@@ -230,7 +230,10 @@ image (`E93.img`).
   kernel command runs `NAME.ELF` or else `NAME.BAT` (a name with an
   extension runs that file; the shell checks with `E93_SYS_FILE_STAT`, so
   a missing one is still "Unrecognized command"), and `RUN x.BAT` runs one
-  too (not with `/B`). The shell keeps a stack of at most 4 running batch
+  too (not with `/B`). Only a file with the extension `.BAT` is a batch
+  file: `CALL` adds `.BAT` to a name without an extension and refuses
+  another extension (`command_call_batch()`), and does not run commands
+  or applications. The shell keeps a stack of at most 4 running batch
   files (`CALL` adds one; another batch file without `CALL` takes the
   place of the running one), each read through a file handle a line at a
   time from its offset; `GOTO` reads it again from the start. The main loop
