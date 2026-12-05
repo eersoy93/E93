@@ -462,6 +462,12 @@ void goto_command(char * arguments)
 
 void if_command(char * arguments)
 {
+    if (depth == 0)
+    {
+        println("IF works only in a batch file.", ERROR_COLOR);
+        return;
+    }
+
     char * command = NULL;
     uint8_t result = batch_parse_if(arguments, last_exit_code, &if_exists, &command);
 
@@ -552,13 +558,19 @@ void set_command(char * arguments)
 
 void shift_command(char * arguments)
 {
+    if (depth == 0)
+    {
+        println("SHIFT works only in a batch file.", ERROR_COLOR);
+        return;
+    }
+
     if (*arguments != '\0')
     {
         println("SHIFT does not take arguments.", ERROR_COLOR);
         return;
     }
 
-    if (depth > 0 && frames[depth - 1].first < frames[depth - 1].count)
+    if (frames[depth - 1].first < frames[depth - 1].count)
     {
         frames[depth - 1].first++;
     }
