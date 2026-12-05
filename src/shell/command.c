@@ -150,7 +150,8 @@ static struct command commands[] = {
                           "ERRORLEVEL: The last application ended with exit code n or more (an\n"
                           "exit code below 0 is more than any n).\n"
                           "text1==text2: The texts are the same, also in case, as \"%1\"==\"\".\n"
-                          "NOT: Runs the command if the condition does not hold.",
+                          "NOT: Runs the command if the condition does not hold.\n"
+                          "IF works only in a batch file.",
         .function = &if_command
     },
     {
@@ -290,7 +291,8 @@ static struct command commands[] = {
         .name = "SHIFT",
         .description = "Moves the arguments of the batch file down by one.",
         .usage = "SHIFT",
-        .arguments_help = "%1 becomes %0, %2 becomes %1, and so on; %9 gets the next argument.",
+        .arguments_help = "%1 becomes %0, %2 becomes %1, and so on; %9 gets the next argument.\n"
+                          "SHIFT works only in a batch file.",
         .function = &shift_command
     },
     {
