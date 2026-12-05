@@ -126,6 +126,7 @@ The sources that E93 was written with.
 - [VGADOC 8514/A and XGA Register Descriptions (Finn Thøgersen)](https://pdos.csail.mit.edu/6.1810/2017/readings/hardware/vgadoc/)
 - [VGA Color Palettes](https://www.fountainware.com/EXPL/vga_color_palettes.htm)
 - [VGA Text Mode (Wikipedia)](https://en.wikipedia.org/wiki/VGA_text_mode)
+- [Windows 95 (Wikipedia)](https://en.wikipedia.org/wiki/Windows_95) and The Windows Interface Guidelines for Software Design (Microsoft Press, 1995): facts only (no code or pictures), for the look of the GUI library (`src/user/gui.h`): the gray faces with raised and sunken edges of two lines, the title bar and its buttons, the menus, the taskbar and the controls
 - [XTerm Control Sequences (Thomas Dickey)](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html): the sequences of the cursor keys, Home, End, Insert, Delete, Page Up, Page Down and F1-F4 (CSI and SS3, with modifiers after ';') that the serial console reads
 - [x86 and amd64 Instruction Reference](https://www.felixcloutier.com/x86/index.html)
 - [xorrisofs Manual (--grub2-mbr, --grub2-boot-info)](https://www.gnu.org/software/xorriso/man_1_xorrisofs.html)

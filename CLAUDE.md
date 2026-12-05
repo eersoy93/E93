@@ -76,6 +76,28 @@ image (`E93.img`).
   patterns (which start at the screen's corner) and pictures of one bit
   or one byte a pixel with the rectangles of `gfx.c`, which also has the
   pies (`e93_gfx_fill_pie()`) and `e93_gfx_text_length()`.
+- The GUI library (`src/user/gui.h`) looks like Windows 95 and is for
+  one application, which has the screen to itself: its windows
+  (`struct e93_gui_window`, at most 16 shown) and controls
+  (`struct e93_gui_control`: label, button, check box, radio button,
+  text box, list box, scroll bar, progress bar, group box, canvas) are
+  the application's own static structs (the library has no heap), and
+  `e93_gui_get_event()` gives it one event at a time (COMMAND, CHANGE,
+  CLOSE, KEY and the mouse on a canvas). As E93 cannot read the screen,
+  `gui.c` keeps at most 8 damaged rectangles and draws in each, with the
+  clip rectangle, the desktop, the windows from the back, the taskbar,
+  the open menu and at last the pointer (what is behind a window that
+  has all of the rectangle is left out, and a control that has all of
+  it is drawn alone); a window is moved as a frame of two lines. The
+  controls are in `gui_control.c`, the menu bar, the menus and the
+  taskbar (a button for each window and one that opens a menu) in
+  `gui_menu.c`, the modal message and input boxes in `gui_dialog.c`;
+  `gui_internal.h` is for these files only. The sizes follow the
+  character height of the mode. Without a mouse the keys are used: Tab
+  and the arrows for the control, Space and Enter, F1 for the menu bar,
+  F2 for the taskbar's menu, F3 for the next window, F4 to close. The
+  text boxes hold Latin-1 bytes, as the keys give them.
+  `src/apps/E93GUI` (`E93GUI.elf`) shows the library and the shapes.
 - The PS/2 mouse (`src/drivers/mouse.c`): `mouse_init()` is called by
   `irq_install()` with the interrupts off, before `init_keyboard()`, and
   starts the mouse only if bit 2 of the BIOS equipment word reports one
