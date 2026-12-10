@@ -20,8 +20,24 @@ static uint32_t system_call(uint32_t number, uint32_t first, uint32_t second, ui
     return result;
 }
 
+// The standard C library's functions for the end of the program: weak, so
+// that a program without that library has none (the addresses are 0), and
+// a program gets each one only with the part of the library that has it
+extern void e93_clib_run_atexit(void) __attribute__((weak));
+extern void e93_clib_flush_all(void) __attribute__((weak));
+
 void e93_exit(int code)
 {
+    if (e93_clib_run_atexit)
+    {
+        e93_clib_run_atexit();
+    }
+
+    if (e93_clib_flush_all)
+    {
+        e93_clib_flush_all();
+    }
+
     system_call(E93_SYS_EXIT, (uint32_t) code, 0, 0);
 
     // The kernel does not come back
@@ -145,4 +161,14 @@ int e93_mouse(struct e93_mouse * mouse, int wait)
     uint32_t result = system_call(E93_SYS_MOUSE, (uint32_t) mouse, wait ? E93_MOUSE_WAIT : 0, 0);
 
     return (result == E93_SYS_ERROR) ? -1 : (int) result;
+}
+
+int e93_time(struct e93_time * time)
+{
+    return (system_call(E93_SYS_TIME, (uint32_t) time, 0, 0) == E93_SYS_ERROR) ? -1 : 0;
+}
+
+uint32_t e93_clock(void)
+{
+    return system_call(E93_SYS_CLOCK, 0, 0, 0);
 }

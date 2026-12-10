@@ -9,7 +9,7 @@ An operating system kernel and userland for x86-32 PCs.
 
 ## System Requirements
 
-- **CPU:** Intel 80386 or compatible; no FPU needed.
+- **CPU:** Intel 80386 or compatible; no FPU needed (applications that use floating point with the standard C library need a 387 or later).
 - **Memory:** 4 MB of RAM
 - **Video:** A video card (VGA, EGA, CGA, PGC, Plantronics Colorplus, MDA, Hercules) 
 - **Booting:** A CD-ROM or a hard disk.

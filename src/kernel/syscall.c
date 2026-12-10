@@ -12,14 +12,18 @@
 #include "command_service.h"
 #include "file_handle.h"
 #include "process.h"
+#include "../cpu/timer.h"
 #include "../cpu/usermode.h"
 #include "../drivers/graphics.h"
 #include "../drivers/keyboard.h"
 #include "../drivers/mouse.h"
+#include "../drivers/rtc.h"
 #include "../drivers/screen.h"
 #include "../libc/boolean.h"
 #include "../libc/io.h"
 #include "../user/syscalls.h"
+
+_Static_assert(E93_TICKS_PER_SECOND == TIMER_FREQUENCY, "E93_TICKS_PER_SECOND");
 
 // A command name is short; the longest is a few letters
 #define COMMAND_NAME_SIZE 16
@@ -402,6 +406,28 @@ static uint32_t mouse_call(struct process * process, registers_struct_type * reg
     return events;
 }
 
+// E93_SYS_TIME: the date and the time of the real-time clock to the
+// struct e93_time at the offset of the program's memory
+static uint32_t time_call(struct user_program * program, uint32_t offset)
+{
+    struct e93_time * result = (struct e93_time *) user_buffer(program, offset, sizeof(struct e93_time));
+    struct rtc_time now;
+
+    if (result == NULL || !rtc_read(&now))
+    {
+        return E93_SYS_ERROR;
+    }
+
+    result->year = now.year;
+    result->month = now.month;
+    result->day = now.day;
+    result->hour = now.hour;
+    result->minute = now.minute;
+    result->second = now.second;
+    result->reserved = 0;
+    return 0;
+}
+
 void syscall_handler(registers_struct_type * registers)
 {
     struct process * process = process_current();
@@ -521,6 +547,14 @@ void syscall_handler(registers_struct_type * registers)
 
         case E93_SYS_MOUSE:
             result = mouse_call(process, registers);
+            break;
+
+        case E93_SYS_TIME:
+            result = time_call(program, registers->ebx);
+            break;
+
+        case E93_SYS_CLOCK:
+            result = timer_get_ticks() - process->start_ticks;
             break;
 
         case E93_SYS_FILE_OPEN:

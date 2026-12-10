@@ -338,6 +338,27 @@ struct e93_mouse
 // E93_SYS_ERROR in a text mode.
 #define E93_SYS_GFX_CLIP 33
 
+// Writes the date and the time of the real-time clock (the time that the
+// BIOS keeps, usually local time) to the struct e93_time at EBX; returns
+// 0, or E93_SYS_ERROR if the clock does not give a valid date
+#define E93_SYS_TIME 34
+
+struct e93_time
+{
+    uint16_t year;     // 1980-2079
+    uint8_t month;     // 1-12
+    uint8_t day;       // 1-31
+    uint8_t hour;      // 0-23
+    uint8_t minute;
+    uint8_t second;
+    uint8_t reserved;
+};
+
+// Returns the timer ticks since the process started, E93_TICKS_PER_SECOND
+// a second
+#define E93_SYS_CLOCK 35
+#define E93_TICKS_PER_SECOND 50
+
 #define E93_RUN_OK      0
 #define E93_RUN_FAILED  1   // It could not be loaded
 #define E93_RUN_STOPPED 2   // It was stopped after an exception
