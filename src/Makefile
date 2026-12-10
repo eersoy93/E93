@@ -24,8 +24,8 @@ OBJECTS = $(addprefix $(BUILD)/,$(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)) $(FON
 # the parts that it uses (the shell does not get the graphics library).
 USER_ARCHIVE_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard user/*.c)))
 USER_ARCHIVE = $(BUILD)/user/libe93.a
-USER_LIBRARY = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm))) $(USER_ARCHIVE) \
-               $(BUILD)/libc/builtins.o
+USER_START = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm)))
+USER_LIBRARY = $(USER_START) $(USER_ARCHIVE) $(BUILD)/libc/builtins.o
 USER_LDFLAGS = -T user/user.ld -melf_i386 -z noexecstack -z max-page-size=16
 SHELL_ELF = $(BUILD)/shell/E93SHELL.elf
 SHELL_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard shell/*.c)) libc/string.o libc/pager.o \
@@ -34,7 +34,19 @@ APP_NAMES = $(patsubst apps/%/,%,$(wildcard apps/*/))
 APP_FILES = $(APP_NAMES:%=$(BUILD)/apps/%.elf)
 APP_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/*/*.c)))
 
-DEPS = $(OBJECTS:.o=.d) $(SHELL_OBJECTS:.o=.d) $(USER_ARCHIVE_OBJECTS:.o=.d) $(APP_OBJECTS:.o=.d)
+# The standard C library of the applications (src/clib): an archive,
+# E93CLIB.a, with libc/builtins.o (memcpy, memmove, memset and memcmp),
+# which is also /lib/E93CLIB.a on both images. The applications are linked
+# with it and with libe93.a in a group, as each calls the other, and are
+# compiled with its headers (clib/include) and GCC's own (stddef.h,
+# stdarg.h, stdint.h, stdbool.h, float.h, ...) instead of the host's.
+CLIB_SOURCES = $(wildcard clib/*.c)
+CLIB_OBJECTS = $(addprefix $(BUILD)/,$(CLIB_SOURCES:.c=.o) $(patsubst %.asm,%.o,$(wildcard clib/*.asm)))
+CLIB = $(BUILD)/clib/E93CLIB.a
+APP_LIBRARY = $(USER_START) $(CLIB) $(USER_ARCHIVE)
+
+DEPS = $(OBJECTS:.o=.d) $(SHELL_OBJECTS:.o=.d) $(USER_ARCHIVE_OBJECTS:.o=.d) $(APP_OBJECTS:.o=.d) \
+       $(addprefix $(BUILD)/,$(CLIB_SOURCES:.c=.d))
 
 KERNEL = $(BUILD)/E93.elf
 RAMDISK = $(BUILD)/ramdisk.img
@@ -69,6 +81,13 @@ CFLAGS = -m32 -march=i386 -O2 -ffreestanding -fno-pie -fno-builtin -fno-stack-pr
          -Wall -Wextra -Werror -I$(GEN)
 DEPFLAGS = -MMD -MP
 
+# The headers of the standard C library, for it and for the applications.
+# GCC could make its loops into calls of its own functions (strlen() of
+# strlen()).
+CLIB_CFLAGS := -nostdinc -isystem $(shell $(CC) -print-file-name=include) -Iclib/include
+$(CLIB_OBJECTS) $(APP_OBJECTS): CFLAGS += $(CLIB_CFLAGS)
+$(CLIB_OBJECTS): CFLAGS += -fno-tree-loop-distribute-patterns
+
 LD = i686-linux-gnu-ld
 AR = i686-linux-gnu-ar
 LDFLAGS = -T link.ld -melf_i386 -z noexecstack
@@ -87,6 +106,10 @@ $(USER_ARCHIVE): $(USER_ARCHIVE_OBJECTS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
+$(CLIB): $(CLIB_OBJECTS) $(BUILD)/libc/builtins.o
+	rm -f $@
+	$(AR) rcs $@ $^
+
 $(SHELL_ELF): $(SHELL_OBJECTS) $(USER_LIBRARY) user/user.ld
 	@mkdir -p $(@D)
 	$(LD) $(USER_LDFLAGS) $(SHELL_OBJECTS) $(USER_LIBRARY) -o $@
@@ -94,11 +117,11 @@ $(SHELL_ELF): $(SHELL_OBJECTS) $(USER_LIBRARY) user/user.ld
 # An application of the objects of its directory in src/apps
 app_objects = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/$(1)/*.c)))
 .SECONDEXPANSION:
-$(BUILD)/apps/%.elf: $$(call app_objects,$$*) $(USER_LIBRARY) user/user.ld
+$(BUILD)/apps/%.elf: $$(call app_objects,$$*) $(APP_LIBRARY) user/user.ld
 	@mkdir -p $(@D)
-	$(LD) $(USER_LDFLAGS) $(filter %.o %.a,$^) -o $@
+	$(LD) $(USER_LDFLAGS) $(filter %.o,$^) --start-group $(filter %.a,$^) --end-group -o $@
 
-apps: $(SHELL_ELF) $(APP_FILES)
+apps: $(SHELL_ELF) $(APP_FILES) $(CLIB)
 
 $(FONT_DATA): ../tools/fontgen.py $(FONT_FILES)
 	mkdir -p $(GEN)
@@ -126,9 +149,10 @@ $(GRUB2_ELTORITO): Makefile
 	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc-eltorito -d $(GRUB2_DIRECTORY) -o $@ -p /boot/grub $(GRUB2_ELTORITO_MODULES)
 
-$(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+$(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(CLIB) $(RAMDISK) grub.cfg $(GRUB2_ELTORITO) data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -rf $(ISO_DIRECTORY)
-	mkdir -p $(ISO_DIRECTORY)/boot/grub/i386-pc $(ISO_DIRECTORY)/docs $(ISO_DIRECTORY)/etc $(ISO_DIRECTORY)/apps
+	mkdir -p $(ISO_DIRECTORY)/boot/grub/i386-pc $(ISO_DIRECTORY)/docs $(ISO_DIRECTORY)/etc $(ISO_DIRECTORY)/apps \
+	    $(ISO_DIRECTORY)/lib
 	cp $(KERNEL) $(ISO_DIRECTORY)/boot/E93.elf
 	cp $(RAMDISK) $(ISO_DIRECTORY)/boot/ramdisk.img
 	cp grub.cfg $(ISO_DIRECTORY)/boot/grub/grub.cfg
@@ -136,6 +160,7 @@ $(ISO): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) grub.cfg $(GRUB2_ELTORITO
 	cp $(GRUB2_DIRECTORY)/*.mod $(GRUB2_DIRECTORY)/*.lst $(ISO_DIRECTORY)/boot/grub/i386-pc/
 	cp data/pci.ids $(ISO_DIRECTORY)/etc/pci.ids
 	cp $(SHELL_ELF) $(APP_FILES) $(ISO_DIRECTORY)/apps/
+	cp $(CLIB) $(ISO_DIRECTORY)/lib/E93CLIB.a
 	cp ../LICENSE $(ISO_DIRECTORY)/docs/license.txt
 	cp ../LICENSE.GPLv3 $(ISO_DIRECTORY)/docs/gplv3.txt
 	cp ../LICENSE.BSD-3-Clause $(ISO_DIRECTORY)/docs/bsd3.txt
@@ -157,6 +182,7 @@ $(RAMDISK): Makefile
 
 # The hard disk image, E93.img: a 1 GB disk with GRUB 2 and one FAT32
 # partition with E93, the RAM disk, the shell and the applications, the
+# standard C library (/lib/E93CLIB.a), the
 # GRUB 2 menu (grub.cfg), pci.ids and the license files. It boots from a
 # hard disk or a USB stick that it is written to as it is. tools/mkimg.py
 # writes the MBR and GRUB 2's core.img and makes the file as large as the
@@ -180,16 +206,17 @@ $(GRUB2_CORE): Makefile
 	mkdir -p $(GEN)
 	$(GRUB2_MKIMAGE) -O i386-pc -d $(GRUB2_DIRECTORY) -o $@ -p '(,msdos1)/boot/grub' $(GRUB2_MODULES)
 
-$(IMG): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(RAMDISK) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
+$(IMG): $(KERNEL) $(SHELL_ELF) $(APP_FILES) $(CLIB) $(RAMDISK) $(GRUB2_CORE) ../tools/mkimg.py grub.cfg data/pci.ids ../LICENSE ../LICENSE.GPLv3 ../LICENSE.BSD-3-Clause ../LICENSE.CC0-1.0
 	rm -f $@
 	python3 ../tools/mkimg.py $(GRUB2_DIRECTORY)/boot.img $(GRUB2_CORE) $(IMG_START) $(IMG_SECTORS) $@
 	$(MKFS_FAT) -F 32 -n E93 -i E9300001 -h $(IMG_START) --offset=$(IMG_START) $@ $(IMG_PARTITION_KB) > /dev/null
-	$(MTOOLS) mmd -i $(IMG_VOLUME) ::/boot ::/boot/grub ::/docs ::/etc ::/apps
+	$(MTOOLS) mmd -i $(IMG_VOLUME) ::/boot ::/boot/grub ::/docs ::/etc ::/apps ::/lib
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(KERNEL) ::/boot/E93.elf
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(RAMDISK) ::/boot/ramdisk.img
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) grub.cfg ::/boot/grub/grub.cfg
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) data/pci.ids ::/etc/pci.ids
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(SHELL_ELF) $(APP_FILES) ::/apps/
+	$(MTOOLS) mcopy -i $(IMG_VOLUME) $(CLIB) ::/lib/E93CLIB.a
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE ::/docs/license.txt
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.GPLv3 ::/docs/gplv3.txt
 	$(MTOOLS) mcopy -i $(IMG_VOLUME) ../LICENSE.BSD-3-Clause ::/docs/bsd3.txt

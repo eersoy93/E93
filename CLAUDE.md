@@ -165,6 +165,42 @@ image (`E93.img`).
   `_FILL_RECT`; the pointer is drawn on the screen only and put back from
   the canvas, and the texts of the tool bar are drawn again over what was
   put back. It saves 4-bit BMP files with the file calls.
+- The standard C library of the applications (`src/clib`; its headers
+  are in `src/clib/include`) is the archive `E93CLIB.a`
+  (`build/clib/E93CLIB.a`), which is also `/lib/E93CLIB.a` on both
+  images. The applications are compiled with its headers and GCC's own
+  (`stddef.h`, `stdarg.h`, `stdint.h`, `stdbool.h`, `float.h`;
+  `-nostdinc`) and linked with it and `libe93.a` in a group
+  (`--start-group`), as each calls the other; the shell is not. It has
+  `assert.h`, `ctype.h`, `errno.h`, `inttypes.h`, `limits.h`,
+  `locale.h` (only "C"), `math.h`, `setjmp.h` (`setjmp.asm`),
+  `signal.h` (`raise()` only), `stdio.h`, `stdlib.h`, `string.h` and
+  `time.h`. `memcpy()`, `memmove()`, `memset()` and `memcmp()` are those
+  of `libc/builtins.c`, whose object is a member of the archive too, and
+  `div64.c` has GCC's 64-bit divisions (`__udivdi3`, ...; libgcc is not
+  linked). Each part is a member of its own, so that a program gets only
+  what it uses: `malloc()` (`malloc.c`, first fit with the free blocks
+  joined) has a static heap of `CLIB_HEAP_SIZE` (64 KB) of BSS, as a
+  program cannot get more memory. The streams (`file.c`): stdin reads a
+  line of keys with `E93_SYS_READ_CHAR`, shown in `INPUT_COLOR`
+  (Backspace, Enter; Ctrl+C is the end of the input), stdout (line
+  buffered) and stderr (unbuffered) write with `E93_SYS_WRITE` in
+  `OUTPUT_COLOR` and `ERROR_COLOR`, and `fopen()` opens the kernel's
+  files (at most `FOPEN_MAX`, 8; "w" truncates, and every write appends,
+  as the kernel does); errno is set from the `E93_FILE_ERROR_` results
+  (`errno.c`). `printf()` (`format.c`) has the floating-point
+  conversions with at most 17 digits that are not 0 (`float.c`, half to
+  even), `scanf()` is `scan.c`, `strtod()` reads decimal and hexadecimal
+  numbers, and `math.c` uses the 387's instructions in its 80-bit
+  registers (a program that uses floating point needs an FPU).
+  `e93_exit()` calls the weak `e93_clib_run_atexit()` and
+  `e93_clib_flush_all()`, so that returning from `main()` runs the
+  `atexit()` functions and writes out and closes the streams, as
+  `exit()` does (`_Exit()` and `abort()` do not). `time()` reads the
+  real-time clock with `E93_SYS_TIME` (34; `e93_time()`, local time: E93
+  has no time zones) and `clock()` the timer ticks since the process
+  started with `E93_SYS_CLOCK` (35; `e93_clock()`, `CLOCKS_PER_SEC` 50);
+  `getenv()` returns NULL and `system()` runs nothing.
 - Programs use files with the system calls 17-27 (`E93_SYS_FILE_OPEN`,
   `_READ`, `_WRITE`, `_CLOSE`, `_SEEK`, `_READ_DIR`, `_STAT`, `_DELETE`,
   `_MKDIR`, `_RMDIR`, `_RENAME` of `src/user/syscalls.h`; `e93_open()`,
@@ -285,8 +321,9 @@ image (`E93.img`).
   sources, `E93.elf`, `E93.iso`, `E93.img`, the files of the CD (`iso/`)
   and `gen/`, the files made during the build:
   `font_data.c` and `git_hash.h` (written by `src/Makefile` itself when make
-  reads it, shown by the `VER` command), and the user-mode programs
-  (`shell/E93SHELL.elf`, `apps/*.elf`). `make clean` removes `build/`. The
+  reads it, shown by the `VER` command), the user-mode programs
+  (`shell/E93SHELL.elf`, `apps/*.elf`) and the standard C library
+  (`clib/E93CLIB.a`). `make clean` removes `build/`. The
   version number is in `src/kernel/version.h`.
 - A shell command is one entry in the `commands[]` table of
   `src/shell/command.c`, in alphabetical order, with its description, usage

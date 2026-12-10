@@ -26,7 +26,9 @@
 
 int main(void);
 
-// Ends the program with the exit code
+// Ends the program with the exit code. A program linked with the standard
+// C library (src/clib, E93CLIB.a) first runs its atexit() functions and
+// writes what its streams keep, as exit() does, also when main() returns.
 void e93_exit(int code) __attribute__((noreturn));
 
 // Prints length bytes of text, or a NUL-terminated text, in the color
@@ -93,6 +95,12 @@ int e93_check_break(void);
 // wait, it then waits for a key and returns E93_MOUSE_EVENT_KEY without
 // writing *mouse.
 int e93_mouse(struct e93_mouse * mouse, int wait);
+
+// The date and the time of the real-time clock (usually local time):
+// returns 0, or -1 if the clock does not give a valid date. The ticks
+// since the process started, E93_TICKS_PER_SECOND a second.
+int e93_time(struct e93_time * time);
+uint32_t e93_clock(void);
 
 // The files (user/file.c; E93_SYS_FILE_ of syscalls.h). The results are a
 // handle, a count or a position, or an error that e93_is_error() tells:

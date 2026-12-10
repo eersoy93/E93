@@ -21,6 +21,7 @@ The sources that E93 was written with.
 - Creative Labs Sound Blaster Series Hardware Programming Guide (DSP commands and versions, the time constant, the IRQ request command F2h, CT1345 and CT1745 mixer registers)
 - [Cyrix CPU Detection Guide](https://bitsavers.mirrorservice.org/components/cyrix/appnotes/Cyrix_CPU_Detection_Guide_1997.pdf)
 - [Device Hunt](https://devicehunt.com/)
+- [Division Algorithm, Integer Division with Remainder (Wikipedia)](https://en.wikipedia.org/wiki/Division_algorithm#Integer_division_(unsigned)_with_remainder): the long division a bit at a time of the 64-bit integers (`src/clib/div64.c`)
 - [ECMA-48 Control Functions for Coded Character Sets](https://ecma-international.org/publications-and-standards/standards/ecma-48/): CSI, the cursor moves CUU, CUD, CUF and CUB, ED, CUP and SGR of the serial console
 - [ECMA-119 (ISO 9660) Standard](https://ecma-international.org/publications-and-standards/standards/ecma-119/)
 - [ECMA-167 Standard (Volume and File Structure of UDF)](https://ecma-international.org/publications-and-standards/standards/ecma-167/)
@@ -32,10 +33,13 @@ The sources that E93 was written with.
 - [FATX (Xbox Dev Wiki)](https://xboxdevwiki.net/FATX)
 - [FreeVGA Project](http://www.osdever.net/FreeVGA/home.htm)
 - [Gap Buffer (Wikipedia)](https://en.wikipedia.org/wiki/Gap_buffer): the idea of the text buffer of E93EDIT (`src/apps/E93EDIT/edit_buffer.c`)
+- [GCC Manual, Extended Asm and Machine Constraints](https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html): the x87 operands `t` and `u` of the FPU instructions of `src/clib/math.c`
+- [GCC Internals, Routines for Integer Arithmetic](https://gcc.gnu.org/onlinedocs/gccint/Integer-library-routines.html): the names and the arguments of `__udivdi3`, `__divdi3`, `__umoddi3`, `__moddi3`, `__udivmoddi4` and `__divmoddi4`, which GCC calls for the 64-bit divisions
 - [GNU GRUB Manual (grub-mkimage, i386-pc images, grub.cfg)](https://www.gnu.org/software/grub/manual/grub/grub.html)
 - [GNU GRUB 2.12 Source, configure.ac (`-march=i386` for i386 targets, so GRUB 2 runs on a 386)](https://git.savannah.gnu.org/cgit/grub.git/tree/configure.ac?h=grub-2.12)
 - [GNU Unifont .hex File Format](https://unifoundry.com/unifont/index.html)
 - [GUID Partition Table (Wikipedia)](https://en.wikipedia.org/wiki/GUID_Partition_Table)
+- [Heapsort (Wikipedia)](https://en.wikipedia.org/wiki/Heapsort): the idea of `qsort()` of the standard C library (`src/clib/stdlib.c`)
 - Hercules Graphics Card Owner's Manual and the Hercules InColor Card technical notes (the 6845 values of the 720x348 mode: 35h, 2Dh, 2Eh, 07h, 5Bh, 02h, 57h, 57h, 02h, 03h, 00h, 00h)
 - IBM Enhanced Graphics Adapter Technical Reference (INT 10h AH=12h BL=10h and the configuration switches, the BIOS modes 0Dh, 0Eh and 10h)
 - [IBM Professional Graphics Controller (John Elliott, seasip.info)](https://www.seasip.info/VintagePC/pgc.html)
@@ -44,10 +48,12 @@ The sources that E93 was written with.
 - [IBM VGA XGA Technical Reference Manual (bitsavers)](https://bitsavers.org/pdf/ibm/pc/cards/IBM_VGA_XGA_Technical_Reference_Manual_May92.pdf)
 - [Integer Square Root, Digit-by-Digit Calculation (Wikipedia)](https://en.wikipedia.org/wiki/Integer_square_root#Digit-by-digit_algorithm): the idea of the square root of the ellipses (`src/user/gfx.c`)
 - [Intel 64 and IA-32 Architectures Software Developer's Manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
+- Intel 80387 Programmer's Reference Manual: the FPU's control word (the rounding bits), status word (C2) and the instructions FSQRT, FSIN, FCOS, FPTAN, FPATAN, FYL2X, F2XM1, FSCALE, FPREM, FXTRACT and FRNDINT (`src/clib/math.c`)
 - [Intel 8259A Programmable Interrupt Controller Datasheet](https://pdos.csail.mit.edu/6.828/2014/readings/hardware/8259A.pdf)
 - [Intel 82077AA CHMOS Single-Chip Floppy Disk Controller Datasheet (bitsavers)](http://www.bitsavers.org/components/intel/)
 - [Intel AP-485: Intel Processor Identification and the CPUID Instruction](https://datasheets.chipdb.org/Intel/x86/CPUID/24161811.PDF)
 - [ISO/IEC 8859-1 (Wikipedia)](https://en.wikipedia.org/wiki/ISO/IEC_8859-1): the characters of `E93_SYS_PUT_TEXT` and of E93EDIT
+- [ISO/IEC 9899:2011 (C11), Committee Draft N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf): the headers, functions, conversions and behavior of the standard C library (`src/clib`), and the constants of the example `rand()` (1103515245 and 12345)
 - [Jeffrey S. Lee's Programming the AdLib/Sound Blaster FM Music Chips](http://www.shipbrook.net/jeff/sb.html)
 - [Joliet Specification (Microsoft)](https://pismotec.com/cfs/jolspec.html)
 - [Linear Congruential Generator (Wikipedia)](https://en.wikipedia.org/wiki/Linear_congruential_generator): the multiplier 1103515245 and increment 12345 of the points of E93DEMO
