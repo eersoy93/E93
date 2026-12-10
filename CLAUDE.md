@@ -48,7 +48,7 @@ image (`E93.img`).
   `SHELL_LEVELS_MAX`, 4, run), which `END` or `EXIT` ends; the shell that
   started it goes on. The Hello, World! application is
   `src/apps/E93HELLO` (`E93HELLO.elf`). The C files of `src/user` are
-  linked as an archive (`build/user/libe93.a`), so that a program gets
+  linked as an archive (`build/user/E93LIB.a`), so that a program gets
   only the parts that it uses.
 - Applications draw with the graphics library `src/user/gfx.h` (points,
   lines, rectangles, circles, ellipses, arcs and text in the 16 console
@@ -170,7 +170,7 @@ image (`E93.img`).
   (`build/clib/E93CLIB.a`), which is also `/lib/E93CLIB.a` on both
   images. The applications are compiled with its headers and GCC's own
   (`stddef.h`, `stdarg.h`, `stdint.h`, `stdbool.h`, `float.h`;
-  `-nostdinc`) and linked with it and `libe93.a` in a group
+  `-nostdinc`) and linked with it and `E93LIB.a` in a group
   (`--start-group`), as each calls the other; the shell is not. It has
   `assert.h`, `ctype.h`, `errno.h`, `inttypes.h`, `limits.h`,
   `locale.h` (only "C"), `math.h`, `setjmp.h` (`setjmp.asm`),

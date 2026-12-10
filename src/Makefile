@@ -23,7 +23,7 @@ OBJECTS = $(addprefix $(BUILD)/,$(SOURCES_ASM:.asm=.o) $(SOURCES_C:.c=.o)) $(FON
 # The C files of the library are an archive, of which a program gets only
 # the parts that it uses (the shell does not get the graphics library).
 USER_ARCHIVE_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard user/*.c)))
-USER_ARCHIVE = $(BUILD)/user/libe93.a
+USER_ARCHIVE = $(BUILD)/user/E93LIB.a
 USER_START = $(addprefix $(BUILD)/,$(patsubst %.asm,%.o,$(wildcard user/*.asm)))
 USER_LIBRARY = $(USER_START) $(USER_ARCHIVE) $(BUILD)/libc/builtins.o
 USER_LDFLAGS = -T user/user.ld -melf_i386 -z noexecstack -z max-page-size=16
@@ -37,7 +37,7 @@ APP_OBJECTS = $(addprefix $(BUILD)/,$(patsubst %.c,%.o,$(wildcard apps/*/*.c)))
 # The standard C library of the applications (src/clib): an archive,
 # E93CLIB.a, with libc/builtins.o (memcpy, memmove, memset and memcmp),
 # which is also /lib/E93CLIB.a on both images. The applications are linked
-# with it and with libe93.a in a group, as each calls the other, and are
+# with it and with E93LIB.a in a group, as each calls the other, and are
 # compiled with its headers (clib/include) and GCC's own (stddef.h,
 # stdarg.h, stdint.h, stdbool.h, float.h, ...) instead of the host's.
 CLIB_SOURCES = $(wildcard clib/*.c)
